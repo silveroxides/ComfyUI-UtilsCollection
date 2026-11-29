@@ -31,15 +31,13 @@ the user that it must be installed before continuing.
 
 ## Python formatting
 
-- Treat `pyproject.toml` (`[tool.isort]`, `[tool.yapf]`, `[tool.ruff]`) as the
-  formatting authority (`line-length = 320`, `skip-magic-trailing-comma = true`).
-- Write compact single-line schema inputs, outputs, and calls within the
-  320-character limit; avoid unnecessary multi-line argument expansion or
-  trailing commas that force vertical wrapping.
-- Run `isort --settings-path pyproject.toml`, `yapf -i --style pyproject.toml`,
-  `ruff check --fix --config pyproject.toml` (do not abort on pre-existing
-  `E501` long prose strings), and `ruff format --config pyproject.toml` once
-  just prior to commit after edits and tests pass; never re-run them after
+- Treat `pyproject.toml` (`[tool.yapf]`, `[tool.ruff]`) as the authority.
+  `yapf` is the sole code formatter with no column cap (`column_limit = 10000`);
+  avoid unnecessary multi-line argument expansion or vertical wrapping.
+- `ruff` is used solely as a linter for errors and import fixes (`ruff check --fix`).
+  Do not run `ruff format`.
+- Run `yapf -i --style pyproject.toml` and `ruff check --fix --config pyproject.toml`
+  once just prior to commit after edits and tests pass; never re-run them after
   every individual edit or test iteration.
 - Formatter CLIs may live in the system Python environment outside the ComfyUI
   virtual environment; formatting touched Python modules in full is expected and

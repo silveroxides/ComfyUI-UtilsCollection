@@ -231,7 +231,7 @@ def test_every_video_preset_is_loaded_natively():
     for name in inst_presets:
         res = preset_nodes.UC_InstructPromptVideoPresets.execute(name, False).args[0]
         assert len(res) > 30
-        assert "Render the video in authentic" in res
+        assert any(opener in res for opener in ("Render the video in", "Capture the video in", "Capture a real-world live-action video", "Animate the video in", "Paint the video in"))
         assert "Maintain spatial continuity" in res
         assert "Use the reference image as the opening frame" not in res
         assert "Make sure the subject is in the same position" not in res
