@@ -1,0 +1,518 @@
+"""Interactive SAM3 / SAM3.1 segment picker helpers, session cache, and PromptServer routes."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import uuid
+from collections import OrderedDict
+
+import numpy as np
+import torch
+from PIL import Image, ImageDraw, ImageFont
+
+from .model_helpers import detect_sam3
+
+PICKER_PALETTE = [(230, 70, 60), (45, 125, 225), (50, 180, 90), (235, 205, 35), (205, 55, 180), (30, 200, 205), (240, 130, 35), (135, 75, 210), (120, 200, 60), (225, 95, 150), (80, 160, 230), (190, 150, 90)]
+DEFAULT_PICKER_CONCEPTS = "person, animal"
+PREVIEW_MAX_SIDE = 1024
+MAX_PICKER_SESSIONS = 6
+MAX_SESSION_ASSETS = 96
+
+_PICKER_SESSIONS: OrderedDict[str, dict] = OrderedDict()
+_ROUTES_REGISTERED = False
+
+
+def parse_picker_state(raw_text: str | None) -> dict:
+    """Parse serialized picker JSON state tolerantly."""
+    try:
+        parsed = json.loads(raw_text) if raw_text and raw_text.strip() else {}
+    except (TypeError, ValueError):
+        parsed = {}
+    if not isinstance(parsed, dict):
+        parsed = {}
+
+    added = []
+    for raw_entry in parsed.get("added") or []:
+        if not isinstance(raw_entry, dict) or not raw_entry.get("id"):
+            continue
+        before_count = len(added)
+        entry_id = str(raw_entry["id"])
+        text = str(raw_entry.get("text") or "").strip()
+        if text:
+            added.append({"id": entry_id, "text": text})
+        elif raw_entry.get("points"):
+            points = [{"x": float(pt["x"]), "y": float(pt["y"]), "label": 1 if pt.get("label", 1) else 0} for pt in raw_entry["points"] if isinstance(pt, dict) and "x" in pt and "y" in pt]
+            if any(pt["label"] for pt in points):
+                added.append({"id": entry_id, "points": points})
+        elif raw_entry.get("strokes"):
+            strokes = [{"r": float(st["r"]), "pts": [[float(x), float(y)] for x, y in st["pts"]], **({"erase": True} if st.get("erase") else {})} for st in raw_entry["strokes"] if isinstance(st, dict) and st.get("pts")]
+            if strokes:
+                entry = {"id": entry_id, "image": str(raw_entry.get("image") or ""), "strokes": strokes}
+                if raw_entry.get("target"):
+                    entry["target"] = str(raw_entry["target"])
+                added.append(entry)
+        if raw_entry.get("remove") and len(added) > before_count:
+            added[-1]["remove"] = True
+
+    selected = [str(item) for item in (parsed.get("selected") or []) if isinstance(item, (str, int))]
+    return {"selected": list(dict.fromkeys(selected)), "added": added, "next": int(parsed.get("next") or len(added) + 1)}
+
+
+def split_concepts(text: str | None) -> list[str]:
+    """Split comma/newline concept list into unique ordered labels."""
+    return list(dict.fromkeys(part.strip() for part in str(text or "").replace("\n", ",").split(",") if part.strip()))
+
+
+def entry_cache_key(entry: dict) -> str:
+    """Stable signature for re-segmenting only when prompt parameters change."""
+    return json.dumps({k: entry[k] for k in ("text", "points", "strokes", "remove", "target") if k in entry}, sort_keys=True)
+
+
+def mask_bbox_xywh(mask: torch.Tensor) -> list[int]:
+    """Return pixel [x, y, width, height] for a boolean [H, W] mask."""
+    ys, xs = torch.nonzero(mask, as_tuple=True)
+    if len(xs) == 0:
+        return [0, 0, 0, 0]
+    x0, y0 = int(xs.min()), int(ys.min())
+    x1, y1 = int(xs.max()) + 1, int(ys.max()) + 1
+    return [x0, y0, x1 - x0, y1 - y0]
+
+
+def deduplicate_masks(candidates: list[tuple[torch.Tensor, dict]], overlap_threshold: float = 0.8) -> list[tuple[torch.Tensor, dict]]:
+    """Drop candidate masks that overlap heavily with an earlier kept mask."""
+    kept: list[tuple[torch.Tensor, dict]] = []
+    for mask, info in candidates:
+        area = int(mask.sum())
+        if any(int((mask & existing).sum()) > overlap_threshold * min(area, int(existing.sum())) for existing, _ in kept):
+            continue
+        kept.append((mask, info))
+    return kept
+
+
+def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, width: int) -> tuple[torch.Tensor, torch.Tensor, list[dict]]:
+    """Build combined union mask [1, H, W], per-object stack [N, H, W], and pixel bounding boxes."""
+    if not selected_masks:
+        empty = torch.zeros(1, height, width, dtype=torch.float32)
+        return empty, empty.clone(), []
+    stack = torch.stack([mask.float() for mask in selected_masks])
+    union_mask = stack.amax(dim=0, keepdim=True)
+    bboxes = []
+    for mask in selected_masks:
+        x, y, bw, bh = mask_bbox_xywh(mask)
+        if bw > 0 and bh > 0:
+            bboxes.append({"x": int(x), "y": int(y), "width": int(bw), "height": int(bh)})
+    return union_mask, stack, bboxes
+
+
+def rasterize_strokes(strokes: list[dict], height: int, width: int, base: torch.Tensor | None = None) -> torch.Tensor:
+    """Rasterize normalized brush/eraser strokes into a boolean [H, W] mask."""
+    if base is None:
+        canvas = Image.new("L", (width, height), 0)
+    else:
+        canvas = Image.fromarray(base.cpu().numpy().astype(np.uint8) * 255)
+    draw = ImageDraw.Draw(canvas)
+    for stroke in strokes:
+        radius = max(1.0, float(stroke["r"]) * width)
+        pts = [(float(x) * width, float(y) * height) for x, y in stroke["pts"]]
+        fill = 0 if stroke.get("erase") else 255
+        if len(pts) > 1:
+            draw.line(pts, fill=fill, width=round(2.0 * radius), joint="curve")
+        for px, py in pts:
+            draw.ellipse([px - radius, py - radius, px + radius, py + radius], fill=fill)
+    return torch.from_numpy(np.array(canvas) > 127)
+
+
+def parse_hex_color(color_text: str | None) -> tuple[int, int, int]:
+    """Parse #RRGGBB or #RGB hex string into an RGB 0..255 tuple."""
+    cleaned = str(color_text or "").strip().lstrip("#")
+    if len(cleaned) == 3:
+        cleaned = "".join(ch * 2 for ch in cleaned)
+    try:
+        return int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16)
+    except (ValueError, IndexError):
+        return 255, 0, 255
+
+
+def render_tinted_image(frame: torch.Tensor, mask: torch.Tensor, color: tuple[int, int, int], opacity: float) -> torch.Tensor:
+    """Blend highlight color over selected pixels of [1, H, W, 3] frame."""
+    rgb = torch.tensor(color, dtype=frame.dtype) / 255.0
+    alpha = (mask[0].to(frame.dtype) * max(0.0, min(1.0, float(opacity))))[..., None]
+    out = frame.clone()
+    out[0, ..., :3] = frame[0, ..., :3] * (1.0 - alpha) + rgb * alpha
+    return out
+
+
+def render_numbered_overlay(frame: torch.Tensor, objects: list[dict], selected_ids: set[str]) -> torch.Tensor:
+    """Render all detected/added object masks and ID labels onto [1, H, W, 3] frame."""
+    rgb = (frame[0, ..., :3].clamp(0.0, 1.0) * 255.0).byte().numpy().astype(np.float32)
+    height, _ = rgb.shape[:2]
+    for index, obj in enumerate(objects):
+        mask_np = obj["mask"].numpy()
+        alpha = 0.6 if obj["id"] in selected_ids else 0.3
+        tint = np.array(PICKER_PALETTE[index % len(PICKER_PALETTE)], dtype=np.float32)
+        rgb[mask_np] = rgb[mask_np] * (1.0 - alpha) + tint * alpha
+
+    canvas = Image.fromarray(rgb.clip(0, 255).astype(np.uint8))
+    draw = ImageDraw.Draw(canvas)
+    font_size = max(14, height // 28)
+    try:
+        font = ImageFont.load_default(size=font_size)
+    except TypeError:
+        font = ImageFont.load_default()
+
+    for index, obj in enumerate(objects):
+        x, y, bw, bh = mask_bbox_xywh(obj["mask"])
+        color = PICKER_PALETTE[index % len(PICKER_PALETTE)]
+        if obj["id"] in selected_ids:
+            draw.rectangle([x, y, x + bw, y + bh], outline=color, width=max(2, height // 300))
+        draw.text((x + 4, y + 4), obj["id"], fill=(255, 255, 255), font=font, stroke_width=2, stroke_fill=(0, 0, 0))
+    return torch.from_numpy(np.asarray(canvas, dtype=np.float32) / 255.0)[None]
+
+
+def encode_sam3_text_conditioning(clip, text: str, max_detections: int):
+    """Encode plain text into SAM3 multi-detection conditioning metadata."""
+    cond = clip.encode_from_tokens_scheduled(clip.tokenize(text))
+    emb, meta = cond[0][0], dict(cond[0][1])
+    meta["sam3_multi_cond"] = [{"cond": emb, "attention_mask": meta.get("attention_mask"), "max_detections": int(max_detections)}]
+    return [[emb, meta]]
+
+
+def segment_text_prompt(model, clip, frame: torch.Tensor, text: str, threshold: float, max_detections: int, tiling: bool, refine_iterations: int) -> list[tuple[torch.Tensor, dict]]:
+    """Run SAM3 text detection using repository detect_sam3 pipeline."""
+    height, width = frame.shape[1:3]
+    conditioning = encode_sam3_text_conditioning(clip, text, max_detections)
+    with torch.inference_mode():
+        masks, all_bboxes = detect_sam3(model=model, image=frame, conditioning=conditioning, threshold=float(threshold), refine_iterations=int(refine_iterations), individual_masks=True, tiling=bool(tiling))
+    if masks.numel() == 0:
+        return []
+    bool_masks = masks.cpu() > 0.5
+    boxes = all_bboxes[0] if all_bboxes else []
+    results = []
+    for idx in range(bool_masks.shape[0]):
+        score = round(float(boxes[idx].get("score", 0.0)), 3) if idx < len(boxes) else 0.0
+        results.append((bool_masks[idx], {"score": score}))
+    return results
+
+
+def segment_point_prompt(model, frame: torch.Tensor, points: list[dict], threshold: float, refine_iterations: int) -> torch.Tensor:
+    """Run fast single-frame SAM3 point prompt segmentation without 2D tiling."""
+    height, width = frame.shape[1:3]
+    pos = [{"x": float(pt["x"]) * width, "y": float(pt["y"]) * height} for pt in points if pt.get("label", 1)]
+    neg = [{"x": float(pt["x"]) * width, "y": float(pt["y"]) * height} for pt in points if not pt.get("label", 1)]
+    with torch.inference_mode():
+        masks, _ = detect_sam3(model=model, image=frame, positive_coords=json.dumps(pos) if pos else None, negative_coords=json.dumps(neg) if neg else None, threshold=float(threshold), refine_iterations=max(1, int(refine_iterations)), individual_masks=True, tiling=False)
+    if masks.numel() == 0:
+        return torch.zeros(height, width, dtype=torch.bool)
+    mask_2d = masks[0] if masks.ndim >= 3 else masks
+    return mask_2d.cpu() > 0.5
+
+
+def compute_image_key(frame: torch.Tensor) -> str:
+    """Compact fingerprint of [1, H, W, 3] image content and dimensions."""
+    thumb = torch.nn.functional.interpolate(frame[..., :3].movedim(-1, 1).float(), size=(64, 64), mode="area")
+    digest = hashlib.sha1((thumb * 255.0).round().byte().numpy().tobytes())
+    digest.update(str(tuple(frame.shape)).encode())
+    return digest.hexdigest()[:12]
+
+
+def _session_cache_key(frame: torch.Tensor, spec: dict, model) -> str:
+    digest = hashlib.sha1(compute_image_key(frame).encode())
+    digest.update(json.dumps(spec, sort_keys=True).encode())
+    digest.update(str(id(getattr(model, "model", model))).encode())
+    return digest.hexdigest()[:16]
+
+
+def _remember_session(session_id: str, session: dict) -> dict:
+    _PICKER_SESSIONS[session_id] = session
+    _PICKER_SESSIONS.move_to_end(session_id)
+    while len(_PICKER_SESSIONS) > MAX_PICKER_SESSIONS:
+        _, evicted = _PICKER_SESSIONS.popitem(last=False)
+        evicted.get("_assets", {}).clear()
+    return session
+
+
+def _auto_detect_objects(model, clip, frame: torch.Tensor, spec: dict) -> list[dict]:
+    height, width = frame.shape[1:3]
+    min_pixels = max(64, int(spec["min_area_ratio"] * height * width))
+    found: list[tuple[torch.Tensor, dict]] = []
+    for concept in split_concepts(spec["concepts"]):
+        is_generic = concept.strip().casefold() in {"object", "objects"}
+        for mask, info in segment_text_prompt(model, clip, frame, concept, spec["threshold"], spec["max_per_concept"], spec["tiling"], spec["refine_iterations"]):
+            area = int(mask.sum())
+            if area < min_pixels:
+                continue
+            if is_generic and area >= 0.25 * height * width:
+                _, _, bw, bh = mask_bbox_xywh(mask)
+                if bw >= 0.98 * width and bh >= 0.98 * height:
+                    continue
+            found.append((mask, {**info, "label": concept}))
+    found = deduplicate_masks(found)
+    found.sort(key=lambda item: mask_bbox_xywh(item[0])[0])
+    return [{"id": f"a{idx + 1}", "label": info["label"], "source": "auto", "score": info["score"], "mask": mask} for idx, (mask, info) in enumerate(found)]
+
+
+def _segment_entry(model, clip, frame: torch.Tensor, entry: dict, spec: dict) -> list[dict]:
+    height, width = frame.shape[1:3]
+    if entry.get("text"):
+        hits = deduplicate_masks(segment_text_prompt(model, clip, frame, entry["text"], spec["threshold"], spec["max_per_concept"], spec["tiling"], spec["refine_iterations"]))
+        hits.sort(key=lambda item: mask_bbox_xywh(item[0])[0])
+        objs = [{"id": f"{entry['id']}.{idx}", "label": entry["text"], "source": "text", "entry": entry["id"], "score": info["score"], "mask": mask} for idx, (mask, info) in enumerate(hits)]
+    elif entry.get("strokes"):
+        mask = rasterize_strokes(entry["strokes"], height, width)
+        objs = [{"id": entry["id"], "label": "brush", "source": "brush", "entry": entry["id"], "score": None, "mask": mask}] if mask.any() else []
+    else:
+        mask = segment_point_prompt(model, frame, entry["points"], spec["threshold"], spec["refine_iterations"])
+        objs = [{"id": entry["id"], "label": "points", "source": "points", "entry": entry["id"], "score": None, "mask": mask}] if int(mask.sum()) >= 16 else []
+
+    if entry.get("remove"):
+        for obj in objs:
+            obj["remove"] = True
+            obj["label"] = "eraser" if entry.get("strokes") else "cutout"
+    return objs
+
+
+def get_or_create_session(model, clip, frame: torch.Tensor, spec: dict) -> tuple[str, dict]:
+    """Return cached session or run initial concept segmentation on CPU frame."""
+    session_id = _session_cache_key(frame, spec, model)
+    if session_id in _PICKER_SESSIONS:
+        _PICKER_SESSIONS.move_to_end(session_id)
+        session = _PICKER_SESSIONS[session_id]
+        session["model"] = model
+        session["clip"] = clip
+        return session_id, session
+
+    auto_objs = _auto_detect_objects(model, clip, frame, spec)
+    session = {"frame": frame.cpu(), "image_key": compute_image_key(frame), "spec": spec, "auto": auto_objs, "entries": {}, "model": model, "clip": clip, "_assets": {}}
+    return session_id, _remember_session(session_id, session)
+
+
+def ensure_entry_objects(session: dict, entry: dict) -> list[dict]:
+    """Segment or rasterize one added entry once per cache key."""
+    key = entry_cache_key(entry)
+    cached = session["entries"].get(entry["id"])
+    if cached is None or cached["key"] != key:
+        objs = _segment_entry(session["model"], session["clip"], session["frame"], entry, session["spec"])
+        cached = {"key": key, "objects": objs}
+        session["entries"][entry["id"]] = cached
+    return cached["objects"]
+
+
+def apply_object_brush_edits(session: dict, objects: list[dict], edits: list[dict]) -> list[dict]:
+    """Apply ordered per-object brush/eraser stroke entries to base object masks."""
+    if not edits:
+        return objects
+    height, width = session["frame"].shape[1:3]
+    by_target: dict[str, list[dict]] = {}
+    for edit in edits:
+        by_target.setdefault(edit["target"], []).append(edit)
+
+    updated = []
+    for obj in objects:
+        target_edits = by_target.get(obj["id"])
+        if not target_edits:
+            updated.append(obj)
+            continue
+        mask = obj["mask"]
+        for edit in target_edits:
+            mask = rasterize_strokes(edit["strokes"], height, width, base=mask)
+        copy = {k: v for k, v in obj.items() if k != "_asset_id"}
+        copy["mask"] = mask
+        copy["edits"] = len(target_edits)
+        updated.append(copy)
+    return updated
+
+
+def collect_all_objects(session: dict, state: dict) -> list[dict]:
+    """Assemble auto objects, user-added entries, and per-object brush edits."""
+    objects = list(session["auto"])
+    edits = []
+    for entry in state["added"]:
+        if entry.get("strokes") and entry.get("image") and entry["image"] != session["image_key"]:
+            continue
+        if entry.get("target"):
+            edits.append(entry)
+        else:
+            objects.extend(ensure_entry_objects(session, entry))
+    return apply_object_brush_edits(session, objects, edits)
+
+
+def find_base_object(session: dict, object_id: str) -> dict | None:
+    """Locate base auto/added object before per-object brush edits."""
+    for obj in session["auto"]:
+        if obj["id"] == object_id:
+            return obj
+    for cached in session["entries"].values():
+        for obj in cached["objects"]:
+            if obj["id"] == object_id:
+                return obj
+    return None
+
+
+def _preview_dimensions(height: int, width: int) -> tuple[int, int]:
+    scale = min(1.0, PREVIEW_MAX_SIDE / max(height, width))
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def _encode_png_bytes(image: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _store_session_asset(session: dict, asset_id: str, image: Image.Image) -> str:
+    assets: dict[str, bytes] = session.setdefault("_assets", {})
+    assets[asset_id] = _encode_png_bytes(image)
+    if len(assets) > MAX_SESSION_ASSETS:
+        stale_keys = [k for k in assets if k != "frame" and k != asset_id]
+        for key in stale_keys[: len(assets) - MAX_SESSION_ASSETS]:
+            assets.pop(key, None)
+    return asset_id
+
+
+def serialize_panel_object(session_id: str, session: dict, obj: dict, preview_size: tuple[int, int], height: int, width: int) -> dict:
+    """Convert object entry into JSON metadata and cached mask asset URL."""
+    x, y, bw, bh = mask_bbox_xywh(obj["mask"])
+    if "_asset_id" not in obj:
+        alpha = Image.fromarray(obj["mask"].numpy().astype(np.uint8) * 255).resize(preview_size, Image.NEAREST)
+        rgba = Image.new("RGBA", preview_size, (255, 255, 255, 0))
+        rgba.putalpha(alpha)
+        asset_id = f"m_{obj['id']}_{uuid.uuid4().hex[:8]}"
+        obj["_asset_id"] = _store_session_asset(session, asset_id, rgba)
+
+    return {
+        "id": obj["id"],
+        "label": obj["label"],
+        "source": obj["source"],
+        "entry": obj.get("entry"),
+        "score": obj["score"],
+        "remove": bool(obj.get("remove")),
+        "edits": int(obj.get("edits") or 0),
+        "area": round(float(obj["mask"].float().mean()), 5),
+        "box": [round(x / width, 4), round(y / height, 4), round(bw / width, 4), round(bh / height, 4)],
+        "mask_url": f"/uc/api/segment_picker/asset/{session_id}/{obj['_asset_id']}",
+    }
+
+
+def build_panel_payload(session_id: str, session: dict, objects: list[dict]) -> dict:
+    """Create UI payload for the canvas widget from current session and objects."""
+    frame = session["frame"]
+    height, width = frame.shape[1:3]
+    preview_size = _preview_dimensions(height, width)
+    if "frame" not in session["_assets"]:
+        rgb = (frame[0, ..., :3].clamp(0.0, 1.0) * 255.0).byte().numpy()
+        _store_session_asset(session, "frame", Image.fromarray(rgb).resize(preview_size, Image.LANCZOS))
+    return {"session": session_id, "image_key": session["image_key"], "width": int(width), "height": int(height), "image_url": f"/uc/api/segment_picker/asset/{session_id}/frame", "objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in objects]}
+
+
+def run_sam3_segment_picker(
+    model, clip, image: torch.Tensor, frame_index: int = 0, concepts: str = DEFAULT_PICKER_CONCEPTS, threshold: float = 0.4, max_per_concept: int = 8, min_area_ratio: float = 0.002, tiling: bool = True, refine_iterations: int = 2, tint_color: str = "#FF00FF", tint_opacity: float = 0.3, picker_state: str = "{}"
+) -> tuple[torch.Tensor, torch.Tensor, list[dict], torch.Tensor, torch.Tensor, str, dict]:
+    """Execute SAM3 segment picker on selected frame and return outputs plus UI payload."""
+    register_segment_picker_routes()
+    if not torch.is_tensor(image) or image.ndim != 4 or image.shape[0] == 0:
+        raise ValueError("SAM3 Segment Picker requires a non-empty 4D image tensor [B, H, W, C].")
+
+    clamped_index = max(0, min(int(frame_index), int(image.shape[0]) - 1))
+    frame = image[clamped_index : clamped_index + 1, ..., :3].float().cpu()
+    height, width = frame.shape[1:3]
+    spec = {"concepts": ", ".join(split_concepts(concepts)), "threshold": round(float(threshold), 4), "max_per_concept": int(max_per_concept), "min_area_ratio": round(float(min_area_ratio), 5), "tiling": bool(tiling), "refine_iterations": int(refine_iterations)}
+    state = parse_picker_state(picker_state)
+    session_id, session = get_or_create_session(model, clip, frame, spec)
+    objects = collect_all_objects(session, state)
+    by_id = {obj["id"]: obj for obj in objects}
+    chosen = [by_id[item_id] for item_id in state["selected"] if item_id in by_id]
+
+    cut_masks = [obj["mask"] for obj in chosen if obj.get("remove")]
+    cutout = torch.stack(cut_masks).any(dim=0) if cut_masks else torch.zeros(height, width, dtype=torch.bool)
+    kept_masks = [obj["mask"] & ~cutout for obj in chosen if not obj.get("remove")]
+
+    mask, masks, bboxes = compose_selected_masks(kept_masks, height, width)
+    tinted_image = render_tinted_image(frame, mask, parse_hex_color(tint_color), tint_opacity)
+    selected_ids = {obj["id"] for obj in chosen}
+    overlay_image = render_numbered_overlay(frame, objects, selected_ids)
+
+    payload = build_panel_payload(session_id, session, objects)
+    summary = {"width": int(width), "height": int(height), "frame_index": clamped_index, "selected": [obj["id"] for obj in chosen], "objects": [{k: v for k, v in item.items() if k != "mask_url"} for item in payload["objects"]]}
+    return mask, masks, bboxes, tinted_image, overlay_image, json.dumps(summary), payload
+
+
+async def handle_segment_picker_add(request):
+    """HTTP handler for POST /uc/api/segment_picker/add."""
+    from aiohttp import web
+
+    body = await request.json()
+    session_id = str(body.get("session") or "")
+    session = _PICKER_SESSIONS.get(session_id)
+    if session is None:
+        return web.json_response({"error": "Image session expired. Run the node once, then add again."}, status=404)
+
+    state = parse_picker_state(json.dumps({"added": [body.get("entry") or {}]}))
+    if not state["added"]:
+        return web.json_response({"error": "Provide a text prompt, positive point, or brush stroke."}, status=400)
+
+    try:
+        objs = ensure_entry_objects(session, state["added"][0])
+    except Exception as exc:  # noqa: BLE001 - surfaced to canvas error bar
+        return web.json_response({"error": f"SAM3 segmentation failed: {exc}"}, status=500)
+
+    height, width = session["frame"].shape[1:3]
+    preview_size = _preview_dimensions(height, width)
+    return web.json_response({"objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in objs]})
+
+
+async def handle_segment_picker_edit(request):
+    """HTTP handler for POST /uc/api/segment_picker/edit."""
+    from aiohttp import web
+
+    body = await request.json()
+    session_id = str(body.get("session") or "")
+    session = _PICKER_SESSIONS.get(session_id)
+    if session is None:
+        return web.json_response({"error": "Image session expired. Run the node once, then edit again."}, status=404)
+
+    target = str(body.get("target") or "")
+    base_obj = find_base_object(session, target)
+    if base_obj is None:
+        return web.json_response({"error": f"Object {target} is not in this frame session."}, status=404)
+
+    edits = [entry for entry in parse_picker_state(json.dumps({"added": body.get("edits") or []}))["added"] if entry.get("target") == target and (not entry["image"] or entry["image"] == session["image_key"])]
+    height, width = session["frame"].shape[1:3]
+    preview_size = _preview_dimensions(height, width)
+    edited_objs = apply_object_brush_edits(session, [base_obj], edits)
+    return web.json_response({"objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in edited_objs]})
+
+
+async def handle_segment_picker_asset(request):
+    """HTTP handler for GET /uc/api/segment_picker/asset/{session_id}/{asset_id}."""
+    from aiohttp import web
+
+    session_id = request.match_info.get("session_id", "")
+    asset_id = request.match_info.get("asset_id", "")
+    session = _PICKER_SESSIONS.get(session_id)
+    if session is None:
+        return web.Response(status=404, text="Session not found")
+    payload = session.get("_assets", {}).get(asset_id)
+    if payload is None:
+        return web.Response(status=404, text="Asset not found")
+    return web.Response(body=payload, content_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+def register_segment_picker_routes() -> None:
+    """Register /uc/api/segment_picker/* routes on PromptServer if available."""
+    global _ROUTES_REGISTERED
+    if _ROUTES_REGISTERED:
+        return
+    try:
+        from server import PromptServer
+
+        routes = PromptServer.instance.routes
+        routes.post("/uc/api/segment_picker/add")(handle_segment_picker_add)
+        routes.post("/uc/api/segment_picker/edit")(handle_segment_picker_edit)
+        routes.get("/uc/api/segment_picker/asset/{session_id}/{asset_id}")(handle_segment_picker_asset)
+        _ROUTES_REGISTERED = True
+        logging.info("[UC_SAM3SegmentPicker] Registered /uc/api/segment_picker/* routes.")
+    except Exception as exc:
+        logging.debug("[UC_SAM3SegmentPicker] PromptServer unavailable for route registration: %s", exc)

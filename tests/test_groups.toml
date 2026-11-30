@@ -275,3 +275,13 @@ paths = [
 ]
 python_tests = ["tests/test_minimax_h3_latent_upscaler.py"]
 frontend_tests = []
+
+[groups.segment_picker]
+paths = [
+  "helpers/segment_picker_helpers.py",
+  "nodes/model_nodes.py",
+  "web/segment_picker.js",
+  "web/segment_picker_model.js",
+]
+python_tests = ["tests/test_segment_picker.py"]
+frontend_tests = ["tests/test_segment_picker.mjs"]

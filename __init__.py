@@ -2,6 +2,7 @@ from comfy_api.latest import ComfyExtension, io
 from typing_extensions import override
 
 from .helpers.scheduler_helpers import register_scheduler_handlers
+from .helpers.segment_picker_helpers import register_segment_picker_routes
 from .helpers.video_helpers import register_uc_video_upload_route
 from .node_metadata import enrich_node_list
 from .node_replacements import register_replacements
@@ -219,6 +220,7 @@ class SamplingUtils(ComfyExtension):
                 UC_LoraStack,
                 UC_SAM31CheckpointLoader,
                 UC_SAM3Detect,
+                UC_SAM3SegmentPicker,
                 UC_YOLODetectorLoader,
                 UC_YOLODetect,
                 UC_DepthAnythingV3Loader,
@@ -318,6 +320,7 @@ class SamplingUtils(ComfyExtension):
     async def on_load(self) -> None:
         """Called by ComfyUI backend on startup to initialize resources and register API extensions."""
         register_scheduler_handlers()
+        register_segment_picker_routes()
         register_uc_video_upload_route()
         await register_replacements()
 

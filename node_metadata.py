@@ -21,6 +21,7 @@ DESCRIPTIONS = {
     "UC_ModifyMask": "Expands, contracts, blurs, or otherwise adjusts a mask.",
     "UC_SAM31CheckpointLoader": "Loads SAM 3.1 with automatic or deterministic FP32 precision.",
     "UC_SAM3Detect": "Text, box, and point detection for SAM3 and SAM3.1 using multi-stage global and overlapping 2D tiled detection with object-crop SAM refinement, outputting gap-free masks and bounding boxes.",
+    "UC_SAM3SegmentPicker": "Interactive canvas node for SAM3 and SAM3.1 segmentation. Auto-detects concepts, lets you click objects to select or add text, point, and brush masks live, and outputs combined masks, per-object masks, bounding boxes, and preview images.",
     "UC_YOLODetectorLoader": "Loads a converted YOLOv8 or YOLO11 bounding-box or segmentation safetensors detector from models/yolo for YOLO Detect or detailer workflows.",
     "UC_YOLODetect": "Detects faces, people, hands, skin, hair, or watermarks across images or video frame batches using native safetensors YOLOv8 and YOLO11 models, returning masks and bounding boxes.",
     "UC_DepthAnythingV3Loader": "Loads a converted Depth Anything V3 safetensors model from models/depthanything3 for monocular or multi-view depth estimation.",
@@ -275,6 +276,7 @@ EXTRA_ALIASES = {
     "UC_MiniMaxH3SpatialTilePatcher": ["minimax spatial tiles", "h3 tiled diffusion", "spatial tile patcher", "mmh3 split upscale", "h3 hires patcher", "tiled video upscale"],
     "UC_HighResolutionTilingGuide": ["tiling guide", "hires guide", "minimax upscale guide", "h3 spatial tile guide", "upscale wiring"],
     "UC_SAM3Detect": ["sam3 detect", "sam3 tiled", "sam3 segment", "sam3.1 detect", "open vocabulary segment"],
+    "UC_SAM3SegmentPicker": ["sam3 picker", "segment picker", "interactive segment", "click mask", "sam3 canvas"],
 }
 
 

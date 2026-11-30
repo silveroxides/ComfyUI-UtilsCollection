@@ -37,6 +37,7 @@ from ..helpers.model_helpers import (
     upscale_minimax_h3_latent,
     yolo_forward,
 )
+from ..helpers.segment_picker_helpers import DEFAULT_PICKER_CONCEPTS, run_sam3_segment_picker
 
 WhisperModel = io.Custom("WHISPER_MODEL")
 BBoxDetectorType = io.Custom("BBOX_DETECTOR")
@@ -363,6 +364,52 @@ class UC_SAM3Detect(io.ComfyNode):
     @classmethod
     def execute(cls, model, image, conditioning=None, bboxes=None, positive_coords=None, negative_coords=None, threshold=0.5, refine_iterations=2, tiling=True, edge_padding=True, border_gap_fill=0.02, individual_masks=False):
         return io.NodeOutput(*detect_sam3(model, image, conditioning, bboxes, positive_coords, negative_coords, threshold, refine_iterations, individual_masks, edge_padding, tiling, border_gap_fill))
+
+
+class UC_SAM3SegmentPicker(io.ComfyNode):
+    """Interactive SAM3 and SAM3.1 segment picker with live canvas selection and mask refinement."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="UC_SAM3SegmentPicker",
+            display_name="SAM3 Segment Picker",
+            category="image/detection",
+            description="Interactive canvas node for SAM3 and SAM3.1 segmentation. Auto-detects concepts, lets you click objects to select or add text, point, and brush masks live, and outputs combined masks, per-object masks, bounding boxes, and preview images.",
+            search_aliases=["sam3 picker", "segment picker", "interactive segment", "click mask", "sam3 canvas"],
+            inputs=[
+                io.Model.Input("model", display_name="model", tooltip="SAM3 or SAM3.1 model loaded from Load SAM 3.1 Checkpoint."),
+                io.Clip.Input("clip", display_name="clip", tooltip="CLIP text encoder from Load SAM 3.1 Checkpoint, used to encode concepts and interactive text prompts."),
+                io.Image.Input("image", display_name="image", tooltip="Source image to segment. When an image batch is connected, segments the selected frame index."),
+                io.Int.Input("frame_index", display_name="frame_index", default=0, min=0, max=99999, step=1, optional=True, tooltip="Zero-based frame index to segment when a multi-frame batch is connected (clamped to batch length)."),
+                io.String.Input("concepts", display_name="concepts", default=DEFAULT_PICKER_CONCEPTS, tooltip="Comma-separated labels to detect automatically on run (for example: person, animal, car). Leave blank to add objects interactively only."),
+                io.Float.Input("threshold", display_name="threshold", default=0.4, min=0.05, max=0.95, step=0.05, tooltip="Confidence threshold for keeping detections. Lower finds more objects with higher false-positive risk; raise for stricter matches."),
+                io.Int.Input("max_per_concept", display_name="max_per_concept", default=8, min=1, max=32, step=1, tooltip="Maximum detections kept per concept or interactive text prompt."),
+                io.Float.Input("min_area_ratio", display_name="min_area_ratio", default=0.002, min=0.0, max=0.5, step=0.001, tooltip="Minimum object area relative to the full image. Small fragments below this share are discarded."),
+                io.Boolean.Input("tiling", display_name="tiling", default=True, tooltip="Use overlapping tiles on high-resolution images during concept and text prompts to catch small or distant objects."),
+                io.Int.Input("refine_iterations", display_name="refine_iterations", default=2, min=0, max=5, step=1, tooltip="High-resolution crop refinement passes for sharper mask edges (0 disables refinement)."),
+                io.String.Input("tint_color", display_name="tint_color", default="#FF00FF", advanced=True, tooltip="Hex highlight color used to tint selected regions in the tinted preview image."),
+                io.Float.Input("tint_opacity", display_name="tint_opacity", default=0.3, min=0.0, max=1.0, step=0.05, advanced=True, tooltip="Opacity of the highlight tint over selected regions in the tinted preview image (0 disables tinting)."),
+                io.String.Input("picker_state", display_name="picker_state", default="{}", multiline=True, advanced=True, tooltip="Serialized selection, interactive prompts, and brush edits managed automatically by the canvas widget."),
+            ],
+            outputs=[
+                io.Mask.Output("mask", tooltip="Combined binary mask of all selected objects minus active erase or cutout entries."),
+                io.Mask.Output("masks", tooltip="Individual binary masks for each selected object in selection order, with cutout entries subtracted."),
+                io.BoundingBox.Output("bboxes", tooltip="Pixel bounding boxes for each selected object, ready for Extract Bounding Box or Adjust Bounding Box."),
+                io.Image.Output("tinted_image", tooltip="Input frame tinted over the final combined selection using tint_color and tint_opacity."),
+                io.Image.Output("overlay_image", tooltip="Input frame showing all detected and added objects with numbered IDs and stronger highlight on selected items."),
+                io.String.Output("selection_json", tooltip="JSON summary containing image size, selected IDs, and metadata for every detected object."),
+            ],
+            hidden=[io.Hidden.unique_id],
+            is_output_node=True,
+        )
+
+    @classmethod
+    def execute(cls, model, clip, image, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}") -> io.NodeOutput:
+        mask, masks, bboxes, tinted_image, overlay_image, selection_json, payload = run_sam3_segment_picker(
+            model=model, clip=clip, image=image, frame_index=frame_index, concepts=concepts, threshold=threshold, max_per_concept=max_per_concept, min_area_ratio=min_area_ratio, tiling=tiling, refine_iterations=refine_iterations, tint_color=tint_color, tint_opacity=tint_opacity, picker_state=picker_state
+        )
+        return io.NodeOutput(mask, masks, bboxes, tinted_image, overlay_image, selection_json, ui={"uc_segment_picker": [payload]})
 
 
 class UC_YOLODetectorLoader(io.ComfyNode):

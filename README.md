@@ -177,6 +177,7 @@ the base-resolution conditioning fusion.
 - `UC_ModifyMask`
 - `UC_SAM31CheckpointLoader`
 - `UC_SAM3Detect`
+- `UC_SAM3SegmentPicker`
 - `UC_YOLODetectorLoader`
 - `UC_YOLODetect`
 - `UC_DepthAnythingV3Loader`
