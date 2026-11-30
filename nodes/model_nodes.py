@@ -331,7 +331,7 @@ class UC_MiniMaxH3RefApply(io.ComfyNode):
 
 
 class UC_SAM3Detect(io.ComfyNode):
-    """SAM3 detection over aspect-preserving overlapping tiles."""
+    """SAM3 detection with multi-stage global and overlapping 2D tiled detection."""
 
     @classmethod
     def define_schema(cls):
@@ -339,26 +339,30 @@ class UC_SAM3Detect(io.ComfyNode):
             node_id="UC_SAM3Detect",
             display_name="SAM3 Detect (Tiled)",
             category="image/detection",
-            description="Text detection runs centre-first on aspect-preserving SAM3 tiles along the longer image axis; emitted masks always match the input image dimensions.",
+            description="Text, box, and point detection using SAM3 and SAM3.1. Runs full-image global detection fused with overlapping 2D tiles and high-resolution object-crop SAM refinement for seamless, gap-free masks matching the input image dimensions.",
             search_aliases=["sam3", "segment anything", "open vocabulary", "text detection", "segment"],
             inputs=[
-                io.Model.Input("model", display_name="model"),
-                io.Image.Input("image", display_name="image"),
-                io.Conditioning.Input("conditioning", display_name="conditioning", optional=True, tooltip="Text conditioning from CLIPTextEncode"),
-                io.BoundingBox.Input("bboxes", display_name="bboxes", force_input=True, optional=True, tooltip="Bounding boxes to segment within"),
-                io.String.Input("positive_coords", display_name="positive_coords", force_input=True, optional=True, tooltip='Positive point prompts as JSON [{"x": int, "y": int}, ...] (pixel coords)'),
-                io.String.Input("negative_coords", display_name="negative_coords", force_input=True, optional=True, tooltip='Negative point prompts as JSON [{"x": int, "y": int}, ...] (pixel coords)'),
-                io.Float.Input("threshold", display_name="threshold", default=0.5, min=0.0, max=1.0, step=0.01),
-                io.Int.Input("refine_iterations", display_name="refine_iterations", default=2, min=0, max=5, tooltip="SAM decoder refinement passes (0=use raw detector masks)"),
-                io.Boolean.Input("edge_padding", display_name="edge_padding", default=True, tooltip="Replicate 32px of the outer image edge before tiling, then discard it from the returned masks. Tile overlap is calculated from the image dimensions."),
-                io.Boolean.Input("individual_masks", display_name="individual_masks", default=False, tooltip="Output per-object masks instead of union"),
+                io.Model.Input("model", display_name="model", tooltip="SAM3 or SAM3.1 model loaded from SAM3.1 Checkpoint Loader."),
+                io.Image.Input("image", display_name="image", tooltip="Image or batch of images to run detection and segmentation on."),
+                io.Conditioning.Input("conditioning", display_name="conditioning", optional=True, tooltip="Text conditioning from CLIPTextEncode."),
+                io.BoundingBox.Input("bboxes", display_name="bboxes", force_input=True, optional=True, tooltip="Bounding boxes to segment within."),
+                io.String.Input("positive_coords", display_name="positive_coords", force_input=True, optional=True, tooltip='Positive point prompts as JSON [{"x": int, "y": int}, ...] (pixel coords).'),
+                io.String.Input("negative_coords", display_name="negative_coords", force_input=True, optional=True, tooltip='Negative point prompts as JSON [{"x": int, "y": int}, ...] (pixel coords).'),
+                io.Float.Input("threshold", display_name="threshold", default=0.5, min=0.0, max=1.0, step=0.01, tooltip="Minimum confidence required to keep a detection. Raise to reject weak detections; lower to recover faint targets."),
+                io.Int.Input("refine_iterations", display_name="refine_iterations", default=2, min=0, max=5, tooltip="SAM decoder refinement passes on cropped objects (0=use raw detector masks)."),
+                io.Boolean.Input("tiling", display_name="tiling", default=True, tooltip="Enable 2D overlapping tile detection alongside global full-frame detection. Small or distant objects in high-resolution images are captured via tiles and fused with global detections via IoU NMS."),
+                io.Boolean.Input("edge_padding", display_name="edge_padding", default=True, tooltip="Replicate outer image edge before tiling, then discard from returned masks."),
+                io.Float.Input(
+                    "border_gap_fill", display_name="border_gap_fill", default=0.02, min=0.0, max=0.1, step=0.005, tooltip="Fill tiny gaps between detected masks and canvas borders within this fraction of image dimensions (default 0.02 = 2%). Compensates for scaling artifacts at image edges. Set to 0 to disable."
+                ),
+                io.Boolean.Input("individual_masks", display_name="individual_masks", default=False, tooltip="Output per-object masks instead of union."),
             ],
-            outputs=[io.Mask.Output("masks"), io.BoundingBox.Output("bboxes")],
+            outputs=[io.Mask.Output("masks", tooltip="Detected binary masks matching the input image dimensions: one combined mask per frame, or individual masks when individual_masks is enabled."), io.BoundingBox.Output("bboxes", tooltip="List of detected pixel bounding boxes [x, y, width, height] for each frame.")],
         )
 
     @classmethod
-    def execute(cls, model, image, conditioning=None, bboxes=None, positive_coords=None, negative_coords=None, threshold=0.5, refine_iterations=2, edge_padding=True, individual_masks=False):
-        return io.NodeOutput(*detect_sam3(model, image, conditioning, bboxes, positive_coords, negative_coords, threshold, refine_iterations, individual_masks, edge_padding))
+    def execute(cls, model, image, conditioning=None, bboxes=None, positive_coords=None, negative_coords=None, threshold=0.5, refine_iterations=2, tiling=True, edge_padding=True, border_gap_fill=0.02, individual_masks=False):
+        return io.NodeOutput(*detect_sam3(model, image, conditioning, bboxes, positive_coords, negative_coords, threshold, refine_iterations, individual_masks, edge_padding, tiling, border_gap_fill))
 
 
 class UC_YOLODetectorLoader(io.ComfyNode):

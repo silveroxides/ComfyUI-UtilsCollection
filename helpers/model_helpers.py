@@ -318,59 +318,173 @@ def _extract_text_prompts(conditioning, device, dtype):
     return prompts
 
 
-def _sam3_axis_ranges(length, count, tile_size):
-    if count == 1:
+def _axis_tile_slices(length: int, tile_size: int = SAM3_WORKING_SIZE, overlap_ratio: float = 0.5) -> list[tuple[int, int]]:
+    """Calculates overlapping tile coordinate slices covering the entire length."""
+    if length <= tile_size:
         return [(0, length)]
-    center_start = (length - tile_size) / 2
-    stride = length / count
-    offsets = [0]
-    for offset in range(1, count // 2 + 1):
-        offsets.extend((-offset, offset))
-    return [(max(0, round(center_start + offset * stride)), min(length, round(center_start + offset * stride) + tile_size)) for offset in offsets]
+    step = max(1, int(tile_size * (1.0 - overlap_ratio)))
+    count = math.ceil((length - tile_size) / step) + 1
+    actual_step = (length - tile_size) / (count - 1)
+    slices = []
+    for index in range(count):
+        start = round(index * actual_step)
+        end = min(length, start + tile_size)
+        start = max(0, end - tile_size)
+        slices.append((start, end))
+    return slices
 
 
-def _sam3_long_axis_tile_count(longest, shortest):
-    count = max(3, -(-longest // shortest))
-    return count if count % 2 else count + 1
+def _generate_2d_tiles(height: int, width: int, tile_size: int = SAM3_WORKING_SIZE, overlap_ratio: float = 0.5) -> list[tuple[int, int, int, int]]:
+    """Generates 2D overlapping (y0, y1, x0, x1) tile bounds covering height and width."""
+    y_slices = _axis_tile_slices(height, tile_size, overlap_ratio)
+    x_slices = _axis_tile_slices(width, tile_size, overlap_ratio)
+    return [(y0, y1, x0, x1) for y0, y1 in y_slices for x0, x1 in x_slices]
 
 
-def _sam3_tile_records(height, width, edge_padding):
-    if height <= width:
-        rows, columns = 1, _sam3_long_axis_tile_count(width, height)
-    else:
-        rows, columns = _sam3_long_axis_tile_count(height, width), 1
-    padded_height = height + edge_padding * 2
-    padded_width = width + edge_padding * 2
-    tile_size = min(padded_height, padded_width)
-    return [(y0, y1, x0, x1) for y0, y1 in _sam3_axis_ranges(padded_height, rows, tile_size) for x0, x1 in _sam3_axis_ranges(padded_width, columns, tile_size)]
+def _box_iou_matrix(boxes1: torch.Tensor, boxes2: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Calculates pairwise IoU and IoA (intersection over boxes1 area) matrices.
+
+    Returns:
+        (iou, ioa1): both of shape [len(boxes1), len(boxes2)]
+    """
+    if boxes1.numel() == 0 or boxes2.numel() == 0:
+        device = boxes1.device if boxes1.numel() > 0 else boxes2.device
+        return torch.empty((len(boxes1), len(boxes2)), device=device), torch.empty((len(boxes1), len(boxes2)), device=device)
+
+    area1 = (boxes1[:, 2] - boxes1[:, 0]).clamp(min=0.0) * (boxes1[:, 3] - boxes1[:, 1]).clamp(min=0.0)
+    area2 = (boxes2[:, 2] - boxes2[:, 0]).clamp(min=0.0) * (boxes2[:, 3] - boxes2[:, 1]).clamp(min=0.0)
+
+    lt = torch.maximum(boxes1[:, None, :2], boxes2[None, :, :2])
+    rb = torch.minimum(boxes1[:, None, 2:], boxes2[None, :, 2:])
+    wh = (rb - lt).clamp(min=0.0)
+    inter = wh[:, :, 0] * wh[:, :, 1]
+
+    union = area1[:, None] + area2[None, :] - inter
+    iou = inter / union.clamp(min=1e-6)
+    ioa1 = inter / area1[:, None].clamp(min=1e-6)
+    return iou, ioa1
 
 
-def _padded_sam3_tile(image, y0, y1, x0, x1, device, dtype):
-    tile = image[:, :, y0:y1, x0:x1]
-    tile_height, tile_width = tile.shape[-2:]
-    square_size = max(tile_height, tile_width)
-    pad_height = square_size - tile_height
-    pad_width = square_size - tile_width
-    pad_top = pad_height if y0 == 0 else 0 if y1 == image.shape[-2] else pad_height // 2
-    pad_left = pad_width if x0 == 0 else 0 if x1 == image.shape[-1] else pad_width // 2
-    padded = F.pad(tile, (pad_left, square_size - tile_width - pad_left, pad_top, square_size - tile_height - pad_top), mode="replicate")
-    if square_size > SAM3_WORKING_SIZE:
-        frame = comfy.utils.common_upscale(padded, SAM3_WORKING_SIZE, SAM3_WORKING_SIZE, "lanczos", crop="disabled")
-    else:
-        frame = F.interpolate(padded, size=(SAM3_WORKING_SIZE, SAM3_WORKING_SIZE), mode="bilinear", align_corners=False)
-    return frame.to(device=device, dtype=dtype), (tile_height, tile_width, square_size, pad_top, pad_left)
+def _fill_border_proximity_gaps(mask: torch.Tensor, border_ratio: float = 0.02) -> torch.Tensor:
+    """Fills tiny gaps between active mask pixels and outer canvas borders within border_ratio fraction of image dimensions."""
+    if border_ratio <= 0.0 or mask.numel() == 0:
+        return mask
+    m = (mask > 0).float().clone()
+    h, w = m.shape[-2:]
+    gap_h = max(1, int(round(h * border_ratio)))
+    gap_w = max(1, int(round(w * border_ratio)))
+
+    # Top border: fill upward from the first active row to 0 for columns with active pixels in [0, gap_h)
+    top_band = m[..., :gap_h, :]
+    top_fill = torch.flip(torch.cumsum(torch.flip(top_band, dims=[-2]), dim=-2), dims=[-2]) > 0
+    m[..., :gap_h, :] = torch.where(top_fill, torch.ones_like(top_band), top_band)
+
+    # Bottom border: fill downward from the last active row to H for columns with active pixels in [H - gap_h, H)
+    bot_band = m[..., h - gap_h :, :]
+    bot_fill = torch.cumsum(bot_band, dim=-2) > 0
+    m[..., h - gap_h :, :] = torch.where(bot_fill, torch.ones_like(bot_band), bot_band)
+
+    # Left border: fill leftward from the first active col to 0 for rows with active pixels in [0, gap_w)
+    left_band = m[..., :, :gap_w]
+    left_fill = torch.flip(torch.cumsum(torch.flip(left_band, dims=[-1]), dim=-1), dims=[-1]) > 0
+    m[..., :, :gap_w] = torch.where(left_fill, torch.ones_like(left_band), left_band)
+
+    # Right border: fill rightward from the last active col to W for rows with active pixels in [W - gap_w, W)
+    right_band = m[..., :, w - gap_w :]
+    right_fill = torch.cumsum(right_band, dim=-1) > 0
+    m[..., :, w - gap_w :] = torch.where(right_fill, torch.ones_like(right_band), right_band)
+
+    return m
 
 
-def _padded_sam3_image(image, edge_padding):
-    image = image[..., :3].movedim(-1, 1)
-    return F.pad(image, (edge_padding,) * 4, mode="replicate") if edge_padding else image
+def _snap_box_to_borders(box: dict[str, float], height: int, width: int, border_ratio: float = 0.02) -> dict[str, float]:
+    """Snaps bbox coordinates to 0 or canvas limits if within border_ratio fraction of the outer edge."""
+    if border_ratio <= 0.0:
+        return box
+    gap_h = max(1, int(round(height * border_ratio)))
+    gap_w = max(1, int(round(width * border_ratio)))
+    x1, y1 = float(box["x"]), float(box["y"])
+    x2, y2 = x1 + float(box["width"]), y1 + float(box["height"])
+
+    if x1 <= gap_w:
+        x1 = 0.0
+    if y1 <= gap_h:
+        y1 = 0.0
+    if float(width) - x2 <= gap_w:
+        x2 = float(width)
+    if float(height) - y2 <= gap_h:
+        y2 = float(height)
+
+    return {"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1, "score": box["score"]}
 
 
-def _refine_mask(sam3_model, frame, coarse_mask, iterations):
-    mask_logit = coarse_mask[None, None]
+def _box_nms(boxes: torch.Tensor, scores: torch.Tensor, iou_threshold: float = 0.5) -> torch.Tensor:
+    """Performs IoU non-maximum suppression on [N, 4] xyxy bounding boxes."""
+    if boxes.numel() == 0:
+        return torch.empty(0, dtype=torch.long, device=boxes.device)
+    x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
+    areas = (x2 - x1).clamp(min=0.0) * (y2 - y1).clamp(min=0.0)
+    order = scores.argsort(descending=True)
+    keep = []
+    while order.numel() > 0:
+        idx = order[0].item()
+        keep.append(idx)
+        if order.numel() == 1:
+            break
+        rest = order[1:]
+        xx1 = torch.maximum(x1[idx], x1[rest])
+        yy1 = torch.maximum(y1[idx], y1[rest])
+        xx2 = torch.minimum(x2[idx], x2[rest])
+        yy2 = torch.minimum(y2[idx], y2[rest])
+        w = (xx2 - xx1).clamp(min=0.0)
+        h = (yy2 - yy1).clamp(min=0.0)
+        intersection = w * h
+        union = areas[idx] + areas[rest] - intersection
+        iou = intersection / union.clamp(min=1e-6)
+        order = rest[iou <= iou_threshold]
+    return torch.tensor(keep, dtype=torch.long, device=boxes.device)
+
+
+def _refine_mask_crop(sam3_model, orig_image_hwc, coarse_mask, box_xyxy, height, width, device, dtype, iterations):
+    """Refines coarse detector mask on a padded bounding-box crop via SAM decoder and unions with coarse mask."""
+
+    def _coarse_fallback():
+        return (F.interpolate(coarse_mask.unsqueeze(0).unsqueeze(0), size=(height, width), mode="bilinear", align_corners=False)[0] > 0).float()
+
+    if iterations <= 0:
+        return _coarse_fallback()
+
+    pad_frac = 0.1
+    x1, y1, x2, y2 = box_xyxy.tolist()
+    bw, bh = x2 - x1, y2 - y1
+    cx1 = max(0, int(x1 - bw * pad_frac))
+    cy1 = max(0, int(y1 - bh * pad_frac))
+    cx2 = min(width, int(x2 + bw * pad_frac))
+    cy2 = min(height, int(y2 + bh * pad_frac))
+    if cx2 <= cx1 or cy2 <= cy1:
+        return _coarse_fallback()
+
+    crop = orig_image_hwc[cy1:cy2, cx1:cx2, :3]
+    crop_1008 = comfy.utils.common_upscale(crop.unsqueeze(0).movedim(-1, 1), SAM3_WORKING_SIZE, SAM3_WORKING_SIZE, "bilinear", crop="disabled")
+    crop_frame = crop_1008.to(device=device, dtype=dtype)
+    crop_h, crop_w = cy2 - cy1, cx2 - cx1
+
+    mask_h, mask_w = coarse_mask.shape[-2:]
+    mx1, my1 = int(cx1 / width * mask_w), int(cy1 / height * mask_h)
+    mx2, my2 = int(cx2 / width * mask_w), int(cy2 / height * mask_h)
+    if mx2 <= mx1 or my2 <= my1:
+        return _coarse_fallback()
+
+    mask_logit = coarse_mask[..., my1:my2, mx1:mx2].unsqueeze(0).unsqueeze(0)
     for _ in range(iterations):
-        mask_logit = sam3_model.forward_segment(frame, mask_inputs=mask_logit)
-    return (mask_logit[0] > 0).float()
+        coarse_input = F.interpolate(mask_logit, size=(SAM3_WORKING_SIZE, SAM3_WORKING_SIZE), mode="bilinear", align_corners=False)
+        mask_logit = sam3_model.forward_segment(crop_frame, mask_inputs=coarse_input)
+
+    refined_crop = F.interpolate(mask_logit, size=(crop_h, crop_w), mode="bilinear", align_corners=False)
+    full_mask = torch.zeros(1, 1, height, width, device=device, dtype=dtype)
+    full_mask[:, :, cy1:cy2, cx1:cx2] = refined_crop
+    coarse_full = F.interpolate(coarse_mask.unsqueeze(0).unsqueeze(0), size=(height, width), mode="bilinear", align_corners=False)
+    return ((full_mask[0] > 0) | (coarse_full[0] > 0)).float()
 
 
 MINIMAX_H3_REF_FOLDER = "minimax_h3_refs"
@@ -2456,7 +2570,7 @@ def apply_minimax_h3_refs_to_conditioning(conditioning, refs: list[dict], retent
     return output
 
 
-def detect_sam3(model, image, conditioning=None, bboxes=None, positive_coords=None, negative_coords=None, threshold=0.5, refine_iterations=2, individual_masks=False, edge_padding=True):
+def detect_sam3(model, image, conditioning=None, bboxes=None, positive_coords=None, negative_coords=None, threshold=0.5, refine_iterations=2, individual_masks=False, edge_padding=True, tiling=True, border_gap_fill=0.02):
     batch, height, width, _ = image.shape
 
     def boxes_to_tensor(box_list):
@@ -2474,91 +2588,215 @@ def detect_sam3(model, image, conditioning=None, bboxes=None, positive_coords=No
 
     positive_points = json.loads(positive_coords) if positive_coords else []
     negative_points = json.loads(negative_coords) if negative_coords else []
+
     comfy.model_management.load_model_gpu(model)
     device = comfy.model_management.get_torch_device()
     dtype = model.model.get_dtype()
     sam3_model = model.model.diffusion_model
+
     point_inputs = None
     if positive_points or negative_points:
         coordinates = [[point["x"] / width * SAM3_WORKING_SIZE, point["y"] / height * SAM3_WORKING_SIZE] for point in positive_points + negative_points]
         point_inputs = {"point_coords": torch.tensor([coordinates], dtype=dtype, device=device), "point_labels": torch.tensor([[1] * len(positive_points) + [0] * len(negative_points)], dtype=torch.int32, device=device)}
+
     conditionings = _extract_text_prompts(conditioning, device, dtype) if conditioning else []
-    tile_edge_padding = SAM3_EDGE_PADDING if edge_padding else 0
-    image_in = None
-    if point_inputs is not None or (per_frame_boxes is not None and not conditionings):
+    has_text = len(conditionings) > 0
+
+    canvas_pad = SAM3_EDGE_PADDING if edge_padding else 0
+    padded_height = height + canvas_pad * 2
+    padded_width = width + canvas_pad * 2
+
+    if canvas_pad > 0:
+        image_channels_first = image[..., :3].movedim(-1, 1)
+        image_padded = F.pad(image_channels_first, (canvas_pad, canvas_pad, canvas_pad, canvas_pad), mode="replicate")
+        image_in = comfy.utils.common_upscale(image_padded, SAM3_WORKING_SIZE, SAM3_WORKING_SIZE, "bilinear", crop="disabled")
+    else:
         image_in = comfy.utils.common_upscale(image[..., :3].movedim(-1, 1), SAM3_WORKING_SIZE, SAM3_WORKING_SIZE, "bilinear", crop="disabled")
-    tiled_images = None
-    if conditionings:
-        tiled_images = _padded_sam3_image(image, tile_edge_padding)
+
     all_bboxes, all_masks = [], []
     progress = comfy.utils.ProgressBar(batch)
+
     for index in range(batch):
-        frame = image_in[index : index + 1].to(device=device, dtype=dtype) if image_in is not None else None
+        frame = image_in[index : index + 1].to(device=device, dtype=dtype)
         frame_boxes = per_frame_boxes[index].to(device=device, dtype=dtype) if per_frame_boxes is not None and per_frame_boxes[index] is not None else None
         bbox_dicts, frame_masks = [], []
+
+        # Point prompts: tracker SAM decoder path with iterative refinement
         if point_inputs is not None:
             mask_logit = sam3_model.forward_segment(frame, point_inputs=point_inputs)
             for _ in range(max(0, refine_iterations - 1)):
                 mask_logit = sam3_model.forward_segment(frame, mask_inputs=mask_logit)
-            frame_masks.append((F.interpolate(mask_logit, size=(height, width), mode="bilinear", align_corners=False)[0] > 0).float())
-        if frame_boxes is not None and not conditionings:
+            mask = F.interpolate(mask_logit, size=(height, width), mode="bilinear", align_corners=False)
+            point_mask = (mask[0] > 0).float()
+            if border_gap_fill > 0.0:
+                point_mask = _fill_border_proximity_gaps(point_mask, border_ratio=border_gap_fill)
+            frame_masks.append(point_mask)
+
+        # Box prompts: SAM decoder path (segment inside each box when no text conditioning)
+        if frame_boxes is not None and not has_text:
             for cx, cy, box_width, box_height in frame_boxes[0].tolist():
-                box = torch.tensor([[[(cx - box_width / 2) * SAM3_WORKING_SIZE, (cy - box_height / 2) * SAM3_WORKING_SIZE], [(cx + box_width / 2) * SAM3_WORKING_SIZE, (cy + box_height / 2) * SAM3_WORKING_SIZE]]], device=device, dtype=dtype)
-                mask_logit = sam3_model.forward_segment(frame, box_inputs=box)
+                sam_box = torch.tensor([[[(cx - box_width / 2) * SAM3_WORKING_SIZE, (cy - box_height / 2) * SAM3_WORKING_SIZE], [(cx + box_width / 2) * SAM3_WORKING_SIZE, (cy + box_height / 2) * SAM3_WORKING_SIZE]]], device=device, dtype=dtype)
+                mask_logit = sam3_model.forward_segment(frame, box_inputs=sam_box)
                 for _ in range(max(0, refine_iterations - 1)):
                     mask_logit = sam3_model.forward_segment(frame, mask_inputs=mask_logit)
-                frame_masks.append((F.interpolate(mask_logit, size=(height, width), mode="bilinear", align_corners=False)[0] > 0).float())
-        for embedding, text_mask, max_detections in conditionings:
-            candidates = []
-            for y0, y1, x0, x1 in _sam3_tile_records(height, width, tile_edge_padding):
-                tile, tile_geometry = _padded_sam3_tile(tiled_images[index : index + 1], y0, y1, x0, x1, device, dtype)
-                results = sam3_model(tile, text_embeddings=embedding, text_mask=text_mask, threshold=threshold, orig_size=(SAM3_WORKING_SIZE, SAM3_WORKING_SIZE))
-                scores = results["scores"][0].sigmoid()
-                kept = scores > threshold
-                tile_boxes, tile_scores, tile_masks = results["boxes"][0][kept], scores[kept], results["masks"][0][kept]
-                order = tile_scores.argsort(descending=True)[:max_detections]
-                for box, score, mask in zip(tile_boxes[order], tile_scores[order], tile_masks[order]):
-                    candidates.append((float(score), box, mask, tile, tile_geometry, y0, y1, x0, x1))
+                mask = F.interpolate(mask_logit, size=(height, width), mode="bilinear", align_corners=False)
+                box_mask = (mask[0] > 0).float()
+                if border_gap_fill > 0.0:
+                    box_mask = _fill_border_proximity_gaps(box_mask, border_ratio=border_gap_fill)
+                frame_masks.append(box_mask)
 
-            for score, box, mask, tile, tile_geometry, y0, y1, x0, x1 in candidates:
-                tile_height, tile_width, square_size, pad_top, pad_left = tile_geometry
-                box_x0 = max(0.0, min(float(box[0]) * square_size / SAM3_WORKING_SIZE - pad_left, tile_width))
-                box_y0 = max(0.0, min(float(box[1]) * square_size / SAM3_WORKING_SIZE - pad_top, tile_height))
-                box_x1 = max(0.0, min(float(box[2]) * square_size / SAM3_WORKING_SIZE - pad_left, tile_width))
-                box_y1 = max(0.0, min(float(box[3]) * square_size / SAM3_WORKING_SIZE - pad_top, tile_height))
-                if box_x1 <= box_x0 or box_y1 <= box_y0:
-                    continue
-                global_x0, global_y0 = x0 + box_x0, y0 + box_y0
-                global_x1, global_y1 = x0 + box_x1, y0 + box_y1
-                clipped_x0 = max(tile_edge_padding, global_x0)
-                clipped_y0 = max(tile_edge_padding, global_y0)
-                clipped_x1 = min(width + tile_edge_padding, global_x1)
-                clipped_y1 = min(height + tile_edge_padding, global_y1)
-                if clipped_x1 <= clipped_x0 or clipped_y1 <= clipped_y0:
-                    continue
-                bbox_dicts.append({"x": clipped_x0 - tile_edge_padding, "y": clipped_y0 - tile_edge_padding, "width": clipped_x1 - clipped_x0, "height": clipped_y1 - clipped_y0, "score": score})
-                refined = _refine_mask(sam3_model, tile, mask, refine_iterations)
-                refined = F.interpolate(refined[None], size=(square_size, square_size), mode="bilinear", align_corners=False)[0]
-                refined = refined[:, pad_top : pad_top + tile_height, pad_left : pad_left + tile_width]
-                source_y0 = max(tile_edge_padding, y0)
-                source_y1 = min(height + tile_edge_padding, y1)
-                source_x0 = max(tile_edge_padding, x0)
-                source_x1 = min(width + tile_edge_padding, x1)
-                full_mask = torch.zeros(1, height, width, device=device, dtype=dtype)
-                full_mask[:, source_y0 - tile_edge_padding : source_y1 - tile_edge_padding, source_x0 - tile_edge_padding : source_x1 - tile_edge_padding] = refined[:, source_y0 - y0 : source_y1 - y0, source_x0 - x0 : source_x1 - x0]
-                frame_masks.append(full_mask)
+        # Text prompts: multi-stage global + optional tiled detection
+        for embedding, text_mask, max_detections in conditionings:
+            cand_boxes_list = []
+            cand_scores_list = []
+            cand_masks_list = []
+
+            # Stage 1: Global detection on whole frame
+            global_results = sam3_model(frame, text_embeddings=embedding, text_mask=text_mask, boxes=frame_boxes, threshold=threshold, orig_size=(padded_height, padded_width))
+            g_boxes = global_results["boxes"][0]
+            g_scores = global_results["scores"][0].sigmoid()
+            g_masks = global_results["masks"][0]
+            g_keep = g_scores > threshold
+
+            accepted_boxes_list = []
+            accepted_scores_list = []
+            accepted_masks_list = []
+
+            if g_keep.any():
+                kept_g_boxes = g_boxes[g_keep]
+                kept_g_scores = g_scores[g_keep]
+                kept_g_masks = g_masks[g_keep]
+
+                if canvas_pad > 0:
+                    kept_g_boxes = kept_g_boxes.clone()
+                    kept_g_boxes[:, 0] = (kept_g_boxes[:, 0] - canvas_pad).clamp(min=0.0, max=float(width))
+                    kept_g_boxes[:, 1] = (kept_g_boxes[:, 1] - canvas_pad).clamp(min=0.0, max=float(height))
+                    kept_g_boxes[:, 2] = (kept_g_boxes[:, 2] - canvas_pad).clamp(min=0.0, max=float(width))
+                    kept_g_boxes[:, 3] = (kept_g_boxes[:, 3] - canvas_pad).clamp(min=0.0, max=float(height))
+                    kept_g_masks = kept_g_masks[:, canvas_pad : height + canvas_pad, canvas_pad : width + canvas_pad]
+
+                valid = (kept_g_boxes[:, 2] > kept_g_boxes[:, 0]) & (kept_g_boxes[:, 3] > kept_g_boxes[:, 1])
+                kept_g_boxes = kept_g_boxes[valid]
+                kept_g_scores = kept_g_scores[valid]
+                kept_g_masks = kept_g_masks[valid]
+
+                if kept_g_boxes.numel() > 0:
+                    g_nms = _box_nms(kept_g_boxes, kept_g_scores, iou_threshold=0.5)
+                    accepted_boxes_list.append(kept_g_boxes[g_nms])
+                    accepted_scores_list.append(kept_g_scores[g_nms])
+                    accepted_masks_list.append(kept_g_masks[g_nms])
+
+            # Stage 2: 2D Overlapping Tiling
+            tile_cand_boxes = []
+            tile_cand_scores = []
+            tile_cand_masks = []
+
+            if tiling and (height > SAM3_WORKING_SIZE or width > SAM3_WORKING_SIZE):
+                for y0, y1, x0, x1 in _generate_2d_tiles(height, width, SAM3_WORKING_SIZE, overlap_ratio=0.5):
+                    th, tw = y1 - y0, x1 - x0
+                    tile_crop = image[index : index + 1, y0:y1, x0:x1, :3]
+                    tile_upscaled = comfy.utils.common_upscale(tile_crop.movedim(-1, 1), SAM3_WORKING_SIZE, SAM3_WORKING_SIZE, "bilinear", crop="disabled")
+                    tile_frame = tile_upscaled.to(device=device, dtype=dtype)
+
+                    tile_results = sam3_model(tile_frame, text_embeddings=embedding, text_mask=text_mask, threshold=threshold, orig_size=(th, tw))
+                    t_boxes = tile_results["boxes"][0]
+                    t_scores = tile_results["scores"][0].sigmoid()
+                    t_masks = tile_results["masks"][0]
+                    t_keep = t_scores > threshold
+
+                    if t_keep.any():
+                        kept_t_boxes = t_boxes[t_keep]
+                        kept_t_scores = t_scores[t_keep]
+                        kept_t_masks = t_masks[t_keep]
+
+                        global_t_boxes = kept_t_boxes.clone()
+                        global_t_boxes[:, 0] = (global_t_boxes[:, 0] + x0).clamp(min=0.0, max=float(width))
+                        global_t_boxes[:, 1] = (global_t_boxes[:, 1] + y0).clamp(min=0.0, max=float(height))
+                        global_t_boxes[:, 2] = (global_t_boxes[:, 2] + x0).clamp(min=0.0, max=float(width))
+                        global_t_boxes[:, 3] = (global_t_boxes[:, 3] + y0).clamp(min=0.0, max=float(height))
+
+                        full_coarse = torch.zeros(kept_t_masks.shape[0], height, width, device=device, dtype=dtype)
+                        full_coarse[:, y0:y1, x0:x1] = kept_t_masks
+
+                        tile_cand_boxes.append(global_t_boxes)
+                        tile_cand_scores.append(kept_t_scores)
+                        tile_cand_masks.append(full_coarse)
+
+            # Stage 3: Strict Scale-Hierarchy Fusion
+            if accepted_boxes_list:
+                accepted_boxes = torch.cat(accepted_boxes_list, dim=0)
+                accepted_scores = torch.cat(accepted_scores_list, dim=0)
+                accepted_masks = torch.cat(accepted_masks_list, dim=0)
+            else:
+                accepted_boxes = torch.empty((0, 4), device=device, dtype=torch.float32)
+                accepted_scores = torch.empty((0,), device=device, dtype=torch.float32)
+                accepted_masks = torch.empty((0, height, width), device=device, dtype=dtype)
+
+            if tile_cand_boxes:
+                raw_t_boxes = torch.cat(tile_cand_boxes, dim=0)
+                raw_t_scores = torch.cat(tile_cand_scores, dim=0)
+                raw_t_masks = torch.cat(tile_cand_masks, dim=0)
+
+                t_nms = _box_nms(raw_t_boxes, raw_t_scores, iou_threshold=0.5)
+                raw_t_boxes = raw_t_boxes[t_nms]
+                raw_t_scores = raw_t_scores[t_nms]
+                raw_t_masks = raw_t_masks[t_nms]
+
+                if accepted_boxes.numel() > 0:
+                    t_iou, t_ioa = _box_iou_matrix(raw_t_boxes, accepted_boxes)
+
+                    novel_t_indices = []
+                    for t_idx in range(len(raw_t_boxes)):
+                        max_ioa = t_ioa[t_idx].max().item() if t_ioa.shape[1] > 0 else 0.0
+                        max_iou = t_iou[t_idx].max().item() if t_iou.shape[1] > 0 else 0.0
+
+                        if max_ioa > 0.25 or max_iou > 0.25:
+                            best_g_idx = t_ioa[t_idx].argmax().item()
+                            accepted_masks[best_g_idx] = (accepted_masks[best_g_idx] > 0) | (raw_t_masks[t_idx] > 0)
+                        else:
+                            novel_t_indices.append(t_idx)
+
+                    if novel_t_indices:
+                        novel_idx_tensor = torch.tensor(novel_t_indices, dtype=torch.long, device=device)
+                        accepted_boxes = torch.cat([accepted_boxes, raw_t_boxes[novel_idx_tensor]], dim=0)
+                        accepted_scores = torch.cat([accepted_scores, raw_t_scores[novel_idx_tensor]], dim=0)
+                        accepted_masks = torch.cat([accepted_masks, raw_t_masks[novel_idx_tensor]], dim=0)
+                else:
+                    accepted_boxes = raw_t_boxes
+                    accepted_scores = raw_t_scores
+                    accepted_masks = raw_t_masks
+
+            # Stage 4: Top-K, High-Res Refinement, and Border Gap Compensation at Original Scale
+            if accepted_boxes.numel() > 0:
+                final_order = accepted_scores.argsort(descending=True)[:max_detections]
+                final_boxes = accepted_boxes[final_order].cpu()
+                final_scores = accepted_scores[final_order].cpu()
+                final_masks = accepted_masks[final_order]
+
+                for box, score in zip(final_boxes, final_scores):
+                    raw_dict = {"x": float(box[0]), "y": float(box[1]), "width": float(box[2] - box[0]), "height": float(box[3] - box[1]), "score": float(score)}
+                    snapped_dict = _snap_box_to_borders(raw_dict, height, width, border_ratio=border_gap_fill)
+                    bbox_dicts.append(snapped_dict)
+
+                for mask, box in zip(final_masks, final_boxes):
+                    refined_mask = _refine_mask_crop(sam3_model, image[index], mask, box, height, width, device, dtype, refine_iterations)
+                    if border_gap_fill > 0.0:
+                        refined_mask = _fill_border_proximity_gaps(refined_mask, border_ratio=border_gap_fill)
+                    frame_masks.append(refined_mask)
+
         all_bboxes.append(bbox_dicts)
         if frame_masks:
-            combined = torch.cat(frame_masks)
+            combined = torch.cat(frame_masks, dim=0)
             all_masks.append(combined if individual_masks else (combined > 0).any(dim=0).float())
         elif individual_masks:
             all_masks.append(torch.zeros(0, height, width, device=comfy.model_management.intermediate_device()))
         else:
             all_masks.append(torch.zeros(height, width, device=comfy.model_management.intermediate_device()))
         progress.update(1)
+
     intermediate_device = comfy.model_management.intermediate_device()
-    masks = [mask.to(intermediate_device) for mask in all_masks]
-    return (torch.cat(masks) if individual_masks else torch.stack(masks), all_bboxes)
+    masks = [m.to(intermediate_device) for m in all_masks]
+    return (torch.cat(masks, dim=0) if individual_masks else torch.stack(masks), all_bboxes)
 
 
 # Whisper helpers adapted from OpenAI Whisper (MIT).
