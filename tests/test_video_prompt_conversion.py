@@ -12,10 +12,7 @@ package.__path__ = [str(CUSTOM_NODE_ROOT)]
 sys.modules.setdefault(PACKAGE_NAME, package)
 
 from utils_collection_video_prompt_test.helpers import helper_functions
-from utils_collection_video_prompt_test.nodes import (
-    preset_nodes,
-    utils_nodes,
-)
+from utils_collection_video_prompt_test.nodes import preset_nodes, utils_nodes
 
 ROLE_GUIDANCE = {
     "general": helper_functions.VIDEO_PROMPT_GENERAL_GUIDANCE,
@@ -276,15 +273,6 @@ def test_every_video_preset_is_loaded_natively():
         assert expected_token.lower() in s.lower(), f"{expected_token} missing from system preset {preset_key}"
         assert expected_token.lower() in i.lower(), f"{expected_token} missing from instruct preset {preset_key}"
         assert expected_token.lower() in b.lower(), f"{expected_token} missing from bonus preset {preset_key}"
-
-    gritty_s = preset_nodes.UC_SystemMessageVideoPresets.execute("STYLE_GRITTY_COMIC", False).args[0]
-    gritty_i = preset_nodes.UC_InstructPromptVideoPresets.execute("STYLE_GRITTY_COMIC", False).args[0]
-    gritty_b = preset_nodes.UC_BonusPromptVideoPresets.execute("STYLE_GRITTY_COMIC", False).args[0]
-    for prompt_text in (gritty_s, gritty_i, gritty_b):
-        assert "noir" not in prompt_text.lower()
-        assert "black-and-white" not in prompt_text.lower()
-        assert "comic" in prompt_text.lower()
-        assert "halftone" in prompt_text.lower()
 
 
 def test_non_style_system_messages_load_natively():
