@@ -1442,7 +1442,7 @@ def test_h3_dedicated_query_presets_contracts():
     assert "starting directly from `<Picture 1>` when `<Picture 1>` is assigned as a concrete first-frame anchor" in scene_any_suff
     assert "[keyframe completion + reference generation]" in scene_any_suff
     assert "non-keyframe scene references do not trigger `keyframe completion`" in scene_any_suff
-    assert "if and only if the user request explicitly specifies" in scene_any_pref
+    assert "if and only if the user request explicitly names a literal media tag" in scene_any_pref
     assert "never write a prompt that instructs replacement" in scene_any_pref
     assert "completely replace the character in the full description at all instances" in scene_any_pref
     assert "[reference generation]" in scene_any_suff
@@ -1450,7 +1450,7 @@ def test_h3_dedicated_query_presets_contracts():
     assert "use ONLY [Shot 1] at 00.00s and omit [Shot N] from all later segments" in scene_any_suff
     assert "NEVER emit `[SPEECH]` for non-diegetic background song lyrics" in scene_any_suff
     assert "Omit by default; include `retention_analysis:`" in scene_any_suff
-    assert "only when the user request explicitly specifies downstream reference media" in scene_any_suff
+    assert "only when the user request explicitly names a literal media tag" in scene_any_suff
     assert "completely replace the character in-place across all instances" in scene_any_suff
     assert "Only write `<Video N>` when a video is provided AND the user names `<Video N>`." in scene_any_pref
     assert "never write `source video`, `guide video`, `original video`, `reference video`, or `the guide`" in scene_any_suff
@@ -1473,7 +1473,7 @@ def test_h3_dedicated_query_presets_contracts():
     assert "a stitched-together row of images outlining the timeline progression" in story_any_pref
     assert "multiple separate images showing the progression of the timeline" in story_any_pref
     assert "a video showing a detailed progression" in story_any_pref
-    assert "if and only if the user request explicitly specifies" in story_any_pref
+    assert "Only when the user request explicitly names a literal media tag" in story_any_pref
     assert "never write a prompt that instructs replacement" in story_any_pref
     assert "completely replace the character in the full description at all instances" in story_any_pref
     assert "[reference generation]" in story_any_suff
@@ -1481,7 +1481,7 @@ def test_h3_dedicated_query_presets_contracts():
     assert "use ONLY [Shot 1] at 00.00s and omit [Shot N] from all later segments" in story_any_suff
     assert "NEVER emit `[SPEECH]` for non-diegetic background song lyrics" in story_any_suff
     assert "Omit by default; include `retention_analysis:`" in story_any_suff
-    assert "only when the user request explicitly specifies downstream reference media" in story_any_suff
+    assert "only when the user request explicitly names a literal media tag" in story_any_suff
     assert "completely replace the character in-place across all instances" in story_any_suff
     assert "Only write `<Video N>` when a video is provided AND the user names `<Video N>`." in story_any_pref
     assert "never write `source video`, `guide video`, `original video`, `reference video`, or `the guide`" in story_any_suff
