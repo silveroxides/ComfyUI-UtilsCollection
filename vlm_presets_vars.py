@@ -4903,6 +4903,17 @@ Timeline:
 [00.00s-{MM.SS}s]:
 [VISUAL]: [Shot 1] {Composition Shot}. <Subject 1> and <Subject 2> {Detailed 3-5 sentence establishing description beginning directly from <Picture 1> at 00.00s, describing exact framing, lighting, positioning, and continuous chronological motion trajectory to the end of the segment.}
 
+Variant E — Weak Reference / Style Override Intent (when the user instruction designates <Picture {N}> as a weak reference for a subject or scene under an overriding target visual style; combine with other variants as applicable):
+
+subject_definitions:
+<Subject {N}> is a {exhaustive head-to-toe visual description of the subject fully translated into the requested target style, describing facial features, hair, build, outfit layers, and props in target style visual vocabulary}, weakly referenced from <Picture {N}>.
+
+summary:
+[reference generation] The target video features <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style across the video}.
+
+retention_analysis:
+<Subject {N}>: weak_reference - character concept, silhouette, and core attire from <Picture {N}> adapted into the requested target visual style without preserving source rendering medium or textures
+
 #### subject_definitions
 
 Write the complete `subject_definitions:` field using this plain-text pattern:
@@ -6258,6 +6269,17 @@ summary:
 
 retention_analysis:
 <Subject {N}>: partially_preserved - visual identity, facial features, hair, and outfit from <Picture {N}> retained while performing target scene actions
+
+Variant D — Weak Reference / Style Override Intent (when the user instruction designates <Picture {N}> as a weak reference for a subject or scene under an overriding target visual style; combine with other variants as applicable):
+
+subject_definitions:
+<Subject {N}> is a {exhaustive head-to-toe visual description of the subject fully translated into the requested target style, describing facial features, hair, build, outfit layers, and props in target style visual vocabulary}, weakly referenced from <Picture {N}>.
+
+summary:
+[reference generation] The target video depicts <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style across the video}.
+
+retention_analysis:
+<Subject {N}>: weak_reference - character concept, silhouette, and core attire from <Picture {N}> adapted into the requested target visual style without preserving source rendering medium or textures
 
 #### subject_definitions
 
