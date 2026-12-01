@@ -1,14 +1,12 @@
 import types
 
+import comfy.samplers
 import pytest
 import torch
-
-import comfy.samplers
 
 from .. import node_replacements
 from ..helpers import scheduler_helpers
 from ..nodes import scheduler_nodes
-
 
 EXPECTED_NODE_IDS = {
     "UC_SigmoidOffsetScheduler",
@@ -65,6 +63,7 @@ OLD_TO_NEW = {
 
 
 class _Model:
+
     def __init__(self):
         self.model_sampling = types.SimpleNamespace(
             sigmas=torch.linspace(0.0, 1.0, 101),
@@ -77,17 +76,11 @@ class _Model:
 
 
 def test_scheduler_node_ids_are_prefixed_and_complete():
-    assert {
-        node.define_schema().node_id
-        for node in scheduler_nodes.MIGRATED_SCHEDULER_NODES
-    } == EXPECTED_NODE_IDS
+    assert {node.define_schema().node_id for node in scheduler_nodes.MIGRATED_SCHEDULER_NODES} == EXPECTED_NODE_IDS
 
 
 def test_sigma_rescale_is_registered_with_exact_endpoint_controls():
-    schemas = {
-        node.define_schema().node_id: node.define_schema()
-        for node in scheduler_nodes.SCHEDULER_NODES
-    }
+    schemas = {node.define_schema().node_id: node.define_schema() for node in scheduler_nodes.SCHEDULER_NODES}
     schema = schemas["UC_SigmaRescale"]
     inputs = {value.id: value for value in schema.inputs}
 
@@ -134,10 +127,7 @@ def test_sigma_rescale_rejects_constant_schedules():
 
 
 def test_discard_penultimate_sigma_is_registered_and_preserves_terminal():
-    schemas = {
-        node.define_schema().node_id: node.define_schema()
-        for node in scheduler_nodes.SCHEDULER_NODES
-    }
+    schemas = {node.define_schema().node_id: node.define_schema() for node in scheduler_nodes.SCHEDULER_NODES}
     assert "UC_DiscardPenultimateSigma" in schemas
 
     sigmas = torch.tensor([1.0, 0.6, 0.2, 0.0])
@@ -235,15 +225,8 @@ def test_point_schedulers_expose_the_original_default_curve():
         scheduler_nodes.UC_SigmaCurveFromPointsScheduler,
         scheduler_nodes.UC_SigmaCurvePchipScheduler,
     ):
-        assert "model" not in {
-            value.id
-            for value in node.define_schema().inputs
-        }
-        custom_points = next(
-            value
-            for value in node.define_schema().inputs
-            if value.id == "custom_points"
-        )
+        assert "model" not in {value.id for value in node.define_schema().inputs}
+        custom_points = next(value for value in node.define_schema().inputs if value.id == "custom_points")
         assert custom_points.default == expected
 
 
@@ -263,36 +246,20 @@ def test_scheduler_registration_is_idempotent_and_excludes_beta(monkeypatch):
 
 
 def test_migrated_replacements_cover_every_old_node_id():
-    replacements = {
-        old_node_id: new_node_id
-        for new_node_id, old_node_id, _ in node_replacements.REPLACEMENTS
-        if old_node_id in OLD_TO_NEW
-    }
-    replacements.update(
-        {
-            old_node_id: new_node_id
-            for (
-                new_node_id,
-                old_node_id,
-                _,
-                _,
-            ) in node_replacements.MAPPED_REPLACEMENTS
-        }
-    )
+    replacements = {old_node_id: new_node_id for new_node_id, old_node_id, _ in node_replacements.REPLACEMENTS if old_node_id in OLD_TO_NEW}
+    replacements.update({old_node_id: new_node_id
+                         for (
+                             new_node_id,
+                             old_node_id,
+                             _,
+                             _,
+                         ) in node_replacements.MAPPED_REPLACEMENTS})
     assert replacements == OLD_TO_NEW
 
 
 def test_scheduler_replacement_widget_order_is_preserved():
-    widgets = {
-        old_node_id: old_widget_ids
-        for _, old_node_id, old_widget_ids in node_replacements.REPLACEMENTS
-    }
-    widgets.update(
-        {
-            old_node_id: old_widget_ids
-            for _, old_node_id, old_widget_ids, _ in node_replacements.MAPPED_REPLACEMENTS
-        }
-    )
+    widgets = {old_node_id: old_widget_ids for _, old_node_id, old_widget_ids in node_replacements.REPLACEMENTS}
+    widgets.update({old_node_id: old_widget_ids for _, old_node_id, old_widget_ids, _ in node_replacements.MAPPED_REPLACEMENTS})
     assert widgets["SigmoidOffsetScheduler"] == [
         "steps",
         "square_k",
@@ -328,10 +295,7 @@ def test_dedicated_schedulers_do_not_expose_postprocessing_controls():
         assert "Sigma Rescale" in schema.description
         assert "Sigma Rescale" in schema.outputs[0].tooltip
 
-    sigmoid_inputs = {
-        value.id
-        for value in scheduler_nodes.UC_SigmoidOffsetScheduler.define_schema().inputs
-    }
+    sigmoid_inputs = {value.id for value in scheduler_nodes.UC_SigmoidOffsetScheduler.define_schema().inputs}
     assert "start_sigma" in sigmoid_inputs
 
 
@@ -343,11 +307,7 @@ def test_scheduler_replacements_drop_obsolete_postprocessing_inputs():
             "SigmaCurveFromPointsScheduler",
             "SigmaCurvePchipScheduler",
         }
-        mapped_ids = {
-            mapping.get(key)
-            for mapping in input_mapping
-            for key in ("new_id", "old_id")
-        }
+        mapped_ids = {mapping.get(key) for mapping in input_mapping for key in ("new_id", "old_id")}
         assert "denoise" not in mapped_ids
         assert "discard_penultimate" not in mapped_ids
         if old_node_id.startswith("SigmaCurve"):
@@ -374,10 +334,7 @@ def test_radiance_node_compensates_before_fixed_penultimate_discard():
 
 
 def test_sigmas_preview_is_registered_and_schema_is_complete():
-    schemas = {
-        node.define_schema().node_id: node.define_schema()
-        for node in scheduler_nodes.SCHEDULER_NODES
-    }
+    schemas = {node.define_schema().node_id: node.define_schema() for node in scheduler_nodes.SCHEDULER_NODES}
     assert "UC_SigmasPreview" in schemas
     schema = schemas["UC_SigmasPreview"]
     assert schema.node_id == "UC_SigmasPreview"
@@ -429,3 +386,57 @@ def test_sigmas_preview_breakdown_handles_edge_cases():
     constant_breakdown = scheduler_helpers.format_sigmas_breakdown(constant_sigmas, print_to_console=False)
     assert "Step" in constant_breakdown
     assert "Normalized" in constant_breakdown
+
+
+def test_piflow_scheduler_contract_and_pi_h3_values():
+    import comfy.model_sampling
+
+    schemas = {node.define_schema().node_id: node.define_schema() for node in scheduler_nodes.SCHEDULER_NODES}
+    assert "UC_PiFlowScheduler" in schemas
+    schema = schemas["UC_PiFlowScheduler"]
+    assert schema.display_name == "pi-Flow Scheduler"
+    assert schema.category == "sampling/custom_sampling/schedulers"
+
+    inputs = {value.id: value for value in schema.inputs}
+    assert list(inputs) == ["model", "steps", "min_raw_t", "max_raw_t", "final_step_size_scale"]
+    assert inputs["steps"].default == 4
+    assert inputs["min_raw_t"].default == 0.0
+    assert inputs["max_raw_t"].default == 0.96
+    assert inputs["final_step_size_scale"].default == 0.6
+    for inp in schema.inputs:
+        assert getattr(inp, "tooltip", None), f"Input {inp.id} missing tooltip"
+    assert len(schema.outputs) == 1
+    assert schema.outputs[0].id == "sigmas"
+    assert getattr(schema.outputs[0], "tooltip", None), "Output sigmas missing tooltip"
+
+    ms = comfy.model_sampling.ModelSamplingAV()
+    ms.set_parameters(shift=12.0, audio_shift=3.0)
+
+    class _H3Model:
+
+        def get_model_object(self, name):
+            assert name == "model_sampling"
+            return ms
+
+    sigmas_4 = scheduler_nodes.UC_PiFlowScheduler.execute(_H3Model()).args[0]
+    assert sigmas_4.device.type == "cpu"
+    assert sigmas_4.dtype == torch.float32
+    assert sigmas_4.shape == (5, )
+    expected_4 = torch.tensor([288.0 / 289.0, 624.0 / 647.0, 384.0 / 427.0, 16.0 / 23.0, 0.0], dtype=torch.float32)
+    assert torch.allclose(sigmas_4, expected_4, atol=1e-6)
+
+    sigmas_2 = scheduler_nodes.UC_PiFlowScheduler.execute(
+        _H3Model(),
+        steps=2,
+        min_raw_t=0.0,
+        max_raw_t=0.93,
+        final_step_size_scale=0.6,
+    ).args[0]
+    expected_2 = torch.tensor([11.16 / 11.23, 33.48 / 38.69, 0.0], dtype=torch.float32)
+    assert torch.allclose(sigmas_2, expected_2, atol=1e-6)
+
+    sigmas_1 = scheduler_nodes.UC_PiFlowScheduler.execute(_H3Model(), steps=1, min_raw_t=0.0, max_raw_t=0.93, final_step_size_scale=0.6).args[0]
+    assert torch.allclose(sigmas_1, torch.tensor([11.16 / 11.23, 0.0], dtype=torch.float32), atol=1e-6)
+
+    with pytest.raises(ValueError, match="max_raw_t must be greater than min_raw_t"):
+        scheduler_nodes.UC_PiFlowScheduler.execute(_H3Model(), steps=2, min_raw_t=0.93, max_raw_t=0.93, final_step_size_scale=0.6)

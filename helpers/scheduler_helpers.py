@@ -1,16 +1,16 @@
 from io import BytesIO
 from typing import Any, Optional
+
 import matplotlib
+
 matplotlib.use("Agg")
+import comfy.samplers
 import matplotlib.pyplot as plt
 import numpy
-from PIL import Image
 import torch
-from scipy.interpolate import PchipInterpolator
-
 from comfy_api.latest import io, ui
-import comfy.samplers
-
+from PIL import Image
+from scipy.interpolate import PchipInterpolator
 
 BASE_SIGMA_POINTS = [
     1.0,
@@ -37,10 +37,7 @@ def rescale_sigmas(sigmas: torch.Tensor, start: float, end: float):
     if sigma_max == sigma_min:
         raise ValueError("Cannot rescale a constant sigma schedule.")
 
-    return (
-        (sigmas - sigma_min) * (start - end) / (sigma_max - sigma_min)
-        + end
-    )
+    return ((sigmas - sigma_min) * (start - end) / (sigma_max - sigma_min) + end)
 
 
 def discard_penultimate_sigma(sigmas: torch.Tensor):
@@ -115,7 +112,7 @@ def power_shift_scheduler(
     total_timesteps = len(model_sampling.sigmas) - 1
     x = numpy.linspace(0, 1, steps, endpoint=False)
     x = x**midpoint_shift
-    ts_normalized = (1 - x**power) ** power
+    ts_normalized = (1 - x**power)**power
     timesteps = numpy.rint(ts_normalized * total_timesteps)
 
     sigmas = []
@@ -144,7 +141,7 @@ def radiance_shift_scheduler(
     real_steps = steps + 1
     x = numpy.linspace(0, 1, real_steps, endpoint=False)
     x = x**midpoint_shift
-    ts_normalized = (1 - x**power) ** power
+    ts_normalized = (1 - x**power)**power
     timesteps = numpy.rint(ts_normalized * total_timesteps)
 
     sigmas = []
@@ -171,9 +168,7 @@ def sigma_curve_scheduler(
     x_base = numpy.linspace(0.0, float(len(base) - 1), len(base))
     x_new = numpy.linspace(0.0, float(len(base) - 1), steps)
     curve_sigmas = numpy.interp(x_new, x_base, base).astype(numpy.float32)
-    sigmas = numpy.concatenate(
-        [curve_sigmas, numpy.array([0.0], dtype=numpy.float32)]
-    )
+    sigmas = numpy.concatenate([curve_sigmas, numpy.array([0.0], dtype=numpy.float32)])
     result = torch.from_numpy(sigmas)
     if discard_penultimate:
         return discard_penultimate_sigma(result)
@@ -189,9 +184,7 @@ def sigma_curve_pchip_scheduler(
     x_base = numpy.linspace(0.0, float(len(base) - 1), len(base))
     x_new = numpy.linspace(0.0, float(len(base) - 1), steps)
     curve_sigmas = PchipInterpolator(x_base, base)(x_new).astype(numpy.float32)
-    sigmas = numpy.concatenate(
-        [curve_sigmas, numpy.array([0.0], dtype=numpy.float32)]
-    )
+    sigmas = numpy.concatenate([curve_sigmas, numpy.array([0.0], dtype=numpy.float32)])
     result = torch.from_numpy(sigmas)
     if discard_penultimate:
         return discard_penultimate_sigma(result)
@@ -215,17 +208,48 @@ def dmad_scheduler(
     return s * t / (1.0 + (s - 1.0) * t)
 
 
+def piflow_scheduler(
+    model_sampling: Any,
+    steps: int = 4,
+    min_raw_t: float = 0.0,
+    max_raw_t: float = 0.96,
+    final_step_size_scale: float = 0.6,
+) -> torch.Tensor:
+    """Piecewise-uniform raw timestep schedule with scaled final step mapped through model_sampling."""
+    step_count = int(steps)
+    min_t = float(min_raw_t)
+    max_t = float(max_raw_t)
+    final_scale = float(final_step_size_scale)
+    if step_count < 1:
+        raise ValueError("steps must be at least 1.")
+    if final_scale <= 0.0:
+        raise ValueError("final_step_size_scale must be greater than 0.")
+    if max_t <= min_t:
+        raise ValueError("max_raw_t must be greater than min_raw_t.")
+
+    step_width = (max_t - min_t) / ((step_count - 1) + final_scale)
+    sigma_max = getattr(model_sampling, "sigma_max", None)
+    sigma_max_value = float(sigma_max) if sigma_max is not None else None
+
+    sigmas = []
+    for index in range(step_count):
+        raw_t = max_t - index * step_width
+        percent = 1.0 - raw_t
+        sigma = float(model_sampling.percent_to_sigma(percent))
+        if percent <= 0.0 and sigma_max_value is not None and sigma > sigma_max_value:
+            sigma = sigma_max_value
+        sigmas.append(sigma)
+    sigmas.append(0.0)
+    return torch.tensor(sigmas, dtype=torch.float32)
+
+
 SCHEDULER_HANDLERS = {
     "dmad": dmad_scheduler,
     "sigmoid_offset": sigmoid_offset_scheduler,
     "power_shift": power_shift_scheduler,
     "radiance_shift": radiance_shift_scheduler,
-    "sigma_curve_from_points": lambda _model_sampling, steps: sigma_curve_scheduler(
-        steps
-    ),
-    "sigma_curve_pchip": lambda _model_sampling, steps: sigma_curve_pchip_scheduler(
-        steps
-    ),
+    "sigma_curve_from_points": lambda _model_sampling, steps: sigma_curve_scheduler(steps),
+    "sigma_curve_pchip": lambda _model_sampling, steps: sigma_curve_pchip_scheduler(steps),
 }
 
 

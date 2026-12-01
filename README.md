@@ -547,6 +547,7 @@ Connect the MOSS-Image `model` (after `ModelSamplingAuraFlow` with `shift = 5.0`
 - `UC_H3LoopSampler`
 - `UC_SamplerDMADReNoise`
 - `UC_DMADSchedule`
+- `UC_PiFlowScheduler`
 - `UC_SigmaRescale`
 - `UC_DiscardPenultimateSigma`
 - `UC_SigmasPreview`
@@ -563,6 +564,13 @@ scheduler selectors. The Power Shift scheduler was inspired by
 
 `UC_SigmaRescale` maps an existing schedule to exact start and end sigma
 values without changing its shape or number of steps.
+
+`UC_PiFlowScheduler` builds a shifted few-step schedule with an independently
+scaled final step using the connected model's flow shift. Defaults match the
+pi-H3 4-step adapter (`steps=4`, `min_raw_t=0.0`, `max_raw_t=0.96`,
+`final_step_size_scale=0.6`); use `steps=2` and `max_raw_t=0.93` for the
+2-step adapter. Connect after `MiniMaxH3SigmaShift` when overriding the
+default flow shift.
 
 The dedicated scheduler nodes do not include Core-style denoise controls or
 optional penultimate-sigma controls. Connect `UC_SigmaRescale` after a
