@@ -601,9 +601,9 @@ def test_h3_reference_components_round_seconds_and_preserve_audio_start():
     result = utils_nodes.UC_MiniMaxH3RefVid.execute(video, megapixels=0.01, duration_seconds=9.3112024)
     prepared, audio, width, height, length, combined_video, transcript, duration = result.result
     assert transcript == ""
-    assert (width, height, length) == (160, 64, 226)
+    assert (width, height, length) == (128, 64, 226)
     assert duration == pytest.approx(226 / 24.0)
-    assert tuple(prepared.shape) == (226, 64, 160, 3)
+    assert tuple(prepared.shape) == (226, 64, 128, 3)
     assert float(prepared[24].mean()) == pytest.approx(10 / 99, abs=1e-6)
     assert float(prepared[-1].mean()) == pytest.approx(94 / 99, abs=1e-6)
     assert audio["sample_rate"] == 32000
@@ -886,7 +886,7 @@ def test_h3_video_disk_cache_reuses_full_decode_across_ranges(tmp_path, monkeypa
     assert shifted.result[5].get_components().images is shifted.result[0]
     assert shifted.result[1]["waveform"][0, 0, 0] == round(39 / 24 * 32000)
     stored = image_helpers.cached_h3_reference_components(cache.InputImpl.VideoFromFile(str(source)), 0.01)
-    assert stored.images.shape == (100, 64, 160, 3)
+    assert stored.images.shape == (100, 64, 128, 3)
     torch.testing.assert_close(stored.audio["waveform"], audio["waveform"])
     assert stored.frame_rate == Fraction(10)
     copied = tmp_path / "copy.mp4"
