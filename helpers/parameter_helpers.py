@@ -1,5 +1,9 @@
 import math
 
+# Aspect errors in the same band rank as equal, so an imperceptible aspect gain
+# never costs a large step away from the pixel target.
+VIDEO_RATIO_ERROR_BAND = 0.005
+
 
 def h3_video_length_from_seconds(seconds: float) -> int:
     if not math.isfinite(seconds) or seconds < 0:
@@ -19,11 +23,13 @@ def select_video_resolution(ratio_width: int, ratio_height: int, megapixels: flo
     Start from the exact-ratio size at the target pixel count. Round one side
     down and up to ``multiple``, then round its exact-ratio partner down and
     up too; do the same starting from the other side. Of those (up to) eight
-    sizes, the one closest to the aspect ratio wins, and distance from the
-    pixel target breaks ties. One megapixel is 1024 x 1024 pixels.
+    sizes, an exact-ratio size wins. Otherwise the aspect error decides, in
+    0.5% bands, and within a band the size closest to the pixel target wins.
+    One megapixel is 1024 x 1024 pixels.
 
     When the target would put a side outside the minimum or maximum, the whole
-    size is scaled into range first, so the ratio survives.
+    size is scaled into range first, so the ratio survives. A ratio that cannot
+    fit between them raises ``ValueError``.
     """
     if ratio_width <= 0 or ratio_height <= 0:
         raise ValueError("Aspect ratio dimensions must be positive.")
@@ -40,19 +46,22 @@ def select_video_resolution(ratio_width: int, ratio_height: int, megapixels: flo
     ratio_width //= ratio_divisor
     ratio_height //= ratio_divisor
     target_pixels = megapixels * 1024 * 1024
-    scale = math.sqrt(target_pixels / (ratio_width * ratio_height))
+    smallest_scale = lowest / min(ratio_width, ratio_height)
+    largest_scale = highest / max(ratio_width, ratio_height)
+    if smallest_scale > largest_scale:
+        raise ValueError("The aspect ratio does not fit between the minimum and maximum resolution.")
     # Scale the whole size into range so clamping one side alone cannot squash the ratio.
-    scale = min(max(scale, lowest / min(ratio_width, ratio_height)), highest / max(ratio_width, ratio_height))
+    scale = min(max(math.sqrt(target_pixels / (ratio_width * ratio_height)), smallest_scale), largest_scale)
 
     def aligned_sides(ideal: float) -> set[int]:
         return {min(max(side, lowest), highest) for side in (math.floor(ideal / multiple) * multiple, math.ceil(ideal / multiple) * multiple)}
 
-    def candidate_key(dimensions: tuple[int, int]) -> tuple[float, float, int, int]:
+    def candidate_key(dimensions: tuple[int, int]) -> tuple[bool, int, float, int, int]:
         width, height = dimensions
         # Ratio error as a factor >= 1, so a size too wide and its mirror too tall rank the same.
         cross_width, cross_height = width * ratio_height, height * ratio_width
         ratio_error = max(cross_width, cross_height) / min(cross_width, cross_height)
-        return ratio_error, abs(width * height - target_pixels), width, height
+        return cross_width != cross_height, math.floor((ratio_error - 1) / VIDEO_RATIO_ERROR_BAND), abs(width * height - target_pixels), width, height
 
     # Each nearby side with the best partners for it, so a coarse multiple still finds an exact-ratio size.
     width_first = [(width, height) for width in aligned_sides(ratio_width * scale) for height in aligned_sides(width * ratio_height / ratio_width)]
