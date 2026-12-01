@@ -76,7 +76,7 @@ class UC_ResolutionSelectorExtended(io.ComfyNode):
 
 
 class UC_VideoResolutionSelector(io.ComfyNode):
-    """Select a multiple-aligned video resolution near a nominal megapixel target."""
+    """Select a multiple-aligned video resolution that keeps the aspect ratio first."""
 
     @classmethod
     def define_schema(cls):
@@ -84,10 +84,10 @@ class UC_VideoResolutionSelector(io.ComfyNode):
             node_id="UC_VideoResolutionSelector",
             display_name="Video Resolution Selector",
             category="utilities",
-            description=("Select a video resolution near the target megapixels while keeping the chosen aspect ratio within the selected tolerance."),
+            description=("Select a video resolution near the target megapixels. The aspect ratio comes first: each side is rounded down or up to the multiple, and the size closest to the aspect ratio wins, exact when the multiple allows it."),
             inputs=[
                 io.Combo.Input("aspect_ratio", options=AspectRatio, default=AspectRatio.WIDESCREEN_H, tooltip="The preferred output aspect ratio."),
-                io.Float.Input("megapixels", default=1.0, min=0.1, max=16.0, step=0.0125, tooltip="Nominal target total megapixels used to choose the nearest viable resolution."),
+                io.Float.Input("megapixels", default=1.0, min=0.1, max=16.0, step=0.0125, tooltip="Target total megapixels, where 1.0 is 1024×1024 pixels. The aspect ratio takes priority, so the output can land slightly above or below this."),
                 io.Int.Input("multiple", default=32, min=8, max=128, step=4, tooltip="Required pixel multiple for both output dimensions."),
                 io.Float.Input("duration_seconds", default=5.16667, min=0.20833, step=0.70833, tooltip="Video duration in seconds at 24 fps. Steps by 17 frames (~0.708s) on the MiniMax H3 5+17k temporal grid. Default is 124 frames (~5.17s). Minimum is 5 frames (~0.21s)."),
             ],

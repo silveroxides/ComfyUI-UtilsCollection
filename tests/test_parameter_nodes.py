@@ -48,27 +48,10 @@ def test_video_resolution_selector_uses_nominal_megapixel_target_with_ratio_tole
     assert width % 32 == height % 32 == 0
 
 
-def test_video_resolution_selector_uses_middle_band_video_rungs():
-    selected = {
-        megapixels: select_video_resolution(
-            16,
-            9,
-            megapixels=megapixels,
-            multiple=32,
-            minimum=256,
-            maximum=4096,
-        )
-        for megapixels in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
-    }
-
-    assert selected == {
-        0.3: (768, 416),
-        0.4: (864, 480),
-        0.5: (1024, 576),
-        0.6: (1024, 576),
-        0.7: (1152, 672),
-        0.8: (1152, 672),
-    }
+def test_video_resolution_selector_prefers_exact_aspect_over_pixel_count():
+    # 0.602 MP sits nearer 672x864 or 704x896 in pixels, but both are ~4% off 3:4.
+    assert select_video_resolution(3, 4, megapixels=0.602, multiple=32, minimum=256, maximum=4096) == (672, 896)
+    assert select_video_resolution(4, 3, megapixels=0.602, multiple=32, minimum=256, maximum=4096) == (896, 672)
 
 
 def test_video_resolution_selector_schema_defaults_to_video_multiple():
