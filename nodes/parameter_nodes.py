@@ -1,19 +1,20 @@
 import logging
 import math
 
+import comfy.model_management as mm
 import torch
+from comfy_api.latest import io
 from tqdm import tqdm
 
-from comfy_api.latest import ComfyExtension, io
-import comfy.model_management as mm
 import nodes
 
-from ..helpers.helper_functions import round_to_nearest, AspectRatio, ASPECT_RATIOS, resize_nchw
+from ..helpers.helper_functions import ASPECT_RATIOS, AspectRatio, resize_nchw, round_to_nearest
 from ..helpers.parameter_helpers import h3_video_length_from_seconds, select_video_resolution
-from ..helpers.video_helpers import resample_video_frames_to_24fps, prepare_video_audio_for_h3
+from ..helpers.video_helpers import prepare_video_audio_for_h3, resample_video_frames_to_24fps
 
 
 class UC_AdjustedResolutionParameters(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -72,7 +73,7 @@ class UC_ResolutionSelectorExtended(io.ComfyNode):
             k = math.ceil(min_k / k_step) * k_step
             width = w_ratio * k
             height = h_ratio * k
-        return io.NodeOutput(width, height, ui={"resolution": (f"{width}×{height}",)})
+        return io.NodeOutput(width, height, ui={"resolution": (f"{width}×{height}", )})
 
 
 class UC_VideoResolutionSelector(io.ComfyNode):
@@ -99,7 +100,7 @@ class UC_VideoResolutionSelector(io.ComfyNode):
         ratio_width, ratio_height = ASPECT_RATIOS[aspect_ratio]
         width, height = select_video_resolution(ratio_width, ratio_height, megapixels, multiple, minimum, nodes.MAX_RESOLUTION)
         length = h3_video_length_from_seconds(duration_seconds)
-        return io.NodeOutput(width, height, length, ui={"resolution": (f"{width}×{height} · {length} frames",)})
+        return io.NodeOutput(width, height, length, ui={"resolution": (f"{width}×{height} · {length} frames", )})
 
 
 class UC_ImageScaleAndResolutionPicker(io.ComfyNode):
@@ -217,9 +218,7 @@ class UC_VideoResolutionAndLengthPicker(io.ComfyNode):
         )
 
     @classmethod
-    def execute(
-        cls, video=None, use_video_duration: bool = True, match_video_length: bool = True, image=None, duration_seconds: float = 5.16667, scale_method: str = "lanczos", crop_method: str = "disabled", aspect_ratio: AspectRatio = AspectRatio.SQUARE, megapixels: float = 1.0, resolution_steps: int = 1, multiple: int = 32
-    ) -> io.NodeOutput:
+    def execute(cls, video=None, use_video_duration: bool = True, match_video_length: bool = True, image=None, duration_seconds: float = 5.16667, scale_method: str = "lanczos", crop_method: str = "disabled", aspect_ratio: AspectRatio = AspectRatio.SQUARE, megapixels: float = 1.0, resolution_steps: int = 1, multiple: int = 32) -> io.NodeOutput:
         total = megapixels * 1024 * 1024
         _ = resolution_steps
 
@@ -319,7 +318,7 @@ class UC_VideoResolutionAndLengthPicker(io.ComfyNode):
                 chunks = []
                 with tqdm(total=samples.shape[0], desc="Resizing Video Frames", unit="frame") as pbar:
                     for start in range(0, samples.shape[0], 16):
-                        chunk = samples[start : start + 16]
+                        chunk = samples[start:start + 16]
                         chunks.append(resize_nchw(chunk, int(adjusted_width), int(adjusted_height), scale_method, crop_method))
                         pbar.update(chunk.shape[0])
                 adjusted_samples = torch.cat(chunks, dim=0)
@@ -360,4 +359,4 @@ class UC_VideoResolutionAndLengthPicker(io.ComfyNode):
 
         length = h3_video_length_from_seconds(effective_duration)
 
-        return io.NodeOutput(adjusted_image_out, adjusted_width, adjusted_height, length, effective_duration, prepared_audio, ui={"resolution": (f"{adjusted_width}×{adjusted_height} · {length} frames · {effective_duration:.2f} s",)})
+        return io.NodeOutput(adjusted_image_out, adjusted_width, adjusted_height, length, effective_duration, prepared_audio, ui={"resolution": (f"{adjusted_width}×{adjusted_height} · {length} frames · {effective_duration:.2f} s", )})

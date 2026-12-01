@@ -4,7 +4,6 @@ import types
 
 import torch
 
-
 CUSTOM_NODE_ROOT = pathlib.Path(__file__).parents[1]
 PACKAGE_NAME = "utils_collection_parameter_test"
 package = types.ModuleType(PACKAGE_NAME)
@@ -16,9 +15,9 @@ from comfy.cli_args import args as cli_args
 prior_cpu = cli_args.cpu
 cli_args.cpu = True
 try:
-    from utils_collection_parameter_test.nodes import parameter_nodes
     from utils_collection_parameter_test.helpers.helper_functions import AspectRatio
     from utils_collection_parameter_test.helpers.parameter_helpers import select_video_resolution
+    from utils_collection_parameter_test.nodes import parameter_nodes
 finally:
     cli_args.cpu = prior_cpu
 
@@ -72,7 +71,7 @@ def test_video_resolution_selector_returns_resolution_preview():
     )
 
     assert output.result == (864, 480, 226)
-    assert output.ui == {"resolution": ("864×480 · 226 frames",)}
+    assert output.ui == {"resolution": ("864×480 · 226 frames", )}
 
 
 def test_regular_resolution_selector_returns_resolution_preview():
@@ -84,13 +83,11 @@ def test_regular_resolution_selector_returns_resolution_preview():
     )
 
     assert output.result == (864, 480)
-    assert output.ui == {"resolution": ("864×480",)}
+    assert output.ui == {"resolution": ("864×480", )}
 
 
 def test_resolution_preview_frontend_is_display_only_and_live():
-    frontend = (CUSTOM_NODE_ROOT / "web" / "resolution_preview.js").read_text(
-        encoding="utf-8"
-    )
+    frontend = (CUSTOM_NODE_ROOT / "web" / "resolution_preview.js").read_text(encoding="utf-8")
 
     assert "onDrawForeground" in frontend
     assert "onWidgetChanged" in frontend
@@ -171,7 +168,7 @@ def test_video_resolution_and_length_picker():
     assert (width, height, length) == (1360, 768, 124)
     assert image_out.shape == (1, 768, 1360, 3)
     assert audio is None
-    assert output.ui == {"resolution": ("1360×768 · 124 frames · 5.17 s",)}
+    assert output.ui == {"resolution": ("1360×768 · 124 frames · 5.17 s", )}
 
     # Execution with input frames and duration
     mock_frames = torch.zeros(48, 100, 200, 3)
