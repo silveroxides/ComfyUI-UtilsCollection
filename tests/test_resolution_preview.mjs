@@ -83,8 +83,8 @@ test("video widget previews agree with backend resolutions before execution", as
   for (const [ratio, megapixels, backendResolution] of [
     ["3:4", 0.5, "640×864"],
     ["3:4", 0.602, "672×896"],
-    ["21:9", 0.7, "1280×544"],
-    ["9:21", 0.7, "544×1280"],
+    ["21:9", 0.7, "1344×576"],
+    ["9:21", 0.7, "576×1344"],
   ]) {
     node.widgets[0].value = ratio;
     node.widgets[1].value = megapixels;

@@ -33,7 +33,7 @@ def test_image_scale_picker_schema_uses_smooth_default_and_positive_scale():
     assert "upscale_by" not in outputs["upscaled_image"].tooltip
 
 
-def test_video_resolution_selector_uses_nominal_megapixel_target_with_ratio_tolerance():
+def test_video_resolution_selector_lands_near_the_megapixel_target():
     width, height = select_video_resolution(
         16,
         9,
@@ -51,6 +51,8 @@ def test_video_resolution_selector_prefers_exact_aspect_over_pixel_count():
     # 0.602 MP sits nearer 672x864 or 704x896 in pixels, but both are ~4% off 3:4.
     assert select_video_resolution(3, 4, megapixels=0.602, multiple=32, minimum=256, maximum=4096) == (672, 896)
     assert select_video_resolution(4, 3, megapixels=0.602, multiple=32, minimum=256, maximum=4096) == (896, 672)
+    # A target below the minimum scales the whole size up rather than clamping only the short side.
+    assert select_video_resolution(3, 1, megapixels=0.1, multiple=32, minimum=256, maximum=4096) == (768, 256)
 
 
 def test_video_resolution_selector_schema_defaults_to_video_multiple():

@@ -50,9 +50,12 @@ function regularResolution(ratioWidth, ratioHeight, megapixels, multiple, minimu
   return [width, height];
 }
 
-// Mirrors select_video_resolution in helpers/parameter_helpers.py: round each
-// side of the exact-ratio size down and up to the multiple, keep the size
-// closest to the aspect ratio, and break ties by distance from the pixel target.
+// Mirrors select_video_resolution in helpers/parameter_helpers.py: round one
+// side of the exact-ratio size down and up to the multiple, round its
+// exact-ratio partner down and up, do the same from the other side, keep the
+// size closest to the aspect ratio, and break ties by distance from the pixel
+// target.
+// maximum defaults to ComfyUI's nodes.MAX_RESOLUTION, which the backend passes.
 function videoResolution(ratioWidth, ratioHeight, megapixels, multiple, minimum, maximum = 16384) {
   const divisor = gcd(ratioWidth, ratioHeight);
   ratioWidth /= divisor;
@@ -60,7 +63,10 @@ function videoResolution(ratioWidth, ratioHeight, megapixels, multiple, minimum,
   const lowest = Math.ceil(minimum / multiple) * multiple;
   const highest = Math.floor(maximum / multiple) * multiple;
   const targetPixels = megapixels * 1024 * 1024;
-  const scale = Math.sqrt(targetPixels / (ratioWidth * ratioHeight));
+  const scale = Math.min(
+    Math.max(Math.sqrt(targetPixels / (ratioWidth * ratioHeight)), lowest / Math.min(ratioWidth, ratioHeight)),
+    highest / Math.max(ratioWidth, ratioHeight),
+  );
   const alignedSides = (ideal) => [...new Set([
     Math.floor(ideal / multiple) * multiple,
     Math.ceil(ideal / multiple) * multiple,
@@ -73,13 +79,18 @@ function videoResolution(ratioWidth, ratioHeight, megapixels, multiple, minimum,
   };
   let best;
   let bestKey;
+  const candidates = [];
   for (const width of alignedSides(ratioWidth * scale)) {
-    for (const height of alignedSides(ratioHeight * scale)) {
-      const key = candidateKey([width, height]);
-      if (!bestKey || compareKeys(key, bestKey) < 0) {
-        best = [width, height];
-        bestKey = key;
-      }
+    for (const height of alignedSides((width * ratioHeight) / ratioWidth)) candidates.push([width, height]);
+  }
+  for (const height of alignedSides(ratioHeight * scale)) {
+    for (const width of alignedSides((height * ratioWidth) / ratioHeight)) candidates.push([width, height]);
+  }
+  for (const candidate of candidates) {
+    const key = candidateKey(candidate);
+    if (!bestKey || compareKeys(key, bestKey) < 0) {
+      best = candidate;
+      bestKey = key;
     }
   }
   return best;

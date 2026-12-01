@@ -85,7 +85,7 @@ class UC_VideoResolutionSelector(io.ComfyNode):
             node_id="UC_VideoResolutionSelector",
             display_name="Video Resolution Selector",
             category="utilities",
-            description=("Select a video resolution near the target megapixels. The aspect ratio comes first: each side is rounded down or up to the multiple, and the size closest to the aspect ratio wins, exact when the multiple allows it."),
+            description=("Select a video resolution near the target megapixels. The aspect ratio comes first: among the multiple-aligned sizes nearest the target, the one closest to the aspect ratio wins."),
             inputs=[
                 io.Combo.Input("aspect_ratio", options=AspectRatio, default=AspectRatio.WIDESCREEN_H, tooltip="The preferred output aspect ratio."),
                 io.Float.Input("megapixels", default=1.0, min=0.1, max=16.0, step=0.0125, tooltip="Target total megapixels, where 1.0 is 1024×1024 pixels. The aspect ratio takes priority, so the output can land slightly above or below this."),
