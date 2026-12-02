@@ -43,7 +43,7 @@ def test_parse_video_timestamp_formats(value, expected):
 
 
 def test_parse_video_timestamps_flattens_delimited_and_nested_values():
-    assert parse_video_timestamps([["0; 1.2"], ("2.5s",)]) == [Fraction(0), Fraction(6, 5), Fraction(5, 2)]
+    assert parse_video_timestamps([["0; 1.2"], ("2.5s", )]) == [Fraction(0), Fraction(6, 5), Fraction(5, 2)]
 
 
 @pytest.mark.parametrize("value", [True, -1, float("inf"), "", "1;;2", "00:00:60.0"])
@@ -139,13 +139,12 @@ def test_text_only_video_timeline_schema_and_outputs():
     assert video_timeline_text(3.0, 3, 0, 0.5, 0.5, 0.5, "0.0s", VIDEO_TEXT_TIMELINE_TEXT_STRUCTURE, VIDEO_TEXT_STRUCTURED_TIMELINE_TEXT_STRUCTURE)[3] == ("Target video duration is 3.04167 seconds divided into 3 segments. Shot 1 at 0.0s, Shot 2 at 1.5s, Shot 3 at 3.0s.")
 
     class FakeVideo:
+
         @staticmethod
         def get_duration():
             return 8.0
 
-    output = UC_VideoTimelineText.execute(
-        segment_count=3, focus_areas=0, focus_one=0.5, focus_two=0.5, focus_three=0.5, timestamp_format="0.0s", timeline_text_structure=VIDEO_TEXT_TIMELINE_TEXT_STRUCTURE, structured_timeline_text_structure=VIDEO_TEXT_STRUCTURED_TIMELINE_TEXT_STRUCTURE, duration=99.0, video=FakeVideo()
-    )
+    output = UC_VideoTimelineText.execute(segment_count=3, focus_areas=0, focus_one=0.5, focus_two=0.5, focus_three=0.5, timestamp_format="0.0s", timeline_text_structure=VIDEO_TEXT_TIMELINE_TEXT_STRUCTURE, structured_timeline_text_structure=VIDEO_TEXT_STRUCTURED_TIMELINE_TEXT_STRUCTURE, duration=99.0, video=FakeVideo())
     assert output[0] == "0.0s, 4.0s, 8.0s"
     assert output[2] == 8.0
     assert output[3] == ("Target video duration is 8 seconds divided into 3 segments. Shot 1 at 0.0s, Shot 2 at 4.0s, Shot 3 at 8.0s.")
@@ -193,15 +192,11 @@ def test_images_to_video_timeline_normalizes_or_returns_black_batch():
 
 
 def test_structured_timeline_text_describes_duration_segments_and_references():
-    assert build_structured_video_timeline_text(12.3, ["00.00s", "01.21s", "02.46s", "05.30s", "06.55s", "07.80s", "10.84s", "12.10s"]) == (
-        "Target video duration is 12.3 seconds divided into 8 segments. Reference each image with <Picture 1> at 00.00s, <Picture 2> at 01.21s, <Picture 3> at 02.46s, <Picture 4> at 05.30s, <Picture 5> at 06.55s, <Picture 6> at 07.80s, <Picture 7> at 10.84s and <Picture 8> at 12.10s."
-    )
+    assert build_structured_video_timeline_text(12.3, ["00.00s", "01.21s", "02.46s", "05.30s", "06.55s", "07.80s", "10.84s", "12.10s"]) == ("Target video duration is 12.3 seconds divided into 8 segments. Reference each image with <Picture 1> at 00.00s, <Picture 2> at 01.21s, <Picture 3> at 02.46s, <Picture 4> at 05.30s, <Picture 5> at 06.55s, <Picture 6> at 07.80s, <Picture 7> at 10.84s and <Picture 8> at 12.10s.")
 
 
 def test_structured_image_timeline_can_repeat_shots_without_picture_references():
-    assert build_structured_video_timeline_text(13.9676, ["0.00s", "6.98s", "13.97s"], ("Target video duration is <<duration>> seconds divided into <<segments>> segments. <<shot>> at <<timestamp>>.")) == (
-        "Target video duration is 13.9676 seconds divided into 3 segments. Shot 1 at 0.00s, Shot 2 at 6.98s, Shot 3 at 13.97s."
-    )
+    assert build_structured_video_timeline_text(13.9676, ["0.00s", "6.98s", "13.97s"], ("Target video duration is <<duration>> seconds divided into <<segments>> segments. <<shot>> at <<timestamp>>.")) == ("Target video duration is 13.9676 seconds divided into 3 segments. Shot 1 at 0.00s, Shot 2 at 6.98s, Shot 3 at 13.97s.")
 
 
 def test_video_timeline_placeholder_aliases_are_consistent():
@@ -217,9 +212,7 @@ def test_index_offset_shifts_all_picture_references():
 
     assert build_structured_video_timeline_text(12.3, timestamps, VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE, 1) == ("Target video duration is 12.3 seconds divided into 2 segments. Reference each image with <Picture 2> at 00.00s and <Picture 3> at 01.21s.")
     assert build_video_timeline_text(timestamps, "custom", "<<picture>> at <<time>>", 1) == ("<Picture 2> at 00.00s\n<Picture 3> at 01.21s")
-    assert build_video_timeline_text(timestamps, "H3 alignment prefix", VIDEO_TIMELINE_TEXT_STRUCTURE, 1) == (
-        "For the target video, at 00.00s into the target video, <Picture 2> (from [Shot 1]) is fully referenced.\nFor the target video, at 01.21s into the target video, <Picture 3> (from [Shot 2]) is fully referenced."
-    )
+    assert build_video_timeline_text(timestamps, "H3 alignment prefix", VIDEO_TIMELINE_TEXT_STRUCTURE, 1) == ("For the target video, at 00.00s into the target video, <Picture 2> (from [Shot 1]) is fully referenced.\nFor the target video, at 01.21s into the target video, <Picture 3> (from [Shot 2]) is fully referenced.")
 
 
 def test_zero_time_is_output_position_zero_and_spacing_removes_near_duplicate():
@@ -277,6 +270,7 @@ def test_timeline_reuses_formatted_timestamp_literals_without_unit_rewriting():
 
 
 class _FakeFrame:
+
     def __init__(self, pts, key_frame, value, time_base=Fraction(1, 1000)):
         self.pts = pts
         self.time_base = time_base
@@ -290,12 +284,14 @@ class _FakeFrame:
 
 
 class _FakeStream:
+
     def __init__(self, start_time=0, time_base=Fraction(1, 1000)):
         self.start_time = start_time
         self.time_base = time_base
 
 
 class _FakeContainer:
+
     def __init__(self, frames, stream):
         self._frames = frames
         self.streams = types.SimpleNamespace(video=[stream])
@@ -316,6 +312,7 @@ class _FakeContainer:
 
 
 class _FakeVideo:
+
     def __init__(self, start_time=0.0, duration=0.0, runtime=1.25):
         self._trim = (start_time, duration)
         self._runtime = runtime
@@ -350,9 +347,7 @@ def test_sampler_outputs_aligned_batch_list_and_metadata(monkeypatch):
     monkeypatch.setattr(image_helpers.av, "open", lambda source, mode: _FakeContainer(frames, stream))
 
     video = _FakeVideo()
-    sampled = sample_video_frames_as_images(
-        video, "codec keyframes", maximum_frames=0, include_zero_time=True, minimum_spacing_seconds=0.25, keyframe_stride=1, timestamp_format="00.000s", timeline_style="custom", timeline_text_structure="<<picture>> at <<time>>", structured_timeline_text_structure=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE
-    )
+    sampled = sample_video_frames_as_images(video, "codec keyframes", maximum_frames=0, include_zero_time=True, minimum_spacing_seconds=0.25, keyframe_stride=1, timestamp_format="00.000s", timeline_style="custom", timeline_text_structure="<<picture>> at <<time>>", structured_timeline_text_structure=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE)
 
     assert sampled.image_batch.shape == (3, 2, 3, 3)
     assert len(sampled.image_list) == 3
@@ -372,9 +367,7 @@ def test_single_decimal_timestamps_stay_aligned_with_selected_images(monkeypatch
     stream = _FakeStream()
     monkeypatch.setattr(image_helpers.av, "open", lambda source, mode: _FakeContainer(frames, stream))
 
-    sampled = sample_video_frames_as_images(
-        _FakeVideo(), "codec keyframes", maximum_frames=0, include_zero_time=True, minimum_spacing_seconds=0, keyframe_stride=1, timestamp_format="0.0s", timeline_style="custom", timeline_text_structure="<<time>>", structured_timeline_text_structure=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE
-    )
+    sampled = sample_video_frames_as_images(_FakeVideo(), "codec keyframes", maximum_frames=0, include_zero_time=True, minimum_spacing_seconds=0, keyframe_stride=1, timestamp_format="0.0s", timeline_style="custom", timeline_text_structure="<<time>>", structured_timeline_text_structure=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE)
 
     assert sampled.timestamps == ["0.0s", "0.3s", "1.0s"]
     assert torch.allclose(sampled.image_batch[0], torch.zeros((2, 3, 3)))
@@ -387,9 +380,7 @@ def test_uniform_pts_selects_frames_after_rounding_targets(monkeypatch):
     stream = _FakeStream()
     monkeypatch.setattr(image_helpers.av, "open", lambda source, mode: _FakeContainer(frames, stream))
 
-    sampled = sample_video_frames_as_images(
-        _FakeVideo(runtime=0.75), "uniform PTS", maximum_frames=3, include_zero_time=True, minimum_spacing_seconds=0, keyframe_stride=1, timestamp_format="0.0s", timeline_style="custom", timeline_text_structure="<<time>>", structured_timeline_text_structure=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE
-    )
+    sampled = sample_video_frames_as_images(_FakeVideo(runtime=0.75), "uniform PTS", maximum_frames=3, include_zero_time=True, minimum_spacing_seconds=0, keyframe_stride=1, timestamp_format="0.0s", timeline_style="custom", timeline_text_structure="<<time>>", structured_timeline_text_structure=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE)
 
     assert sampled.timestamps == ["0.0s", "0.4s", "0.7s"]
     assert torch.allclose(sampled.image_batch[0], torch.zeros((2, 3, 3)))
@@ -405,9 +396,7 @@ def test_sampler_rejects_timestamp_shift_between_selection_and_decode(monkeypatc
     monkeypatch.setattr(image_helpers.av, "open", lambda source, mode: _FakeContainer(next(calls), stream))
 
     with pytest.raises(ValueError, match="Video timestamps changed between selection and decoding"):
-        sample_video_frames_as_images(
-            _FakeVideo(), "codec keyframes", maximum_frames=0, include_zero_time=True, minimum_spacing_seconds=0, keyframe_stride=1, timestamp_format="0.0s", timeline_style="custom", timeline_text_structure="<<time>>", structured_timeline_text_structure=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE
-        )
+        sample_video_frames_as_images(_FakeVideo(), "codec keyframes", maximum_frames=0, include_zero_time=True, minimum_spacing_seconds=0, keyframe_stride=1, timestamp_format="0.0s", timeline_style="custom", timeline_text_structure="<<time>>", structured_timeline_text_structure=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE)
 
 
 @pytest.mark.parametrize("source_rate,source_count", [(24, 778), (30, 972)])
@@ -426,9 +415,9 @@ def test_h3_indexed_segments_cover_source_without_borrowing_padding(source_rate,
         assert preview["padded_frames"] == paddings[index]
         assert length == lengths[index]
         expected = [min(round(frame * source_rate / 24), source_count - 1) for frame in range(start, stop)]
-        assert frames[: stop - start, 0, 0, 0].tolist() == expected
+        assert frames[:stop - start, 0, 0, 0].tolist() == expected
         if paddings[index]:
-            assert frames[stop - start :, 0, 0, 0].eq(expected[-1]).all()
+            assert frames[stop - start:, 0, 0, 0].eq(expected[-1]).all()
         audio_stop = min(round(stop / 24 * 32000), components.audio["waveform"].shape[-1])
         samples = audio_stop - round(start / 24 * 32000)
         assert audio["waveform"][0, 0, 0] == round(start / 24 * 32000)
@@ -601,9 +590,9 @@ def test_h3_reference_components_round_seconds_and_preserve_audio_start():
     result = utils_nodes.UC_MiniMaxH3RefVid.execute(video, megapixels=0.01, duration_seconds=9.3112024)
     prepared, audio, width, height, length, combined_video, transcript, duration = result.result
     assert transcript == ""
-    assert (width, height, length) == (160, 64, 226)
+    assert (width, height, length) == (128, 64, 226)
     assert duration == pytest.approx(226 / 24.0)
-    assert tuple(prepared.shape) == (226, 64, 160, 3)
+    assert tuple(prepared.shape) == (226, 64, 128, 3)
     assert float(prepared[24].mean()) == pytest.approx(10 / 99, abs=1e-6)
     assert float(prepared[-1].mean()) == pytest.approx(94 / 99, abs=1e-6)
     assert audio["sample_rate"] == 32000
@@ -886,7 +875,7 @@ def test_h3_video_disk_cache_reuses_full_decode_across_ranges(tmp_path, monkeypa
     assert shifted.result[5].get_components().images is shifted.result[0]
     assert shifted.result[1]["waveform"][0, 0, 0] == round(39 / 24 * 32000)
     stored = image_helpers.cached_h3_reference_components(cache.InputImpl.VideoFromFile(str(source)), 0.01)
-    assert stored.images.shape == (100, 64, 160, 3)
+    assert stored.images.shape == (100, 64, 128, 3)
     torch.testing.assert_close(stored.audio["waveform"], audio["waveform"])
     assert stored.frame_rate == Fraction(10)
     copied = tmp_path / "copy.mp4"
@@ -1258,7 +1247,7 @@ def test_h3_cache_caps_high_fps_unscaled_resolution_and_byte_budget(tmp_path, mo
 
     os.utime(older, (1000, 1000))
     os.utime(newer, (2000, 2000))
-    image_helpers._prune_video_component_cache(uncached_dir / "utilscollection_video_components", max_total_bytes=700, keep_paths=(newer,))
+    image_helpers._prune_video_component_cache(uncached_dir / "utilscollection_video_components", max_total_bytes=700, keep_paths=(newer, ))
     assert not older.exists()
     assert newer.exists()
 
@@ -1321,6 +1310,7 @@ def test_h3_video_segments_bounds_cpu_decode_resize_and_encode_threads(tmp_path,
         orig_av_open = video_helpers.av.open
 
         class _ContainerProxy:
+
             def __init__(self, inner):
                 self._inner = inner
 

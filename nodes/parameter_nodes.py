@@ -1,19 +1,20 @@
 import logging
 import math
 
+import comfy.model_management as mm
 import torch
+from comfy_api.latest import io
 from tqdm import tqdm
 
-from comfy_api.latest import ComfyExtension, io
-import comfy.model_management as mm
 import nodes
 
-from ..helpers.helper_functions import round_to_nearest, AspectRatio, ASPECT_RATIOS, resize_nchw
+from ..helpers.helper_functions import ASPECT_RATIOS, AspectRatio, resize_nchw, round_to_nearest
 from ..helpers.parameter_helpers import h3_video_length_from_seconds, select_video_resolution
-from ..helpers.video_helpers import resample_video_frames_to_24fps, prepare_video_audio_for_h3
+from ..helpers.video_helpers import prepare_video_audio_for_h3, resample_video_frames_to_24fps
 
 
 class UC_AdjustedResolutionParameters(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -72,11 +73,11 @@ class UC_ResolutionSelectorExtended(io.ComfyNode):
             k = math.ceil(min_k / k_step) * k_step
             width = w_ratio * k
             height = h_ratio * k
-        return io.NodeOutput(width, height, ui={"resolution": (f"{width}×{height}",)})
+        return io.NodeOutput(width, height, ui={"resolution": (f"{width}×{height}", )})
 
 
 class UC_VideoResolutionSelector(io.ComfyNode):
-    """Select a multiple-aligned video resolution near a nominal megapixel target."""
+    """Select a multiple-aligned video resolution that keeps the aspect ratio first."""
 
     @classmethod
     def define_schema(cls):
@@ -84,10 +85,10 @@ class UC_VideoResolutionSelector(io.ComfyNode):
             node_id="UC_VideoResolutionSelector",
             display_name="Video Resolution Selector",
             category="utilities",
-            description=("Select a video resolution near the target megapixels while keeping the chosen aspect ratio within the selected tolerance."),
+            description=("Select a video resolution near the target megapixels. The aspect ratio comes first: among the multiple-aligned sizes nearest the target, the one closest to the aspect ratio wins."),
             inputs=[
                 io.Combo.Input("aspect_ratio", options=AspectRatio, default=AspectRatio.WIDESCREEN_H, tooltip="The preferred output aspect ratio."),
-                io.Float.Input("megapixels", default=1.0, min=0.1, max=16.0, step=0.0125, tooltip="Nominal target total megapixels used to choose the nearest viable resolution."),
+                io.Float.Input("megapixels", default=1.0, min=0.1, max=16.0, step=0.0125, tooltip="Target total megapixels, where 1.0 is 1024×1024 pixels. The aspect ratio takes priority, so the output can land slightly above or below this."),
                 io.Int.Input("multiple", default=32, min=8, max=128, step=4, tooltip="Required pixel multiple for both output dimensions."),
                 io.Float.Input("duration_seconds", default=5.16667, min=0.20833, step=0.70833, tooltip="Video duration in seconds at 24 fps. Steps by 17 frames (~0.708s) on the MiniMax H3 5+17k temporal grid. Default is 124 frames (~5.17s). Minimum is 5 frames (~0.21s)."),
             ],
@@ -99,7 +100,7 @@ class UC_VideoResolutionSelector(io.ComfyNode):
         ratio_width, ratio_height = ASPECT_RATIOS[aspect_ratio]
         width, height = select_video_resolution(ratio_width, ratio_height, megapixels, multiple, minimum, nodes.MAX_RESOLUTION)
         length = h3_video_length_from_seconds(duration_seconds)
-        return io.NodeOutput(width, height, length, ui={"resolution": (f"{width}×{height} · {length} frames",)})
+        return io.NodeOutput(width, height, length, ui={"resolution": (f"{width}×{height} · {length} frames", )})
 
 
 class UC_ImageScaleAndResolutionPicker(io.ComfyNode):
@@ -217,9 +218,7 @@ class UC_VideoResolutionAndLengthPicker(io.ComfyNode):
         )
 
     @classmethod
-    def execute(
-        cls, video=None, use_video_duration: bool = True, match_video_length: bool = True, image=None, duration_seconds: float = 5.16667, scale_method: str = "lanczos", crop_method: str = "disabled", aspect_ratio: AspectRatio = AspectRatio.SQUARE, megapixels: float = 1.0, resolution_steps: int = 1, multiple: int = 32
-    ) -> io.NodeOutput:
+    def execute(cls, video=None, use_video_duration: bool = True, match_video_length: bool = True, image=None, duration_seconds: float = 5.16667, scale_method: str = "lanczos", crop_method: str = "disabled", aspect_ratio: AspectRatio = AspectRatio.SQUARE, megapixels: float = 1.0, resolution_steps: int = 1, multiple: int = 32) -> io.NodeOutput:
         total = megapixels * 1024 * 1024
         _ = resolution_steps
 
@@ -319,7 +318,7 @@ class UC_VideoResolutionAndLengthPicker(io.ComfyNode):
                 chunks = []
                 with tqdm(total=samples.shape[0], desc="Resizing Video Frames", unit="frame") as pbar:
                     for start in range(0, samples.shape[0], 16):
-                        chunk = samples[start : start + 16]
+                        chunk = samples[start:start + 16]
                         chunks.append(resize_nchw(chunk, int(adjusted_width), int(adjusted_height), scale_method, crop_method))
                         pbar.update(chunk.shape[0])
                 adjusted_samples = torch.cat(chunks, dim=0)
@@ -360,4 +359,4 @@ class UC_VideoResolutionAndLengthPicker(io.ComfyNode):
 
         length = h3_video_length_from_seconds(effective_duration)
 
-        return io.NodeOutput(adjusted_image_out, adjusted_width, adjusted_height, length, effective_duration, prepared_audio, ui={"resolution": (f"{adjusted_width}×{adjusted_height} · {length} frames · {effective_duration:.2f} s",)})
+        return io.NodeOutput(adjusted_image_out, adjusted_width, adjusted_height, length, effective_duration, prepared_audio, ui={"resolution": (f"{adjusted_width}×{adjusted_height} · {length} frames · {effective_duration:.2f} s", )})

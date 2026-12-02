@@ -5,12 +5,8 @@ import {
   resolutionPreviewMinimumSize,
 } from "./resolution_preview_layout.js";
 
-const VIDEO_MIDDLE_BAND_RESOLUTIONS = {
-  "7:3": [[896, 384], [1120, 480], [1280, 544]],
-  "16:9": [[768, 416], [864, 480], [1024, 576], [1152, 672]],
-  "16:10": [[768, 480], [1024, 640]],
-  "4:3": [[640, 480], [768, 576], [864, 672], [1024, 768]],
-};
+// Matches VIDEO_RATIO_ERROR_BAND in helpers/parameter_helpers.py.
+const VIDEO_RATIO_ERROR_BAND = 0.005;
 
 function gcd(left, right) {
   while (right) [left, right] = [right, left % right];
@@ -57,58 +53,49 @@ function regularResolution(ratioWidth, ratioHeight, megapixels, multiple, minimu
   return [width, height];
 }
 
-function videoResolution(ratioWidth, ratioHeight, megapixels, multiple, minimum) {
+// Mirrors select_video_resolution in helpers/parameter_helpers.py: round one
+// side of the exact-ratio size down and up to the multiple, round its
+// exact-ratio partner down and up, do the same from the other side, keep the
+// exact-ratio size if there is one, else rank aspect error in 0.5% bands and
+// break ties by distance from the pixel target. Returns null when the ratio
+// cannot fit between the minimum and maximum (the backend raises).
+// maximum defaults to ComfyUI's nodes.MAX_RESOLUTION, which the backend passes.
+function videoResolution(ratioWidth, ratioHeight, megapixels, multiple, minimum, maximum = 16384) {
   const divisor = gcd(ratioWidth, ratioHeight);
   ratioWidth /= divisor;
   ratioHeight /= divisor;
-  const landscape = ratioWidth >= ratioHeight;
-  const landscapeRatio = landscape
-    ? [ratioWidth, ratioHeight]
-    : [ratioHeight, ratioWidth];
+  const lowest = Math.ceil(minimum / multiple) * multiple;
+  const highest = Math.floor(maximum / multiple) * multiple;
   const targetPixels = megapixels * 1024 * 1024;
-  const middleBand = VIDEO_MIDDLE_BAND_RESOLUTIONS[landscapeRatio.join(":")];
-  if (megapixels >= 0.3 && megapixels <= 0.8 && middleBand) {
-    const candidates = middleBand
-      .map(([width, height]) => (landscape ? [width, height] : [height, width]))
-      .filter(([width, height]) => (
-        width % multiple === 0
-        && height % multiple === 0
-        && width >= minimum
-        && height >= minimum
-      ));
-    if (candidates.length) {
-      return candidates.reduce((best, candidate) => (
-        Math.abs(candidate[0] * candidate[1] - targetPixels)
-          < Math.abs(best[0] * best[1] - targetPixels)
-          ? candidate
-          : best
-      ));
-    }
-  }
-
-  const anchorRatio = landscape ? ratioWidth : ratioHeight;
-  const companionRatio = landscape ? ratioHeight : ratioWidth;
-  const anchorStep = lcm(multiple, anchorRatio);
-  const minimumAnchor = Math.ceil(minimum / anchorStep) * anchorStep;
-  const maximum = 8192;
+  const smallestScale = lowest / Math.min(ratioWidth, ratioHeight);
+  const largestScale = highest / Math.max(ratioWidth, ratioHeight);
+  if (smallestScale > largestScale) return null;
+  const scale = Math.min(Math.max(Math.sqrt(targetPixels / (ratioWidth * ratioHeight)), smallestScale), largestScale);
+  const alignedSides = (ideal) => [...new Set([
+    Math.floor(ideal / multiple) * multiple,
+    Math.ceil(ideal / multiple) * multiple,
+  ].map((side) => Math.min(Math.max(side, lowest), highest)))];
+  const candidateKey = ([width, height]) => {
+    const crossWidth = width * ratioHeight;
+    const crossHeight = height * ratioWidth;
+    const ratioError = Math.max(crossWidth, crossHeight) / Math.min(crossWidth, crossHeight);
+    const ratioBand = Math.floor((ratioError - 1) / VIDEO_RATIO_ERROR_BAND);
+    return [crossWidth !== crossHeight ? 1 : 0, ratioBand, Math.abs(width * height - targetPixels), width, height];
+  };
   let best;
   let bestKey;
-  for (let anchor = minimumAnchor; anchor <= maximum; anchor += anchorStep) {
-    const idealCompanion = (anchor * companionRatio) / anchorRatio;
-    const companions = new Set([
-      Math.floor(idealCompanion / multiple) * multiple,
-      Math.ceil(idealCompanion / multiple) * multiple,
-    ]);
-    for (const companion of companions) {
-      if (companion < minimum || companion > maximum) continue;
-      const [width, height] = landscape ? [anchor, companion] : [companion, anchor];
-      const megapixelError = Math.abs(width * height - targetPixels) / targetPixels;
-      const ratioError = Math.abs((width / height) / (ratioWidth / ratioHeight) - 1);
-      const key = [megapixelError, ratioError, width, height];
-      if (!bestKey || compareKeys(key, bestKey) < 0) {
-        best = [width, height];
-        bestKey = key;
-      }
+  const candidates = [];
+  for (const width of alignedSides(ratioWidth * scale)) {
+    for (const height of alignedSides((width * ratioHeight) / ratioWidth)) candidates.push([width, height]);
+  }
+  for (const height of alignedSides(ratioHeight * scale)) {
+    for (const width of alignedSides((height * ratioWidth) / ratioHeight)) candidates.push([width, height]);
+  }
+  for (const candidate of candidates) {
+    const key = candidateKey(candidate);
+    if (!bestKey || compareKeys(key, bestKey) < 0) {
+      best = candidate;
+      bestKey = key;
     }
   }
   return best;
@@ -195,9 +182,11 @@ function updatePreview(node, backendValue) {
     const multiple = Number(widgetValue(node, "multiple"));
     const minimum = Number(widgetValue(node, "minimum")) || 256;
     if (!ratio || !megapixels || !multiple) return;
-    const [width, height] = node.__ucVideoResolutionSelector
+    const size = node.__ucVideoResolutionSelector
       ? videoResolution(...ratio, megapixels, multiple, minimum)
       : regularResolution(...ratio, megapixels, multiple, minimum);
+    if (!size) return;
+    const [width, height] = size;
     const length = (node.__ucVideoResolutionSelector || node.__ucVideoLengthPicker) && !widgetIsLinked(node, "duration_seconds")
       ? h3VideoLengthFromSeconds(Number(widgetValue(node, "duration_seconds")))
       : null;

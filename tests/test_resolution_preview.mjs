@@ -51,7 +51,7 @@ test("collapsed nodes keep their collapsed size", () => {
   assert.deepEqual(size, [90, 30]);
 });
 
-test("video widget previews agree with backend middle-band resolutions before execution", async () => {
+test("video widget previews agree with backend resolutions before execution", async () => {
   const source = await readFile(new URL("../web/resolution_preview.js", import.meta.url), "utf8");
   let extension;
   vm.runInNewContext(source.replace(/^import[\s\S]*?;\r?$/gm, ""), {
@@ -79,11 +79,12 @@ test("video widget previews agree with backend middle-band resolutions before ex
   await extension.beforeRegisterNodeDef(Node, { name: "UC_VideoResolutionSelector" });
   const node = new Node();
   node.onNodeCreated();
-  assert.equal(node.__ucResolutionPreview, "864×672 · 124 frames");
+  assert.equal(node.__ucResolutionPreview, "864×640 · 124 frames");
   for (const [ratio, megapixels, backendResolution] of [
-    ["3:4", 0.5, "672×864"],
-    ["21:9", 0.7, "1280×544"],
-    ["9:21", 0.7, "544×1280"],
+    ["3:4", 0.5, "640×864"],
+    ["3:4", 0.602, "672×896"],
+    ["21:9", 0.7, "1344×576"],
+    ["9:21", 0.7, "576×1344"],
   ]) {
     node.widgets[0].value = ratio;
     node.widgets[1].value = megapixels;
