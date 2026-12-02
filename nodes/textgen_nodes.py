@@ -133,11 +133,11 @@ def _fuse_qwen_primary_sources(passes, config, device, mask_cache):
             raise ValueError("Qwen fusion source prompts produced incompatible text layouts.")
         if embeds.shape[-1] != canonical.shape[-1]:
             raise ValueError("Qwen fusion source prompts produced incompatible embedding dimensions.")
-        primary.append(embeds[0, source_start : source_start + source_size].to(device))
+        primary.append(embeds[0, source_start:source_start + source_size].to(device))
         grids.append(grid)
     fused = fuse_visual_token_sources(primary, config, device, mask_cache, size, grids)
     canonical = canonical.clone()
-    canonical[0, start : start + size] = fused
+    canonical[0, start:start + size] = fused
     return canonical, canonical_info, grids, size
 
 
@@ -196,8 +196,24 @@ def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, th
 # -----------------------------------------------------------------------------
 
 MODEL_TEMPLATES = {
-    "qwen35": {"system_prefix": "<|im_start|>system\n", "system_suffix": "<|im_end|>\n", "user_prefix": "<|im_start|>user\n", "user_suffix": "<|im_end|>\n", "assistant_prefix": "<|im_start|>assistant\n", "visual_token": "<|vision_start|><|image_pad|><|vision_end|>", "suppress_thinking": "<think>\n\n</think>\n\n"},
-    "qwen3vl": {"system_prefix": "<|im_start|>system\n", "system_suffix": "<|im_end|>\n", "user_prefix": "<|im_start|>user\n", "user_suffix": "<|im_end|>\n", "assistant_prefix": "<|im_start|>assistant\n", "visual_token": "<|vision_start|><|image_pad|><|vision_end|>", "suppress_thinking": None},
+    "qwen35": {
+        "system_prefix": "<|im_start|>system\n",
+        "system_suffix": "<|im_end|>\n",
+        "user_prefix": "<|im_start|>user\n",
+        "user_suffix": "<|im_end|>\n",
+        "assistant_prefix": "<|im_start|>assistant\n",
+        "visual_token": "<|vision_start|><|image_pad|><|vision_end|>",
+        "suppress_thinking": "<think>\n\n</think>\n\n"
+    },
+    "qwen3vl": {
+        "system_prefix": "<|im_start|>system\n",
+        "system_suffix": "<|im_end|>\n",
+        "user_prefix": "<|im_start|>user\n",
+        "user_suffix": "<|im_end|>\n",
+        "assistant_prefix": "<|im_start|>assistant\n",
+        "visual_token": "<|vision_start|><|image_pad|><|vision_end|>",
+        "suppress_thinking": None
+    },
     "llama3": {
         "system_prefix": "<|start_header_id|>system<|end_header_id|>\n\n",
         "system_suffix": "<|eot_id|>",
@@ -207,9 +223,33 @@ MODEL_TEMPLATES = {
         "visual_token": "<image_soft_token>",
         "suppress_thinking": None,
     },
-    "gemma": {"system_prefix": "<start_of_turn>system\n", "system_suffix": "<end_of_turn>\n", "user_prefix": "<start_of_turn>user\n", "user_suffix": "<end_of_turn>\n", "assistant_prefix": "<start_of_turn>model\n", "visual_token": "<img><image_soft_token><end_of_image>", "suppress_thinking": "<think>\n\n</think>\n\n"},
-    "gemma4": {"system_prefix": "", "system_suffix": "", "user_prefix": "", "user_suffix": "", "assistant_prefix": "", "visual_token": "<|image><|image|><image|>", "suppress_thinking": None},
-    "custom": {"system_prefix": "", "system_suffix": "\n", "user_prefix": "\nUser: ", "user_suffix": "", "assistant_prefix": "\nAssistant: ", "visual_token": "<image>", "suppress_thinking": None},
+    "gemma": {
+        "system_prefix": "<start_of_turn>system\n",
+        "system_suffix": "<end_of_turn>\n",
+        "user_prefix": "<start_of_turn>user\n",
+        "user_suffix": "<end_of_turn>\n",
+        "assistant_prefix": "<start_of_turn>model\n",
+        "visual_token": "<img><image_soft_token><end_of_image>",
+        "suppress_thinking": "<think>\n\n</think>\n\n"
+    },
+    "gemma4": {
+        "system_prefix": "",
+        "system_suffix": "",
+        "user_prefix": "",
+        "user_suffix": "",
+        "assistant_prefix": "",
+        "visual_token": "<|image><|image|><image|>",
+        "suppress_thinking": None
+    },
+    "custom": {
+        "system_prefix": "",
+        "system_suffix": "\n",
+        "user_prefix": "\nUser: ",
+        "user_suffix": "",
+        "assistant_prefix": "\nAssistant: ",
+        "visual_token": "<image>",
+        "suppress_thinking": None
+    },
 }
 
 
@@ -358,7 +398,14 @@ class UC_TextGenerate(io.ComfyNode):
         if clip is None:
             raise RuntimeError("ERROR: CLIP/TextEncoder input is invalid: None")
 
-        mtp_val = {"off": False, "auto": True}.get(mtp, int(mtp) if str(mtp).isdigit() else mtp)
+        if isinstance(mtp, bool):
+            mtp_val = mtp
+        elif mtp is None or str(mtp).strip().lower() == "off":
+            mtp_val = False
+        elif str(mtp).strip().lower() == "auto":
+            mtp_val = True
+        else:
+            mtp_val = str(mtp)
 
         template_name = detect_textgen_template(clip)
 
@@ -442,11 +489,11 @@ class UC_TextGenerate(io.ComfyNode):
 
         if template_name == "gemma4":
             if has_keywords:
-                modified_prompt = visual_marker_pattern.sub(lambda m: (images_vl.extend(resolved_visuals[int(m.group(1))][i : i + 1] for i in range(resolved_visuals[int(m.group(1))].shape[0])), "")[1], modified_prompt)
+                modified_prompt = visual_marker_pattern.sub(lambda m: (images_vl.extend(resolved_visuals[int(m.group(1))][i:i + 1] for i in range(resolved_visuals[int(m.group(1))].shape[0])), "")[1], modified_prompt)
             else:
                 for num in sorted(raw_images.keys()):
                     processed_img = processed_images[ImageInputMapping.get_display_name(num, is_zero_indexed)]
-                    images_vl.extend(processed_img[i : i + 1] for i in range(processed_img.shape[0]))
+                    images_vl.extend(processed_img[i:i + 1] for i in range(processed_img.shape[0]))
             video_frames = None
             schema_active = isinstance(response_schema, dict) and bool(response_schema)
             prefill_open = ""
@@ -476,7 +523,7 @@ class UC_TextGenerate(io.ComfyNode):
                     image = resolved_visuals[int(match.group(1))]
                     tokens_list = []
                     for index in range(image.shape[0]):
-                        images_vl.append(image[index : index + 1])
+                        images_vl.append(image[index:index + 1])
                         tokens_list.append(v_token)
                     return "".join(tokens_list)
 
@@ -488,7 +535,7 @@ class UC_TextGenerate(io.ComfyNode):
                     display_name = ImageInputMapping.get_display_name(num, is_zero_indexed)
                     processed_img = processed_images[display_name]
                     for index in range(processed_img.shape[0]):
-                        images_vl.append(processed_img[index : index + 1])
+                        images_vl.append(processed_img[index:index + 1])
                         image_prompt_prefix += v_token
                 modified_prompt = image_prompt_prefix + modified_prompt
 
@@ -503,7 +550,7 @@ class UC_TextGenerate(io.ComfyNode):
                     video_batches.append(vf)
                     vp = qwen3vl_video_prompt(sampled_indices, video_fps)
                     if vid_idx > 1 and vp.startswith("Video 1:"):
-                        vp = f"Video {vid_idx}:" + vp[len("Video 1:") :]
+                        vp = f"Video {vid_idx}:" + vp[len("Video 1:"):]
                     video_prompt_prefix += vp
                 video_frames = video_batches[0] if len(video_batches) == 1 else video_batches
                 modified_prompt = video_prompt_prefix + modified_prompt
@@ -514,7 +561,7 @@ class UC_TextGenerate(io.ComfyNode):
                 first = modified_prompt.find(v_token)
                 if first < 0:
                     raise ValueError("Active visual fusion could not locate the resolved visual marker in the prompt.")
-                modified_prompt = modified_prompt[:first] + v_token + modified_prompt[first + len(v_token) :].replace(v_token, "")
+                modified_prompt = modified_prompt[:first] + v_token + modified_prompt[first + len(v_token):].replace(v_token, "")
 
             if template_name in {"qwen3vl", "qwen35"}:
                 picture_number = 0
@@ -585,7 +632,7 @@ class UC_TextGenerate(io.ComfyNode):
                 used_seed = (int(resolved_seed) + attempt) & 0xFFFFFFFFFFFFFFFF
                 generation_args["seed"] = used_seed
 
-            with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name == "qwen35"), mtp=mtp_val):
+            with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val):
                 if video_frames is not None:
                     generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking)
                 elif fusion_active:
@@ -653,7 +700,7 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
                 io.Image.Input("image", optional=True),
                 io.Int.Input("max_length", default=512, min=1, max=8192),
                 io.Boolean.Input("thinking", optional=True, default=False, tooltip="Include model thinking text when available."),
-                io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5"], default="auto", optional=True, tooltip="Multi-token speculative decoding when supported by the loaded model (auto adapts depth; off disables it)."),
+                io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Multi-token speculative decoding when supported by the loaded model (auto adapts depth; off disables it)."),
                 ResponseSchema.Input("response_schema", display_name="Response Schema", optional=True, tooltip="Optional JSON Schema (such as from VLM System Instruction Presets or Configure Gemini Response Schema) to enforce structured JSON output."),
                 io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="Sampling Mode"),
             ],
@@ -690,8 +737,10 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
         # Assistant block
         result += "<|im_start|>assistant\n"
 
-        # Suppress thinking unless thinking mode requested (matches qwen35.py:784-785)
-        if not thinking:
+        # Prime or suppress thinking to match qwen35.py template behavior
+        if thinking:
+            result += "<think>\n"
+        else:
             result += "<think>\n</think>\n"
 
         return result
@@ -699,7 +748,14 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
     @classmethod
     def execute(cls, clip, prompt, system_message, max_length, sampling_mode, image=None, thinking=False, mtp="auto", response_schema=None) -> io.NodeOutput:
 
-        mtp_val = False if mtp == "off" else (True if mtp == "auto" else int(mtp))
+        if isinstance(mtp, bool):
+            mtp_val = mtp
+        elif mtp is None or str(mtp).strip().lower() == "off":
+            mtp_val = False
+        elif str(mtp).strip().lower() == "auto":
+            mtp_val = True
+        else:
+            mtp_val = str(mtp)
 
         formatted_prompt = cls._build_prompt(prompt=prompt, system_message=system_message, has_image=image is not None, thinking=thinking)
         schema_active = isinstance(response_schema, dict) and bool(response_schema)
@@ -721,7 +777,7 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
         repetition_penalty = sampling_mode.get("repetition_penalty", 1.0)
         presence_penalty = sampling_mode.get("presence_penalty", 0.0)
 
-        with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, mtp=mtp_val):
+        with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=bool(thinking), mtp=mtp_val):
             generated_ids = clip.generate(tokens, do_sample=do_sample, max_length=max_length, temperature=temperature, top_k=top_k, top_p=top_p, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, mtp=mtp_val)
 
         generated_text = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)

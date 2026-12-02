@@ -19,6 +19,11 @@ from comfy import model_management
 from comfy.text_encoders.minimax import process_video_block
 from comfy.text_encoders.qwen_vl import qwen2vl_mrope_position_ids
 
+try:
+    from comfy.text_encoders.token_stream import stream_generated_tokens
+except ImportError:
+    stream_generated_tokens = None
+
 from .encoder_helpers import fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
 
 QWEN_IMAGE_PAD_ID = 151655
@@ -43,7 +48,7 @@ def prepare_qwen3vl_video_frames(video, resolution, video_fps, sample_fps, max_f
     for source in sources:
         if not torch.is_tensor(source) or source.ndim != 4 or source.shape[-1] != 3:
             raise ValueError("Qwen3-VL video requires BHWC RGB IMAGE tensors.")
-        source_frames.extend(source[index : index + 1] for index in range(source.shape[0]))
+        source_frames.extend(source[index:index + 1] for index in range(source.shape[0]))
     frame_count = len(source_frames)
     if frame_count < 1:
         raise ValueError("Qwen3-VL video requires at least one source frame.")
@@ -216,7 +221,7 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
                 logging.warning("UC_TextGenerate ignores save_blended_embeds in mixed image/video generation.")
             image_blocks = [_fuse_preprocessed_qwen3vl_images(image_blocks, fusion_config, device)]
         video_batches = list(video_frames) if isinstance(video_frames, (list, tuple)) else [video_frames]
-        video_blocks = [_preprocess_qwen3vl_video_pair(model, device, batch[index : index + 2]) for batch in video_batches for index in range(0, batch.shape[0], 2)]
+        video_blocks = [_preprocess_qwen3vl_video_pair(model, device, batch[index:index + 2]) for batch in video_batches for index in range(0, batch.shape[0], 2)]
 
         tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking)
         rows = _token_rows(tokens)
@@ -274,14 +279,12 @@ def _extract_balanced_json(text: str, expect_array: bool = False) -> Any:
         pass
 
     open_ch = "[" if expect_array else "{"
-    close_ch = "]" if expect_array else "}"
     start = cleaned.find(open_ch)
     if start < 0:
         alt_start = cleaned.find("{" if expect_array else "[")
         if alt_start >= 0:
             start = alt_start
             open_ch = cleaned[start]
-            close_ch = "}" if open_ch == "{" else "]"
         else:
             return [] if expect_array else {}
 
@@ -536,23 +539,33 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
         return
 
     eos_token_id = _resolve_eos_token_id(clip, transformer)
+    start_ch = "[" if response_schema.get("type") == "array" else "{"
 
-    history_ids: list[int] = []
+    # O(1) incremental JSON brace/string/thinking tracker (avoids O(N^2) full-history decode/scan
+    # and avoids GPU->CPU .item() syncs inside llama.py's comfy_aimdo.malloc_graph capture region).
+    piece_cache: dict[int, str] = {}
+    stack: list[str] = []
+    started = False
+    in_str = False
+    esc = False
+    in_thinking = bool(thinking_prefilled)
+    tag_tail = ""
     finished = False
+    stream_consumed = 0
+    saw_token_stream = False
 
-    def _is_json_complete(decoded_body: str) -> bool:
-        body = _strip_thinking_and_fences(decoded_body)
-        if not body:
-            return False
-        start_ch = "[" if response_schema.get("type") == "array" else "{"
-        start_idx = body.find(start_ch)
-        if start_idx < 0:
-            return False
-        stack: list[str] = []
-        in_str = False
-        esc = False
-        for idx in range(start_idx, len(body)):
-            ch = body[idx]
+    def _feed_json_chars(chunk: str) -> None:
+        nonlocal started, in_str, esc, finished
+        if finished or not chunk:
+            return
+        idx = 0
+        if not started:
+            start_idx = chunk.find(start_ch)
+            if start_idx < 0:
+                return
+            started = True
+            idx = start_idx
+        for ch in chunk[idx:]:
             if in_str:
                 if esc:
                     esc = False
@@ -569,32 +582,126 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
                 if stack and stack[-1] == ch:
                     stack.pop()
                     if not stack:
-                        return True
-        return False
+                        finished = True
+                        return
+
+    gemma_channel_open_id: int | None = None
+    gemma_channel_close_id: int | None = None
+    tok_root = getattr(clip, "tokenizer", None)
+    if tok_root is not None:
+        clip_attr = getattr(tok_root, "clip", None)
+        tok_candidates: list[Any] = []
+        if isinstance(clip_attr, str):
+            sub_by_clip = getattr(tok_root, clip_attr, None)
+            if sub_by_clip is not None:
+                tok_candidates.append(sub_by_clip)
+        for attr in ("gemma4", "gemma4_4b", "gemma4_26b", "gemma4_31b"):
+            sub = getattr(tok_root, attr, None)
+            if sub is not None and sub not in tok_candidates:
+                tok_candidates.append(sub)
+        for sub in tok_candidates:
+            outer_tok = getattr(sub, "tokenizer", None)
+            inner_tok = getattr(outer_tok, "tokenizer", None) if outer_tok is not None else None
+            for obj, meth in ((inner_tok, "token_to_id"), (outer_tok, "convert_tokens_to_ids"), (outer_tok, "token_to_id")):
+                fn = getattr(obj, meth, None) if obj is not None else None
+                if callable(fn):
+                    try:
+                        open_id = fn("<|channel>")
+                        close_id = fn("<channel|>")
+                    except Exception:
+                        continue
+                    if isinstance(open_id, int) and isinstance(close_id, int) and open_id >= 0 and close_id >= 0:
+                        gemma_channel_open_id = open_id
+                        gemma_channel_close_id = close_id
+                        break
+            if gemma_channel_close_id is not None:
+                break
+
+    def _feed_piece(piece: str) -> None:
+        nonlocal in_thinking, tag_tail
+        if finished or not piece:
+            return
+        if in_thinking:
+            tag_tail = (tag_tail + piece)[-32:]
+            low_tail = tag_tail.lower()
+            for closer in ("</think>", "<channel|>"):
+                end_pos = low_tail.find(closer)
+                if end_pos >= 0:
+                    in_thinking = False
+                    after = tag_tail[end_pos + len(closer):]
+                    tag_tail = ""
+                    _feed_json_chars(after)
+                    return
+            return
+        if not started:
+            tag_tail = (tag_tail + piece)[-32:]
+            low_tail = tag_tail.lower()
+            if ("<think>" in low_tail and "</think>" not in low_tail) or ("<|channel>" in low_tail and "<channel|>" not in low_tail):
+                in_thinking = True
+                return
+            for closer in ("</think>", "<channel|>"):
+                end_pos = low_tail.rfind(closer)
+                if end_pos >= 0:
+                    piece = tag_tail[end_pos + len(closer):]
+                    tag_tail = ""
+                    break
+        _feed_json_chars(piece)
+
+    if prefilled_open and not in_thinking:
+        _feed_json_chars(prefilled_open)
+
+    def _consume_token_id(tok_id: int) -> None:
+        nonlocal in_thinking, tag_tail
+        if finished:
+            return
+        if gemma_channel_close_id is not None and tok_id == gemma_channel_close_id:
+            in_thinking = False
+            tag_tail = ""
+            return
+        if gemma_channel_open_id is not None and tok_id == gemma_channel_open_id and not started:
+            in_thinking = True
+            tag_tail = ""
+            return
+        piece = piece_cache.get(tok_id)
+        if piece is None:
+            try:
+                piece = clip.decode([tok_id], skip_special_tokens=True)
+                if not piece:
+                    raw_piece = clip.decode([tok_id], skip_special_tokens=False)
+                    low_raw = raw_piece.lower()
+                    if any(tag in low_raw for tag in ("<think>", "</think>", "<|channel>", "<channel|>")):
+                        piece = raw_piece
+            except Exception:
+                piece = ""
+            piece_cache[tok_id] = piece
+        _feed_piece(piece)
+
+    def _on_committed_tokens(ids: list[int]) -> None:
+        nonlocal stream_consumed, saw_token_stream
+        saw_token_stream = True
+        total = len(ids)
+        while stream_consumed < total:
+            _consume_token_id(int(ids[stream_consumed]))
+            stream_consumed += 1
 
     def guided_sample_token(logits, *args, **kwargs):
-        nonlocal finished
-        if finished:
-            batch = int(logits.shape[0]) if getattr(logits, "ndim", 0) >= 2 else 1
-            return torch.full((batch, 1), eos_token_id, dtype=torch.long, device=logits.device)
         next_tok = orig_sample_token(logits, *args, **kwargs)
-        tok_id = int(next_tok.reshape(-1)[0].item())
-        history_ids.append(tok_id)
-        try:
-            decoded = prefilled_open + clip.decode(history_ids, skip_special_tokens=True)
-            if "</think>" in decoded:
-                if _is_json_complete(decoded.partition("</think>")[2]):
-                    finished = True
-            elif not thinking_prefilled and "<think>" not in decoded:
-                if _is_json_complete(decoded):
-                    finished = True
-        except Exception:
-            pass
+        if finished:
+            next_tok.fill_(eos_token_id)
+            return next_tok
+        # Never call .item() on CUDA tensors inside sample_token (breaks comfy_aimdo.malloc_graph);
+        # real ComfyUI generation feeds committed token IDs after malloc_graph_end via stream_generated_tokens.
+        if not saw_token_stream and (stream_generated_tokens is None or getattr(next_tok.device, "type", "cpu") == "cpu"):
+            _consume_token_id(int(next_tok.reshape(-1)[0].item()))
         return next_tok
 
     transformer.sample_token = guided_sample_token
     try:
-        yield
+        if stream_generated_tokens is not None:
+            with stream_generated_tokens(_on_committed_tokens):
+                yield
+        else:
+            yield
     finally:
         transformer.sample_token = orig_sample_token
 

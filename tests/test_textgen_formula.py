@@ -225,6 +225,7 @@ def test_qwen3vl_video_preprocessing_bounds_vram_to_one_temporal_pair():
     calls = []
 
     class Transformer:
+
         @staticmethod
         def visual(_flatten, grid):
             calls.append(grid.clone())
@@ -234,7 +235,7 @@ def test_qwen3vl_video_preprocessing_bounds_vram_to_one_temporal_pair():
 
     model = types.SimpleNamespace(transformer=Transformer())
     frames = torch.zeros((4, 32, 32, 3))
-    blocks = [textgen_helpers._preprocess_qwen3vl_video_pair(model, torch.device("cpu"), frames[index : index + 2]) for index in range(0, frames.shape[0], 2)]
+    blocks = [textgen_helpers._preprocess_qwen3vl_video_pair(model, torch.device("cpu"), frames[index:index + 2]) for index in range(0, frames.shape[0], 2)]
 
     assert len(calls) == 2
     assert [grid.tolist() for grid in calls] == [[[1, 4, 4]], [[1, 4, 4]]]
@@ -313,6 +314,7 @@ def test_text_generate_rejects_video_for_non_video_model():
 def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
 
     class Transformer:
+
         def __init__(self):
             self.generated = None
 
@@ -330,6 +332,7 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
             return [9]
 
     class Model:
+
         def __init__(self):
             self.transformer = Transformer()
             self.execution_device = torch.device("cpu")
@@ -392,6 +395,7 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
 def test_qwen3vl_video_generation_inserts_temporal_and_image_blocks_in_prompt_order():
 
     class Transformer:
+
         def __init__(self):
             self.generated = None
             self.built_info = None
@@ -416,6 +420,7 @@ def test_qwen3vl_video_generation_inserts_temporal_and_image_blocks_in_prompt_or
             return [9]
 
     class Model:
+
         def __init__(self):
             self.transformer = Transformer()
             self.execution_device = torch.device("cpu")
@@ -480,6 +485,7 @@ def test_text_generate_parenthesis_escaping_is_optional_and_final():
 
 
 class _GenerateClip:
+
     def __init__(self, family="qwen3vl_4b"):
         self.tokenizer = types.SimpleNamespace(clip_name=family)
         self.tokenize_calls = []
@@ -604,6 +610,7 @@ def test_qwen35_fused_generation_uses_primary_visual_block_and_mrope():
             return [9]
 
     class Model:
+
         def __init__(self):
             self.transformer = Transformer()
             self.execution_device = torch.device("cpu")
@@ -741,7 +748,7 @@ def test_schema_guided_context_skips_mtp_preserves_batch_shape_resolves_stop_tok
     # Non-MTP wraps sample_token, resolves Qwen3.5 stop_tokens (248046), and preserves (batch, 1) shape on finished
     seq_iter = iter([10, 11])
     seq_clip, seq_tr, seq_orig = make_clip(mtp_obj=None, stop_tokens=[248044, 248046])
-    seq_tr.sample_token = lambda logits, *a, **kw: torch.full((logits.shape[0], 1), next(seq_iter), dtype=torch.long)
+    seq_tr.sample_token = lambda logits, *a, **kw: torch.full((logits.shape[0], 1), next(seq_iter, 10), dtype=torch.long)
     seq_wrapped_orig = seq_tr.sample_token
     with textgen_helpers.schema_guided_generation_context(seq_clip, schema, prefilled_open="", mtp=False):
         assert seq_tr.sample_token is not seq_wrapped_orig
@@ -756,13 +763,25 @@ def test_schema_guided_context_skips_mtp_preserves_batch_shape_resolves_stop_tok
     # Prefilled <think>\n must not trigger early stop on {...} inside thinking before </think>
     think_iter = iter([12, 13, 14, 15])
     think_clip, think_tr, _ = make_clip(mtp_obj=None, stop_tokens=[248044, 248046])
-    think_tr.sample_token = lambda logits, *a, **kw: torch.full((logits.shape[0], 1), next(think_iter), dtype=torch.long)
+    think_tr.sample_token = lambda logits, *a, **kw: torch.full((logits.shape[0], 1), next(think_iter, 15), dtype=torch.long)
     with textgen_helpers.schema_guided_generation_context(think_clip, schema, prefilled_open="", thinking_prefilled=True, mtp=False):
         assert think_tr.sample_token(torch.zeros((1, 8))).item() == 12  # {"draft":1} inside <think>
         assert think_tr.sample_token(torch.zeros((1, 8))).item() == 13  # </think>
         assert think_tr.sample_token(torch.zeros((1, 8))).item() == 14  # {
         assert think_tr.sample_token(torch.zeros((1, 8))).item() == 15  # "a":2}
         assert think_tr.sample_token(torch.zeros((1, 8))).item() == 248046
+
+    # Gemma 4 channel token IDs (<|channel> / <channel|>) guard thinking even when decode() strips them
+    g4_iter = iter([12, 99, 14, 15])
+    g4_clip, g4_tr, _ = make_clip(mtp_obj=None, stop_tokens=[1])
+    g4_clip.tokenizer.qwen35_9b.tokenizer = types.SimpleNamespace(convert_tokens_to_ids=lambda tok: {"<|channel>": 98, "<channel|>": 99}.get(tok))
+    g4_tr.sample_token = lambda logits, *a, **kw: torch.full((logits.shape[0], 1), next(g4_iter, 15), dtype=torch.long)
+    with textgen_helpers.schema_guided_generation_context(g4_clip, schema, prefilled_open="", thinking_prefilled=True, mtp=False):
+        assert g4_tr.sample_token(torch.zeros((1, 8))).item() == 12  # {"draft":1} inside Gemma4 thought channel
+        assert g4_tr.sample_token(torch.zeros((1, 8))).item() == 99  # <channel|> closes thought (decode returns "")
+        assert g4_tr.sample_token(torch.zeros((1, 8))).item() == 14  # {
+        assert g4_tr.sample_token(torch.zeros((1, 8))).item() == 15  # "a":2}
+        assert g4_tr.sample_token(torch.zeros((1, 8))).item() == 1
 
     assert textgen_helpers._strip_thinking_and_fences('reasoning {"x":1}</think>\n{"a":1}') == '{"a":1}'
 
