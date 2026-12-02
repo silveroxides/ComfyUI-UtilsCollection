@@ -269,15 +269,15 @@ class UC_PiFlowScheduler(io.ComfyNode):
             node_id="UC_PiFlowScheduler",
             display_name="pi-Flow Scheduler",
             category="sampling/custom_sampling/schedulers",
-            description="Builds a few-step shifted sigma schedule with a scaled final step for pi-H3 and pi-Flow models using the connected model's flow shift.",
+            description="Creates a few-step noise schedule for pi-H3 and pi-Flow models with a shorter final step matched to the connected model.",
             inputs=[
-                io.Model.Input("model", tooltip="Model whose flow shift maps raw timesteps to sigmas. Connect after MiniMaxH3SigmaShift when overriding the default flow shift."),
-                io.Int.Input("steps", default=4, min=1, max=4096, tooltip="Number of sampling steps (4 for pi-H3 4-step adapter, 2 for pi-H3 2-step adapter)."),
-                io.Float.Input("min_raw_t", default=0.0, min=0.0, max=1.0, step=0.001, tooltip="Lower bound of the unshifted timestep range before the final zero sigma. Leave at 0.0 for pi-H3."),
-                io.Float.Input("max_raw_t", default=0.96, min=0.0, max=1.0, step=0.001, tooltip="Starting unshifted timestep before flow shift. Use 0.96 for pi-H3 4-step (default) or 0.93 for pi-H3 2-step."),
-                io.Float.Input("final_step_size_scale", default=0.6, min=0.01, max=10.0, step=0.01, tooltip="Relative size of the final step compared to earlier steps. Use 0.6 for pi-H3 (default); smaller values shorten the final step to zero."),
+                io.Model.Input("model", tooltip="Model used to match the schedule to its flow shift. Connect after MiniMaxH3SigmaShift if you changed the default shift."),
+                io.Int.Input("steps", default=4, min=1, max=4096, tooltip="Number of generation steps. Default 4 matches the pi-H3 4-step adapter; set to 2 for the pi-H3 2-step adapter."),
+                io.Float.Input("min_raw_t", default=0.0, min=0.0, max=1.0, step=0.001, tooltip="Lowest step level before the final clean output. Leave at 0.0 (default) for pi-H3."),
+                io.Float.Input("max_raw_t", default=0.96, min=0.0, max=1.0, step=0.001, tooltip="Starting noise level before the model shift is applied. Default 0.96 matches the pi-H3 4-step adapter; set to 0.93 for the 2-step adapter. Lower starts closer to a cleaner image."),
+                io.Float.Input("final_step_size_scale", default=0.6, min=0.01, max=10.0, step=0.01, tooltip="Size of the final step to the clean output compared to earlier steps. Default 0.6 matches pi-H3; smaller values make the last step gentler, larger values make it bigger."),
             ],
-            outputs=[io.Sigmas.Output("sigmas", display_name="Sigmas", tooltip="Shifted denoising sigma schedule ending at 0.0 for SamplerCustomAdvanced.")],
+            outputs=[io.Sigmas.Output("sigmas", display_name="Sigmas", tooltip="Noise schedule to connect to SamplerCustomAdvanced.")],
         )
 
     @classmethod

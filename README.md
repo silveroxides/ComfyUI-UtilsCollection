@@ -432,10 +432,18 @@ backend. Connect its `model` output in place of the original model. The
 | `FlashAttention` | Attention calls without a mask | A compatible package providing `flash_attn` or `flash_attn_interface` | Uses FlashAttention. `allow_compile` permits compilation after the initial run. |
 | `SageAttention` | General model attention | `sageattention`; `sageattn3` or `sageattn3_per_block_mean` additionally need `sageattn3` | Select a Sage kernel from `sage_mode`. `allow_compile` permits compilation after the initial run. |
 | `Sparse / MiniMax H3 SLA` | MiniMax H3 self-attention only | CUDA and Triton | Routes each H3 attention block to selected key blocks while retaining dense attention where sparse routing is unsuitable. |
+| `Sparse / MiniMax H3 Sol` | MiniMax H3 self-attention only | CUDA and Triton | Speeds up MiniMax H3 generation in full precision without low-bit quantization, summarizing skipped regions instead of dropping them. |
 
 SLA uses its selected `dense_backend` for deliberate dense steps and sparse
 fallbacks. `auto` retains the incoming ComfyUI-selected attention callable. No
 attention package, model checkpoint, or LoRA is downloaded by this node.
+
+`Sparse / MiniMax H3 Sol` speeds up MiniMax H3 generation in full BF16/FP16
+precision via Triton without INT8 quality loss. Keep `start_percent=0.0` and
+`end_percent=1.0` for 2-step or 4-step pi-H3 adapters, or raise `start_percent`
+on longer runs to keep early scene layout at full quality.
+`sink_conditioning="exact_kv_and_rows"` keeps prompt, reference media, and
+generated audio at full quality.
 
 #### SageAttention MiniMax H3 memory option
 

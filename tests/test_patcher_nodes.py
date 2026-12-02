@@ -27,10 +27,11 @@ def test_unified_attention_schema_keeps_mode_settings_separate():
     options = {option.key: option for option in attention_mode.options}
 
     assert schema.node_id == "UC_UnifiedAttentionPatcher"
-    assert [option.key for option in attention_mode.options] == ["disabled", "FlashAttention", "SageAttention", "Sparse / MiniMax H3 SLA"]
+    assert [option.key for option in attention_mode.options] == ["disabled", "FlashAttention", "SageAttention", "Sparse / MiniMax H3 SLA", "Sparse / MiniMax H3 Sol"]
     assert [value.id for value in options["FlashAttention"].inputs] == ["allow_compile"]
     assert [value.id for value in options["SageAttention"].inputs] == ["sage_mode", "allow_compile", "h3_memory_optimizations"]
     assert [value.id for value in options["Sparse / MiniMax H3 SLA"].inputs] == ["sparsity", "block_size", "dense_tail_steps", "protect_reference_media", "dense_backend", "minimax_h3_sla_config"]
+    assert [value.id for value in options["Sparse / MiniMax H3 Sol"].inputs] == ["tau", "block_size", "start_percent", "end_percent", "sink_conditioning", "dense_backend"]
     assert options["Sparse / MiniMax H3 SLA"].inputs[-1].optional
     sla_inputs = {value.id: value for value in options["Sparse / MiniMax H3 SLA"].inputs}
     assert sla_inputs["sparsity"].default == 0.9
@@ -132,6 +133,7 @@ def test_unified_h3_radial_uses_clone_scoped_wrapper_and_block_patches(monkeypat
             return x
 
     class FakeBlock:
+
         def __init__(self):
             self.attn = FakeAttention()
 
@@ -144,6 +146,7 @@ def test_unified_h3_radial_uses_clone_scoped_wrapper_and_block_patches(monkeypat
     monkeypatch.setattr(patcher_helpers.minimax_model, "MiniMaxH3Model", FakeH3)
 
     class FakePatcher:
+
         def __init__(self, diffusion):
             self.model = types.SimpleNamespace(diffusion_model=diffusion)
             self.model_options = {"transformer_options": {}}
@@ -181,16 +184,19 @@ def test_unified_h3_sla_uses_clone_scoped_override_and_wrapper(monkeypatch):
         head_dim = 128
 
     class FakeBlock:
+
         def __init__(self):
             self.attn = FakeAttention()
 
     class FakeH3:
+
         def __init__(self):
             self.blocks = [FakeBlock(), FakeBlock()]
 
     monkeypatch.setattr(patcher_helpers.minimax_model, "MiniMaxH3Model", FakeH3)
 
     class FakePatcher:
+
         def __init__(self, diffusion):
             self.model = types.SimpleNamespace(diffusion_model=diffusion)
             self.model_options = {"transformer_options": {}}
@@ -229,12 +235,12 @@ def test_h3_sla_dense_fallback_and_protected_block_selection(caplog):
     config = patcher_helpers.MiniMaxH3SlaAttentionConfig(sparsity=0.5, block_size=64, minimum_sequence_length=0)
     q = torch.randn((1, 1, 128, 128))
     k = torch.randn((1, 1, 128, 128))
-    selected, count, _history = patcher_helpers._sla_select_blocks(q, k, config, ((0, 64),), (), None)
+    selected, count, _history = patcher_helpers._sla_select_blocks(q, k, config, ((0, 64), ), (), None)
 
     assert count == 2
     assert torch.all((selected == 0).any(dim=-1))
 
-    bf16_selected, bf16_count, _history = patcher_helpers._sla_select_blocks(q.to(torch.bfloat16), k.to(torch.bfloat16), config, ((0, 64),), (), None)
+    bf16_selected, bf16_count, _history = patcher_helpers._sla_select_blocks(q.to(torch.bfloat16), k.to(torch.bfloat16), config, ((0, 64), ), (), None)
     assert bf16_count == 2
     assert torch.all((bf16_selected == 0).any(dim=-1))
 
@@ -265,7 +271,7 @@ def test_h3_sla_reference_protection_modes_add_reference_quota():
     k = torch.randn((1, 1, 128, 128))
     counts = {}
     for mode in patcher_helpers.SLA_REFERENCE_PROTECTION_MODES:
-        _selected, counts[mode], _history = patcher_helpers._sla_select_blocks(q, k, patcher_helpers.MiniMaxH3SlaAttentionConfig(sparsity=0.5, block_size=32, minimum_sequence_length=0, protect_reference_media=mode), (), ((0, 128),), None)
+        _selected, counts[mode], _history = patcher_helpers._sla_select_blocks(q, k, patcher_helpers.MiniMaxH3SlaAttentionConfig(sparsity=0.5, block_size=32, minimum_sequence_length=0, protect_reference_media=mode), (), ((0, 128), ), None)
 
     assert counts == {"Off": 2, "Light": 3, "Heavy Enforcement": 4}
 
@@ -278,6 +284,7 @@ def test_h3_sla_triton_launch_ladder_retries_and_caches_success(monkeypatch):
     calls = []
 
     class FakeKernel:
+
         def __getitem__(self, _grid):
 
             def launch(*_args, **kwargs):
@@ -394,10 +401,12 @@ def test_h3_sla_sampling_scope_restores_reduced_precision_accumulation():
 def test_unified_h3_memory_optimizations_use_clone_scoped_block_patches(monkeypatch):
 
     class FakeAttention:
+
         def forward(self, x, rope_freqs=None, transformer_options=None):
             return x
 
     class FakeH3:
+
         def __init__(self):
             self.blocks = [types.SimpleNamespace(attn=FakeAttention()), types.SimpleNamespace(attn=FakeAttention())]
 
@@ -405,6 +414,7 @@ def test_unified_h3_memory_optimizations_use_clone_scoped_block_patches(monkeypa
     monkeypatch.setattr(patcher_helpers, "_make_sage_backend", lambda *_args: lambda *args, **_kwargs: args[2])
 
     class FakePatcher:
+
         def __init__(self, diffusion):
             self.model = types.SimpleNamespace(diffusion_model=diffusion)
             self.model_options = {"transformer_options": {}}
@@ -457,7 +467,7 @@ def _cache(*, threshold=0.1, start=0.0, end=1.0, max_steps=2, device="auto", ver
     return cache
 
 
-def _cache_args(image, timestep, cache_ranges=((0, 4),)):
+def _cache_args(image, timestep, cache_ranges=((0, 4), )):
     return {"img": image, "timestep": torch.tensor([timestep]), "cache_ranges": cache_ranges, "block_count": 2}
 
 
@@ -515,7 +525,7 @@ def test_cache_recomputes_for_threshold_range_and_layout_changes():
 
     layout_cache = _cache()
     layout_cache(_cache_args(torch.ones((4, 8)), 1000.0), {"original_block": original})
-    layout_cache(_cache_args(torch.ones((4, 8)), 900.0, ((1, 4),)), {"original_block": original})
+    layout_cache(_cache_args(torch.ones((4, 8)), 900.0, ((1, 4), )), {"original_block": original})
     assert len(calls) == 6
 
 
@@ -576,21 +586,21 @@ def test_cache_isolates_and_skips_across_context_windows():
 
     # Step 0 (t = 1000): both windows run and cache their own delta
     img_a0 = torch.full((1, 8), 1.0)
-    res_a0 = cache({"img": img_a0, "timestep": torch.tensor([1000.0]), "cache_ranges": ((0, 4),), "block_count": 2, "transformer_options": {"context_window": win_a}}, {"original_block": original})["img"]
+    res_a0 = cache({"img": img_a0, "timestep": torch.tensor([1000.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {"context_window": win_a}}, {"original_block": original})["img"]
     assert torch.allclose(res_a0, torch.full((1, 8), 11.0))
 
     img_b0 = torch.full((1, 8), 2.0)
-    res_b0 = cache({"img": img_b0, "timestep": torch.tensor([1000.0]), "cache_ranges": ((0, 4),), "block_count": 2, "transformer_options": {"context_window": win_b}}, {"original_block": original})["img"]
+    res_b0 = cache({"img": img_b0, "timestep": torch.tensor([1000.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {"context_window": win_b}}, {"original_block": original})["img"]
     assert torch.allclose(res_b0, torch.full((1, 8), 22.0))
     assert len(calls) == 2
 
     # Step 1 (t = 900): both windows skip and reuse their own isolated residual
     img_a1 = img_a0 + 0.001
-    res_a1 = cache({"img": img_a1, "timestep": torch.tensor([900.0]), "cache_ranges": ((0, 4),), "block_count": 2, "transformer_options": {"context_window": win_a}}, {"original_block": original})["img"]
+    res_a1 = cache({"img": img_a1, "timestep": torch.tensor([900.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {"context_window": win_a}}, {"original_block": original})["img"]
     assert torch.allclose(res_a1, torch.full((1, 8), 11.001), atol=1e-4)
 
     img_b1 = img_b0 + 0.001
-    res_b1 = cache({"img": img_b1, "timestep": torch.tensor([900.0]), "cache_ranges": ((0, 4),), "block_count": 2, "transformer_options": {"context_window": win_b}}, {"original_block": original})["img"]
+    res_b1 = cache({"img": img_b1, "timestep": torch.tensor([900.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {"context_window": win_b}}, {"original_block": original})["img"]
     assert torch.allclose(res_b1, torch.full((1, 8), 22.001), atol=1e-4)
 
     # Zero additional calls to original block on step 1 (both skipped!)
@@ -736,6 +746,7 @@ def test_cache_wraps_core_run_blocks_and_caches_only_target_rows():
 def test_model_helper_adds_only_reversible_instance_patch(monkeypatch):
 
     class FakeH3:
+
         def _run_blocks(self):
             return "original"
 
@@ -743,6 +754,7 @@ def test_model_helper_adds_only_reversible_instance_patch(monkeypatch):
     diffusion_model = FakeH3()
 
     class FakePatcher:
+
         def __init__(self, diffusion):
             self.model = types.SimpleNamespace(diffusion_model=diffusion)
             self.object_patches = {}
@@ -779,10 +791,12 @@ def test_h3_sla_and_cache_preserve_both_model_patcher_contracts(monkeypatch):
         head_dim = 128
 
     class FakeBlock:
+
         def __init__(self):
             self.attn = FakeAttention()
 
     class FakeH3:
+
         def __init__(self):
             self.blocks = [FakeBlock(), FakeBlock()]
 
@@ -790,6 +804,7 @@ def test_h3_sla_and_cache_preserve_both_model_patcher_contracts(monkeypatch):
             return h
 
     class FakePatcher:
+
         def __init__(self, diffusion, model_options=None, object_patches=None, replacements=None, wrappers=None):
             self.model = types.SimpleNamespace(diffusion_model=diffusion)
             self.model_options = dict(model_options or {})
@@ -846,6 +861,7 @@ def test_model_helper_rejects_invalid_inputs(monkeypatch):
     monkeypatch.setattr(patcher_helpers.minimax_model, "MiniMaxH3Model", FakeH3)
 
     class FakePatcher:
+
         def __init__(self):
             self.model = types.SimpleNamespace(diffusion_model=object())
 
@@ -861,10 +877,12 @@ def test_model_helper_rejects_invalid_inputs(monkeypatch):
 def test_core_object_patch_restores_original_bound_method():
 
     class Diffusion:
+
         def _forward(self):
             return "original"
 
     class TinyModel(torch.nn.Module):
+
         def __init__(self):
             super().__init__()
             self.device = torch.device("cpu")
@@ -922,6 +940,7 @@ def test_minimax_h3_projection_model_supports_residual_only():
 def test_minimax_h3_projected_tokenizer_uses_h3_key_and_video_blocks():
 
     class RawTokenizer:
+
         def tokenize_with_weights(self, text, **_kwargs):
             return [[(ord(character), 1.0) for character in text]]
 
@@ -941,10 +960,12 @@ def test_minimax_h3_projected_tokenizer_uses_h3_key_and_video_blocks():
 def test_minimax_h3_projected_clip_is_clone_scoped_and_returns_tags(monkeypatch, tmp_path):
 
     class RawTokenizer:
+
         def tokenize_with_weights(self, text, **_kwargs):
             return [[(ord(character), 1.0) for character in text]]
 
     class Transformer:
+
         def preprocess_embed(self, embed, device):
             return embed["data"], None
 
@@ -961,6 +982,7 @@ def test_minimax_h3_projected_clip_is_clone_scoped_and_returns_tags(monkeypatch,
             self.qwen3vl_4b.transformer = Transformer()
 
     class FakePatcher:
+
         def __init__(self, model):
             self.model = model
             self.load_device = torch.device("cpu")
@@ -984,6 +1006,7 @@ def test_minimax_h3_projected_clip_is_clone_scoped_and_returns_tags(monkeypatch,
             return self
 
     class FakeClip:
+
         def __init__(self):
             self.cond_stage_model = Stage()
             self.tokenizer = type("Tokenizers", (), {"qwen3vl_4b": RawTokenizer()})()
@@ -1047,14 +1070,17 @@ def _ideogram4_directions():
 def _ideogram4_patcher(monkeypatch):
 
     class Block:
+
         def forward(self, x, attn_mask, freqs_cis, adaln_input, transformer_options={}):
             return x
 
     class FakeIdeogram4:
+
         def __init__(self):
             self.layers = [Block() for _ in range(29)]
 
     class FakePatcher:
+
         def __init__(self, diffusion_model):
             self.diffusion_model = diffusion_model
             self.object_patches = {}
@@ -1087,9 +1113,9 @@ def test_ideogram4_debanner_schema_and_zero_strength_noop(monkeypatch):
     assert inputs["strength"].min == 0.0
     assert inputs["strength"].max == 2.0
     monkeypatch.setattr(patcher_nodes, "patch_ideogram4_debanner", lambda *_args: pytest.fail("zero strength must not patch"))
-    assert patcher_nodes.UC_Ideogram4DebannerPatch.execute(model, 0.0).result == (model,)
+    assert patcher_nodes.UC_Ideogram4DebannerPatch.execute(model, 0.0).result == (model, )
     monkeypatch.setattr(patcher_nodes, "patch_ideogram4_debanner", lambda patched_model, strength: (patched_model, strength))
-    assert patcher_nodes.UC_Ideogram4DebannerPatch.execute(model, 0.6).result == ((model, 0.6),)
+    assert patcher_nodes.UC_Ideogram4DebannerPatch.execute(model, 0.6).result == ((model, 0.6), )
 
 
 def test_ideogram4_debanner_clone_wrapper_and_validation(monkeypatch):
@@ -1152,14 +1178,14 @@ def test_minimax_h3_pdd_schema_uses_existing_lora_category(monkeypatch):
 
 
 def test_minimax_h3_pdd_partition_and_sigmas_stay_on_trained_grid():
-    assert patcher_helpers.resolve_pdd_partition(32, 8) == (4,) * 8
+    assert patcher_helpers.resolve_pdd_partition(32, 8) == (4, ) * 8
     assert patcher_helpers.resolve_pdd_partition(32, 7) == (8, 4, 4, 4, 4, 4, 4)
     assert patcher_helpers.resolve_pdd_partition(32, 6) == (8, 8, 4, 4, 4, 4)
     assert patcher_helpers.resolve_pdd_partition(32, 5) == (8, 8, 8, 4, 4)
-    assert patcher_helpers.resolve_pdd_partition(32, 4) == (8,) * 4
+    assert patcher_helpers.resolve_pdd_partition(32, 4) == (8, ) * 4
     assert len(patcher_helpers.pdd_block_boundaries(32, patcher_helpers.resolve_pdd_partition(32, 7))) == 8
     assert len(patcher_helpers.pdd_block_boundaries(32, patcher_helpers.resolve_pdd_partition(32, 5))) == 6
-    bounds = patcher_helpers.pdd_block_boundaries(32, (8,) * 4)
+    bounds = patcher_helpers.pdd_block_boundaries(32, (8, ) * 4)
     assert bounds[0] == 1.0
     assert bounds[-1] == 0.0
     assert len(bounds) == 5
@@ -1211,9 +1237,9 @@ def test_krea2_nag_schema_and_formula_contract(monkeypatch):
     assert all(value.tooltip for value in schema.outputs)
 
     monkeypatch.setattr(patcher_nodes, "patch_krea2_nag_model", lambda **_kwargs: pytest.fail("noop must not patch"))
-    assert patcher_nodes.UC_Krea2NAG.execute(model, nag_scale=5.0, nag_tau=2.5, nag_alpha=0.0).result == (model,)
-    assert patcher_nodes.UC_Krea2NAG.execute(model, nag_scale=1.0, nag_tau=2.5, nag_alpha=0.25).result == (model,)
-    assert patcher_nodes.UC_Krea2NAG.execute(model, nag_scale=5.0, nag_tau=2.5, nag_alpha=0.25, start_percent=0.5, end_percent=0.5).result == (model,)
+    assert patcher_nodes.UC_Krea2NAG.execute(model, nag_scale=5.0, nag_tau=2.5, nag_alpha=0.0).result == (model, )
+    assert patcher_nodes.UC_Krea2NAG.execute(model, nag_scale=1.0, nag_tau=2.5, nag_alpha=0.25).result == (model, )
+    assert patcher_nodes.UC_Krea2NAG.execute(model, nag_scale=5.0, nag_tau=2.5, nag_alpha=0.25, start_percent=0.5, end_percent=0.5).result == (model, )
 
     z_pos = torch.tensor([[[1.0, 2.0, -1.0, 2.0]]])
     z_neg = torch.tensor([[[-1.0, 0.0, 1.0, -2.0]]])
@@ -1248,10 +1274,12 @@ def test_krea2_nag_end_to_end_variable_length_and_ref_latents():
                 param.normal_(0.0, 0.1)
 
     class FakeModelSampling:
+
         def percent_to_sigma(self, percent: float) -> float:
             return 1.0 - float(percent)
 
     class FakeKrea2Patcher:
+
         def __init__(self, diffusion_model, model_sampling):
             self.diffusion_model = diffusion_model
             self.model_sampling = model_sampling
@@ -1388,10 +1416,12 @@ def test_moss_image_edit_patcher_end_to_end():
     dit = moss_model.MOSSImage(dim=64, ffn_dim=128, num_heads=2, num_layers=2, text_dim=32, latent_channels=16, dtype=torch.float32, device="cpu", operations=torch.nn).train(False)
 
     class FakeModelSampling:
+
         def percent_to_sigma(self, percent: float) -> float:
             return 1.0 - float(percent)
 
     class FakeBaseModel:
+
         def process_latent_in(self, latent):
             return latent
 
@@ -1399,6 +1429,7 @@ def test_moss_image_edit_patcher_end_to_end():
             return {}
 
     class FakeMOSSPatcher:
+
         def __init__(self, diffusion, sampling, base_model=None):
             self.diffusion = diffusion
             self.sampling = sampling
@@ -1442,9 +1473,9 @@ def test_moss_image_edit_patcher_end_to_end():
     mask_tensor = torch.zeros(1, 4, 4)
     mask_tensor[:, :2, :2] = 1.0  # Edit top-left 2x2, preserve rest
 
-    (patched_edit,) = patcher_nodes.UC_MOSSImageEditPatcher.execute(base_patcher, preset="balanced_edit", strength=0.75, structure_retention=0.60, uncond_skip_layer_22=False, reference_latent={"samples": ref_tensor}, mask=mask_tensor, uncond_skip_layer=1, start_percent=0.0, end_percent=0.85)
-    (patched_zero,) = patcher_nodes.UC_MOSSImageEditPatcher.execute(base_patcher, preset="balanced_edit", strength=0.0, structure_retention=0.0, uncond_skip_layer_22=False, uncond_skip_layer=-1)
-    (patched_subject,) = patcher_nodes.UC_MOSSImageEditPatcher.execute(base_patcher, preset="subject_reference", strength=0.80, structure_retention=0.0, uncond_skip_layer_22=False, uncond_skip_layer=-1)
+    (patched_edit, ) = patcher_nodes.UC_MOSSImageEditPatcher.execute(base_patcher, preset="balanced_edit", strength=0.75, structure_retention=0.60, uncond_skip_layer_22=False, reference_latent={"samples": ref_tensor}, mask=mask_tensor, uncond_skip_layer=1, start_percent=0.0, end_percent=0.85)
+    (patched_zero, ) = patcher_nodes.UC_MOSSImageEditPatcher.execute(base_patcher, preset="balanced_edit", strength=0.0, structure_retention=0.0, uncond_skip_layer_22=False, uncond_skip_layer=-1)
+    (patched_subject, ) = patcher_nodes.UC_MOSSImageEditPatcher.execute(base_patcher, preset="subject_reference", strength=0.80, structure_retention=0.0, uncond_skip_layer_22=False, uncond_skip_layer=-1)
 
     # Verify extra_conds patch extracts reference_latents from conditioning
     extra = patched_edit.model.extra_conds(reference_latents=[ref_tensor])
@@ -1537,6 +1568,7 @@ def test_krea2_edit_patcher_end_to_end():
                 param.normal_(0.0, 0.1)
 
     class FakeBaseModel:
+
         def __init__(self, diffusion_model):
             self.diffusion_model = diffusion_model
 
@@ -1547,6 +1579,7 @@ def test_krea2_edit_patcher_end_to_end():
             return {}
 
     class FakeKrea2Patcher:
+
         def __init__(self, base_model):
             self.model = base_model
             self.model_options = {"transformer_options": {}}
@@ -1579,6 +1612,7 @@ def test_krea2_edit_patcher_end_to_end():
                 comfy.utils.set_attr(self.model, path, value)
 
     class FakeVAE:
+
         def __init__(self):
             self.calls = []
 
@@ -1592,9 +1626,7 @@ def test_krea2_edit_patcher_end_to_end():
     vae = FakeVAE()
     src_img = torch.rand(1, 64, 64, 3)
 
-    (patched,) = patcher_nodes.UC_Krea2EditPatcher.execute(
-        model=base_patcher, source_image=src_img, vae=vae, ref_boost=4.0, ref_boost_a=2.0, boost_mode="Fast / Key Scaling (FlashAttention)", ref_position="beside (right of target)", ref_position_a="aligned (trained)", fit_mode="fit", target_width=64, target_height=64, cache_text_fusion=True
-    )
+    (patched, ) = patcher_nodes.UC_Krea2EditPatcher.execute(model=base_patcher, source_image=src_img, vae=vae, ref_boost=4.0, ref_boost_a=2.0, boost_mode="Fast / Key Scaling (FlashAttention)", ref_position="beside (right of target)", ref_position_a="aligned (trained)", fit_mode="fit", target_width=64, target_height=64, cache_text_fusion=True)
 
     # 1. Verify pre-sampling VAE encode happened during node execution
     assert len(vae.calls) == 1
@@ -1668,6 +1700,7 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
     import comfy.context_windows
 
     class FakePatcher:
+
         def __init__(self):
             self.model_options = {}
             self.wrappers = {}
@@ -1701,3 +1734,62 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
     # Disabled mode leaves model untouched
     out_disabled = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, window_size="Disabled (Full Latent)")
     assert out_disabled.args[0] is base
+
+
+def test_h3_sol_sparse_attention_matches_eager_sol_and_guards_missing_triton(monkeypatch):
+    import comfy.ldm.modules.attention as comfy_attention
+    from comfy_kitchen.backends.eager.sol_attn import sol_attn as eager_sol_attn
+
+    # Verify missing Triton fails cleanly only when Sol mode is selected
+    monkeypatch.setattr(patcher_helpers, "triton", None)
+    with pytest.raises(RuntimeError, match="requires Triton"):
+        patcher_helpers._patch_h3_sol_attention(object(), patcher_helpers.MiniMaxH3SolAttentionConfig())
+    monkeypatch.undo()
+
+    if not torch.cuda.is_available() or patcher_helpers.triton is None:
+        pytest.skip("CUDA and Triton required for BF16 Sol-Attn kernel verification")
+
+    torch.manual_seed(7)
+    batch, heads, seq_len, head_dim = 1, 4, 350, 128  # ragged tail block (350 % 64 != 0)
+    qkv = torch.randn((batch, seq_len, 3, heads, head_dim), device="cuda", dtype=torch.bfloat16)
+    q_hnd = qkv[:, :, 0].transpose(1, 2)  # strided [B, H, S, D] like Core H3
+    k_hnd = qkv[:, :, 1].transpose(1, 2)
+    v_hnd = qkv[:, :, 2].transpose(1, 2)
+    layout = types.SimpleNamespace(seq_len=seq_len, segments=((0, 48, "text"), (48, 128, "audio"), (128, seq_len, "video")))
+    config = patcher_helpers.MiniMaxH3SolAttentionConfig(tau=1.3, block_size=64, sink_conditioning="exact_kv_and_rows", minimum_sequence_length=0)
+
+    state = {"reported_fallbacks": set(), "sparse_disabled_reason": None, "dense_backend": None}
+    override = patcher_helpers._make_h3_sol_override(config, state)
+    wrapper = patcher_helpers._make_h3_sol_wrapper(float("inf"), 0.0, state)
+    options = {"optimized_attention_override": override, "minimax_h3_layout": layout, "sigmas": torch.tensor([0.8], device="cuda")}
+
+    def executor(_x, _t, _c, opts):
+        return comfy_attention.optimized_attention(
+            comfy_attention.AttentionTensorContainer(q_hnd),
+            comfy_attention.AttentionTensorContainer(k_hnd),
+            comfy_attention.AttentionTensorContainer(v_hnd),
+            heads,
+            skip_reshape=True,
+            skip_output_reshape=False,
+            transformer_options=opts,
+        )
+
+    actual = wrapper(executor, None, None, None, options)
+    assert not state["reported_fallbacks"], f"Sol fell back to dense: {state['reported_fallbacks']}"
+    assert actual.shape == (batch, seq_len, heads * head_dim)
+    assert actual.dtype == torch.bfloat16
+
+    sink_kv, sink_q = patcher_helpers._sol_sink_ranges(layout, seq_len, 64, "exact_kv_and_rows")
+    expected = eager_sol_attn(
+        q_hnd.transpose(1, 2).contiguous(),
+        k_hnd.transpose(1, 2).contiguous(),
+        v_hnd.transpose(1, 2).contiguous(),
+        tau=1.3,
+        sink_blocks=list(sink_kv),
+        sink_q=list(sink_q),
+        tail=True,
+    ).reshape(batch, seq_len, heads * head_dim)
+
+    cos = torch.nn.functional.cosine_similarity(actual.float().flatten(), expected.float().flatten(), dim=0).item()
+    assert cos > 0.9999, f"Expected near-identical BF16 Sol-Attn output, got cosine={cos}"
+    assert torch.allclose(actual.float(), expected.float(), atol=2e-2, rtol=2e-2)
