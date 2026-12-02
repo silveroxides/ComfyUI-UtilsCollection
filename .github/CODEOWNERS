@@ -1,0 +1,6 @@
+# Changes to these paths always need review from the repository owner.
+# pyproject.toml controls the version and triggers publishing to the Comfy Registry.
+/pyproject.toml @silveroxides
+/.github/ @silveroxides
+/AGENTS.md @silveroxides
+/LICENSE @silveroxides

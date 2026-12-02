@@ -1,0 +1,70 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    # This job name is the required status check in the branch ruleset.
+    name: PR Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install ruff
+        run: python -m pip install --disable-pip-version-check ruff
+
+      - name: Python syntax and invalid constructs
+        run: |
+          ruff check --select E9,F63,F7 --no-cache .
+          python -m compileall -q -x "(\.git|reference|local|plans)" .
+
+      - name: Registry scanner rules (no eval, no direct safetensors I/O)
+        run: |
+          set -u
+          pattern='from safetensors(\.torch)? import (save_file|load_file|safe_open)|\.get_tensor\(|\.eval\('
+          hits=$(git ls-files '*.py' | grep -v '^tests/' | xargs grep -nE "$pattern" || true)
+          if [ -n "$hits" ]; then
+            echo "Forbidden patterns found:"
+            echo "$hits"
+            echo "Use .train(False) instead of .eval(, and unifiedefficientloader for safetensors I/O."
+            exit 1
+          fi
+
+      - name: Preset files match their readable sources
+        run: |
+          python scripts/manage_vlm_preset_authorities.py > preset_report.json
+          python - <<'PY'
+          import json, sys
+          report = json.load(open("preset_report.json", encoding="utf-8"))
+          if report.get("status") != "validated" or report.get("changed"):
+              print("Preset files are out of sync with their *_vars.py sources:", report.get("changed"))
+              print("Run: python scripts/manage_vlm_preset_authorities.py --apply")
+              sys.exit(1)
+          print("Preset files are in sync.")
+          PY
+
+      - name: Frontend tests
+        run: node --test tests/*.mjs
