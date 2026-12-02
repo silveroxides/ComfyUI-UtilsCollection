@@ -1556,7 +1556,7 @@ class MiniMaxH3SolAttentionConfig:
         return self
 
 
-UNIFIED_ATTENTION_MODES = ("disabled", "FlashAttention", "SageAttention", "Sparse / MiniMax H3 SLA", "Sparse / MiniMax H3 Sol", "Sparse / MiniMax H3 Radial")
+UNIFIED_ATTENTION_MODES = ("disabled", "ComfyKitchen", "FlashAttention", "SageAttention", "Sparse / MiniMax H3 SLA", "Sparse / MiniMax H3 Sol", "Sparse / MiniMax H3 Radial")
 
 CUSTOM_SAGE_MODES = ("auto", "sageattn_qk_int8_pv_fp16_cuda", "sageattn_qk_int8_pv_fp16_triton", "sageattn_qk_int8_pv_fp8_cuda", "sageattn_qk_int8_pv_fp8_cuda++", "sageattn3", "sageattn3_per_block_mean")
 
@@ -2678,7 +2678,20 @@ def patch_unified_attention_model(model: Any, attention_mode: dict[str, Any]) ->
     patched = model.clone()
     options = _ensure_transformer_options(patched)
     options[UNIFIED_ATTENTION_OWNER_KEY] = mode
-    if mode == "FlashAttention":
+    if mode == "ComfyKitchen":
+        attention_function = comfy.ldm.modules.attention.get_attention_function("comfy_kitchen_int8", None)
+        if attention_function is None:
+            logging.warning("Attention backend 'comfy_kitchen_int8' is unavailable; using PyTorch attention.")
+            attention_function = comfy.ldm.modules.attention.get_attention_function("pytorch")
+        if hasattr(patched, "set_model_optimized_attention"):
+            patched.set_model_optimized_attention(attention_function)
+        else:
+            override = _call_attention_function(attention_function)
+            container_fn = getattr(attention_function, "container_function", None)
+            if container_fn is not None:
+                override.container_function = container_fn
+            options["optimized_attention_override"] = override
+    elif mode == "FlashAttention":
         options["optimized_attention_override"] = _call_attention_function(_make_flash_backend(bool(attention_mode.get("allow_compile", False)), _model_compute_dtype(patched)))
     elif mode == "SageAttention":
         h3_memory_optimizations = bool(attention_mode.get("h3_memory_optimizations", False))

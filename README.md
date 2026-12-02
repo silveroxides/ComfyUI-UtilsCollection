@@ -434,6 +434,7 @@ backend. Connect its `model` output in place of the original model. The
 
 | Attention mode | Applies to | Optional runtime requirement | Behavior |
 | --- | --- | --- | --- |
+| `ComfyKitchen` | General model attention | ComfyUI Core `comfy_kitchen` (NVIDIA or AMD GPU) | Uses ComfyUI Core's built-in quantized INT8 attention (`comfy_kitchen_int8`), falling back to PyTorch attention when unavailable. |
 | `FlashAttention` | Attention calls without a mask | A compatible package providing `flash_attn` or `flash_attn_interface` | Uses FlashAttention. `allow_compile` permits compilation after the initial run. |
 | `SageAttention` | General model attention | `sageattention`; `sageattn3` or `sageattn3_per_block_mean` additionally need `sageattn3` | Select a Sage kernel from `sage_mode`. `allow_compile` permits compilation after the initial run. |
 | `Sparse / MiniMax H3 SLA` | MiniMax H3 self-attention only | CUDA and Triton | Routes each H3 attention block to selected key blocks while retaining dense attention where sparse routing is unsuitable. |

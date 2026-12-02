@@ -111,6 +111,7 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
     def define_schema(cls) -> io.Schema:
         modes = [
             io.DynamicCombo.Option(key="disabled", inputs=[]),
+            io.DynamicCombo.Option(key="ComfyKitchen", inputs=[]),
             io.DynamicCombo.Option(key="FlashAttention", inputs=[io.Boolean.Input("allow_compile", default=False, tooltip="May speed up later runs after a slower first run. Leave off if compilation causes problems.")]),
             io.DynamicCombo.Option(
                 key="SageAttention",
@@ -153,12 +154,12 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
             node_id="UC_UnifiedAttentionPatcher",
             display_name="Unified Attention Patcher",
             category="advanced/model/patches",
-            description="Applies a selected attention backend to a cloned model.",
+            description="Applies one selected attention backend (such as ComfyKitchen, FlashAttention, SageAttention, MiniMax H3 SLA, or MiniMax H3 Sol) to a model.",
             inputs=[
-                io.Model.Input("model", tooltip=("MiniMax H3 model to accelerate. Match an FL2VA model with an FL2VA PDD file, or a Ref2VA model with a Ref2VA PDD file.")),
-                io.DynamicCombo.Input("attention_mode", options=modes, display_name="Attention Mode", tooltip="Choose an attention backend. It needs its matching installed package."),
+                io.Model.Input("model", tooltip="Model to patch with the selected attention backend."),
+                io.DynamicCombo.Input("attention_mode", options=modes, display_name="Attention Mode", tooltip="Choose an attention backend. ComfyKitchen uses ComfyUI's built-in quantized INT8 attention; other modes require their matching installed package."),
             ],
-            outputs=[io.Model.Output("model", display_name="model")],
+            outputs=[io.Model.Output("model", display_name="model", tooltip="Model patched with the selected attention backend.")],
             is_experimental=True,
         )
 

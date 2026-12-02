@@ -27,7 +27,8 @@ def test_unified_attention_schema_keeps_mode_settings_separate():
     options = {option.key: option for option in attention_mode.options}
 
     assert schema.node_id == "UC_UnifiedAttentionPatcher"
-    assert [option.key for option in attention_mode.options] == ["disabled", "FlashAttention", "SageAttention", "Sparse / MiniMax H3 SLA", "Sparse / MiniMax H3 Sol"]
+    assert [option.key for option in attention_mode.options] == ["disabled", "ComfyKitchen", "FlashAttention", "SageAttention", "Sparse / MiniMax H3 SLA", "Sparse / MiniMax H3 Sol"]
+    assert options["ComfyKitchen"].inputs == []
     assert [value.id for value in options["FlashAttention"].inputs] == ["allow_compile"]
     assert [value.id for value in options["SageAttention"].inputs] == ["sage_mode", "allow_compile", "h3_memory_optimizations"]
     assert [value.id for value in options["Sparse / MiniMax H3 SLA"].inputs] == ["sparsity", "block_size", "dense_tail_steps", "protect_reference_media", "dense_backend", "minimax_h3_sla_config"]
@@ -118,10 +119,34 @@ def test_h3_sla_dense_backend_selection_and_failure(monkeypatch):
         patcher_helpers._resolve_h3_sla_dense_backend("comfy_kitchen")
 
 
-def test_unified_attention_disabled_returns_original_model():
+def test_unified_attention_disabled_returns_original_model(monkeypatch):
     model = object()
 
     assert patcher_helpers.patch_unified_attention_model(model, {"attention_mode": "disabled"}) is model
+
+    class FakeModelPatcher:
+
+        def __init__(self):
+            self.model_options = {"transformer_options": {}}
+            self.applied = None
+
+        def clone(self):
+            return FakeModelPatcher()
+
+        def set_model_optimized_attention(self, fn):
+            self.applied = fn
+
+    ck_fn = lambda *a, **kw: "ck"
+    pt_fn = lambda *a, **kw: "pt"
+    base = FakeModelPatcher()
+    monkeypatch.setattr(patcher_helpers.comfy.ldm.modules.attention, "get_attention_function", lambda name, default=None: ck_fn if name == "comfy_kitchen_int8" else pt_fn)
+    patched = patcher_helpers.patch_unified_attention_model(base, {"attention_mode": "ComfyKitchen"})
+    assert patched is not base and patched.applied is ck_fn
+    assert patched.model_options["transformer_options"][patcher_helpers.UNIFIED_ATTENTION_OWNER_KEY] == "ComfyKitchen"
+
+    monkeypatch.setattr(patcher_helpers.comfy.ldm.modules.attention, "get_attention_function", lambda name, default=None: None if name == "comfy_kitchen_int8" else pt_fn)
+    fallback_patched = patcher_helpers.patch_unified_attention_model(base, {"attention_mode": "ComfyKitchen"})
+    assert fallback_patched.applied is pt_fn
 
 
 def test_unified_h3_radial_uses_clone_scoped_wrapper_and_block_patches(monkeypatch):
