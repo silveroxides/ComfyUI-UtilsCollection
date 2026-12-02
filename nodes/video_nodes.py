@@ -168,7 +168,7 @@ class UC_SaveVideo(io.ComfyNode):
                 io.Video.Input("video", optional=True, tooltip="Connect a video to save. Either video or images must be connected."),
                 io.Image.Input("images", optional=True, tooltip="Connect image frames to save. Either images or video must be connected."),
                 io.Audio.Input("audio", optional=True, tooltip="Optional sound track to include. If empty and video is connected, keeps the video's existing sound."),
-                io.Float.Input("fps", default=24.0, min=0.01, max=240.0, step=0.01, tooltip="Playback speed in frames per second. Matches input video speed automatically when video is connected."),
+                io.Float.Input("fps", default=24.0, min=0.01, max=240.0, step=0.01, tooltip="Playback speed in frames per second for images. A connected video keeps its own frame rate; this is used only if the video has none."),
                 io.Combo.Input("codec", options=["auto", "h264_nvenc", "hevc_nvenc", "av1_nvenc", "libx264", "libx265", "libsvtav1"], default="auto", tooltip="Compression format. 'auto' uses NVIDIA GPU acceleration when available for fast export, or high-quality CPU encoding otherwise."),
                 io.Int.Input("gop_size", default=100, min=1, max=1000, step=1, tooltip="Maximum spacing between keyframes. Lower values make seeking and scrubbing smoother in video players and editors."),
                 io.Int.Input("b_frames", default=0, min=0, max=16, step=1, tooltip="Extra compression between frames. Keep at 0 for smooth scrubbing and frame-by-frame cutting in video editors; raise to 2-4 for smaller file sizes."),
@@ -202,7 +202,7 @@ class UC_SaveVideo(io.ComfyNode):
             actual_images = comps.images
             if actual_audio is None:
                 actual_audio = comps.audio
-            if fps == 24.0 and getattr(comps, "frame_rate", None):
+            if getattr(comps, "frame_rate", None):
                 actual_fps = float(comps.frame_rate)
 
         prompt = cls.hidden.prompt if cls.hidden is not None else None
