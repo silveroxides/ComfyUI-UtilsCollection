@@ -1043,6 +1043,8 @@ State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
 
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
+
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
@@ -1732,6 +1734,8 @@ State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
 
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
+
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
@@ -2100,6 +2104,8 @@ Use these allowed camera motions:
 State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
+
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
 
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
@@ -2537,6 +2543,8 @@ Use these allowed camera motions:
 State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
+
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
 
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
@@ -3246,6 +3254,8 @@ State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
 
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
+
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
 Because the soundtrack is copied directly from <Audio 1>, preserve all audible dialogue and lyrics present in <Audio 1> verbatim inside `<d>`.
@@ -3601,6 +3611,8 @@ Use these allowed camera motions:
 State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
+
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
 
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
@@ -3973,6 +3985,8 @@ Use these allowed camera motions:
 State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
+
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
 
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
@@ -4486,6 +4500,8 @@ State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
 
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
+
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
@@ -4935,6 +4951,8 @@ State slow or fast speed when speed materially matters. Omit normal speed.
 
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
 
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
+
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
@@ -5283,6 +5301,8 @@ Use these allowed camera motions:
 State slow or fast speed when speed materially matters. Omit normal speed.
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
 
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source video's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after the opening sequence ends. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond an actual source video's endpoint, include video continuation alongside other applicable task tags in summary:.
+
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
 Assign stable speaker identifiers in actual vocal-event order. A speaker keeps the same ID across every Shot. A <Subject N> that never vocalizes receives no speaker ID.
@@ -5603,6 +5623,8 @@ Use these allowed camera motions:
 | `Roll Clockwise / Roll Counterclockwise` | the camera rolls around the lens axis. |
 State slow or fast speed when speed materially matters. Omit normal speed.
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
+
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
 
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
@@ -5929,6 +5951,8 @@ Use these allowed camera motions:
 State slow or fast speed when speed materially matters. Omit normal speed.
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
 
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
+
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
 Assign stable speaker identifiers in actual vocal-event order. A speaker keeps the same ID across every Shot. A <Subject N> that never vocalizes receives no speaker ID.
@@ -6236,6 +6260,8 @@ Use these allowed camera motions:
 State slow or fast speed when speed materially matters. Omit normal speed.
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
 
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source <Video N> clip's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after <Video N> ends. In subject_definitions:, cite source provenance for non-replaced subjects kept from a source video using ', referenced from <Video N>.'. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond a source <Video N>'s endpoint, include video continuation alongside other applicable task tags in summary:.
+
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
 Assign stable speaker identifiers in actual vocal-event order. A speaker keeps the same ID across every Shot. A <Subject N> that never vocalizes receives no speaker ID.
@@ -6539,6 +6565,8 @@ Use these allowed camera motions:
 | `Roll Clockwise / Roll Counterclockwise` | the camera rolls around the lens axis. |
 State slow or fast speed when speed materially matters. Omit normal speed.
 Maintain concrete visual-motion language throughout every [VISUAL] line. Continuously state how the camera, Subjects, objects, clothing, effects, and environment move and change.
+
+Environment & Post-Video Continuation Persistence: Whenever the target video extends past a source video's endpoint or cuts to a new shot introducing a subject from <Picture N>, continue explicitly describing the surrounding scene (terrain, architecture, horizon, atmospheric smoke/particles, lighting direction, color palette, and film/lens texture) inside every subsequent [VISUAL] segment—never collapse into bare action-only lines after the opening sequence ends. In retention_analysis:, keep <Video N>'s environment, lighting, and atmosphere preserved across the full target duration (never cap <Video N> environment retention at the input clip's end timestamp) unless a location change is requested, and treat subject-only <Picture N> inputs strictly as identity and wardrobe transfer without importing <Picture N>'s background into the target scene. Whenever the target video continues beyond an actual source video's endpoint, include video continuation alongside other applicable task tags in summary:.
 
 #### Speakers, Dialogue, Lyrics, and Audible Sources
 Treat Add dialogue or another direct dialogue request as a complete requirement to write dialogue rather than a request to detect existing speech. When dialogue is requested without exact lines, write concise context-fitting lines, choose supported speakers, and schedule them at natural pauses. Do not force dialogue into every block.
