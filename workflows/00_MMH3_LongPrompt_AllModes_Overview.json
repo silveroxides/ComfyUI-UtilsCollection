@@ -1,0 +1,363 @@
+{
+  "id": "4f048d45-74f8-4cde-becd-f98d1c00fc44",
+  "revision": 0,
+  "last_node_id": 10,
+  "last_link_id": 0,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UC_MermaidNote",
+      "pos": [
+        40,
+        70
+      ],
+      "size": [
+        600,
+        680
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MermaidNote"
+      },
+      "title": "Wiring: Mode 1: Single-Wire Auto Windows",
+      "widgets_values": [
+        "```mermaid\nflowchart TD\n    subgraph L[\"Prompt & Encoding\"]\n        P[\"Long H3 Prompt\\n00.00s - 60.42s\"]\n        Q[\"Qwen3-VL 32B\\nVideo + Audio VAE\"]\n        ENC[\"H3 Clip Continuation\\nEncoder (full length)\"]\n        P -->|\"prompt\"| ENC\n        Q -->|\"clip / vaes\"| ENC\n    end\n\n    subgraph R[\"Model & Context\"]\n        M[\"MiniMax H3\\nModel\"]\n        CTX[\"H3 Context Patcher\\n124 / 5 / seq 4\"]\n        ATTN[\"Unified Attention\\n(ComfyKitchen)\"]\n        CACHE[\"H3 Cache\\n(optional)\"]\n        M --> CTX --> ATTN -.-> CACHE\n    end\n\n    CTX -->|\"context_config\"| ENC\n\n    subgraph S[\"Sampling & Decode\"]\n        G[\"BasicGuider\"]\n        SAMP[\"SamplerCustom\\nAdvanced\"]\n        DEC[\"MiniMax H3\\nVAE Decode\"]\n        G -->|\"guider\"| SAMP -->|\"latent\"| DEC\n    end\n\n    ENC -->|\"positive\"| G\n    CACHE -->|\"model\"| G\n    ENC -->|\"latent\"| SAMP\n```"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "MarkdownNote",
+      "pos": [
+        690,
+        70
+      ],
+      "size": [
+        680,
+        680
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "title": "Guide: Mode 1: Single-Wire Auto Windows",
+      "widgets_values": [
+        "# Mode 1: Single-Wire Auto Windows (Default)\n\n### Best For\n- One long timed prompt (10s to 60s+) in a single run.\n- Simplest setup with no extra splitter nodes needed.\n\n### Setup Steps\n1. Wire `context_config` from **H3 Context Patcher** straight to the **Encoder**.\n2. Set `length` on the encoder to your full video length (must exceed `context_length`).\n3. Run sampling with **SamplerCustomAdvanced**.\n\n### Important Rule\n- Do NOT chain **Context Patcher** -> **Timeline Splitter** -> **Encoder** together.\n- The encoder already slices the prompt internally when `context_config` is wired.\n\n### Recommended Defaults\n- `context_length = 124`, `context_overlap = 5` (ideal for timed prompts and video refs).\n- Raise overlap to `22` only for loose prompts without tight timing.\n- `sequential_steps = 4`, `carry_frames = 5` (keeps characters consistent).\n- No timeline? Unplug `context_config` and turn `freenoise` off.\n"
+      ],
+      "color": "#2a363b",
+      "bgcolor": "#3f5159"
+    },
+    {
+      "id": 3,
+      "type": "UC_MermaidNote",
+      "pos": [
+        1580,
+        70
+      ],
+      "size": [
+        600,
+        680
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MermaidNote"
+      },
+      "title": "Wiring: Mode 2: Clip Continuation List",
+      "widgets_values": [
+        "```mermaid\nflowchart TD\n    subgraph L[\"Timeline Split & Batch Encode\"]\n        P[\"Long H3 Prompt\\n00.00s - 60.42s\"]\n        SPLIT[\"H3 Timeline Splitter\\nmode=clip_continuation\"]\n        MD[\"Preview as Markdown\\n(optional)\"]\n        ENC[\"H3 Clip Continuation\\nEncoder (batch list)\"]\n        P -->|\"prompt\"| SPLIT\n        SPLIT -.->|\"preview\"| MD\n        SPLIT -->|\"prompts + lengths\"| ENC\n    end\n\n    subgraph R[\"Model & Continuation Loop\"]\n        M[\"MiniMax H3 Model\\n+ Attn / Cache\"]\n        CSAMP[\"H3 Clip Continuation\\nSampler (tail=5)\"]\n        DEC[\"MiniMax H3\\nVAE Decode\"]\n        SAVE[\"UC Save Video\"]\n        M -->|\"model\"| CSAMP\n        CSAMP -->|\"combined_latent\"| DEC -->|\"video + audio\"| SAVE\n    end\n\n    ENC -->|\"positive + latent\"| CSAMP\n```"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "MarkdownNote",
+      "pos": [
+        2230,
+        70
+      ],
+      "size": [
+        680,
+        680
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "title": "Guide: Mode 2: Clip Continuation List",
+      "widgets_values": [
+        "# Mode 2: Clip Continuation List\n\n### Best For\n- Very long stories (30s to 60s+) where strict clip order matters.\n- Chaining 5s clips in one run with automatic seam removal.\n- Inspecting each chunk prompt before or during the run.\n\n### Setup Steps\n1. Put your long prompt into **H3 Timeline Splitter** (`clip_continuation`).\n2. Wire `window_prompts` and `window_lengths` to the **Encoder**.\n3. Use **H3 Clip Continuation Sampler** with `tail_frames = 5`.\n4. Wire `combined_latent` directly to **VAEDecode** and **VAEDecodeAudio**.\n\n### Helpful Tips\n- `5` frames is ideal for timed prompts and video references.\n- Match splitter `chunk_overlap` (`5`) to sampler `tail_frames` (`5`).\n- Raise overlap to `22` only for loose prompts without tight timing.\n- Leave `total_video_frames = 0` to auto-size from the last timestamp.\n- Do NOT add **H3 Context Patcher** in this mode (chunks are already 5s).\n"
+      ],
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 5,
+      "type": "UC_MermaidNote",
+      "pos": [
+        3120,
+        70
+      ],
+      "size": [
+        600,
+        680
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MermaidNote"
+      },
+      "title": "Wiring: Mode 3: Inspect Slices or Core Nodes",
+      "widgets_values": [
+        "```mermaid\nflowchart TD\n    subgraph L[\"Window Prompt Split\"]\n        P[\"Long H3 Prompt\\n00.00s - 60.42s\"]\n        SPLIT[\"H3 Timeline Splitter\\nmode=context_windows\"]\n        MD[\"Preview as Markdown\\n(inspect slices)\"]\n        ENC[\"MiniMaxH3\\nImageToVideo\"]\n        COMB[\"ConditioningCombine\\n(multi-entry cond)\"]\n        P -->|\"prompt\"| SPLIT\n        SPLIT -.->|\"preview\"| MD\n        SPLIT -->|\"window_prompts\"| ENC -->|\"list\"| COMB\n    end\n\n    subgraph R[\"Model & Latent\"]\n        M[\"MiniMax H3\\nModel\"]\n        CTX[\"H3 Context Patcher\\nor Core Context Win\"]\n        LAT[\"Empty H3 AV Latent\\n(total_frames)\"]\n        M -->|\"model\"| CTX\n    end\n\n    CTX -.->|\"context_config\"| SPLIT\n    SPLIT -->|\"total_frames\"| LAT\n\n    subgraph S[\"Sampling & Decode\"]\n        G[\"BasicGuider\"]\n        SAMP[\"SamplerCustom\\nAdvanced\"]\n        DEC[\"MiniMax H3\\nVAE Decode\"]\n        G -->|\"guider\"| SAMP -->|\"latent\"| DEC\n    end\n\n    COMB -->|\"positive\"| G\n    CTX -->|\"model\"| G\n    LAT -->|\"latent\"| SAMP\n```"
+      ]
+    },
+    {
+      "id": 6,
+      "type": "MarkdownNote",
+      "pos": [
+        3770,
+        70
+      ],
+      "size": [
+        680,
+        680
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "title": "Guide: Mode 3: Inspect Slices or Core Nodes",
+      "widgets_values": [
+        "# Mode 3: Inspect Slices or Core Nodes\n\n### Best For\n- Editing individual window prompts by hand before generating.\n- Using built-in ComfyUI Core nodes instead of UC encoders.\n\n### Setup Steps\n1. Run your prompt through **H3 Timeline Splitter** (`context_windows`).\n2. Read or copy each slice from **Preview as Markdown**.\n3. Paste each slice into its own **MiniMaxH3ImageToVideo** node.\n4. Join their `positive` outputs in order with **ConditioningCombine**.\n5. Turn on `split_conds_to_windows` on **MiniMaxH3ContextWindows**.\n\n### Trade-Offs\n- Easy to tweak a single 5s slice without touching the rest.\n- Works with 100% standard ComfyUI Core samplers and encoders.\n- Takes more nodes than Mode 1 when you have many windows.\n"
+      ],
+      "color": "#223",
+      "bgcolor": "#335"
+    },
+    {
+      "id": 7,
+      "type": "UC_MermaidNote",
+      "pos": [
+        40,
+        990
+      ],
+      "size": [
+        600,
+        680
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MermaidNote"
+      },
+      "title": "Wiring: Mode 4: Single-Shot Prompt (No Timeline)",
+      "widgets_values": [
+        "```mermaid\nflowchart TD\n    subgraph L[\"Single-Shot Prompt\"]\n        P[\"Timeless Prompt\\n(no Timeline)\"]\n        ENC[\"H3 Clip Continuation\\nEncoder (length=362)\"]\n        P -->|\"prompt\"| ENC\n    end\n\n    subgraph R[\"Sequential Carry Patcher\"]\n        M[\"MiniMax H3\\nModel\"]\n        CTX[\"H3 Context Patcher\\nseq=6 / carry=5\"]\n        CACHE[\"H3 Cache\\n(isolated windows)\"]\n        M -->|\"model\"| CTX -.->|\"model\"| CACHE\n    end\n\n    subgraph S[\"Sampling & Decode\"]\n        G[\"BasicGuider\"]\n        SAMP[\"SamplerCustom\\nAdvanced\"]\n        DEC[\"MiniMax H3\\nVAE Decode\"]\n        G -->|\"guider\"| SAMP -->|\"latent\"| DEC\n    end\n\n    ENC -->|\"positive\"| G\n    CACHE -->|\"model\"| G\n    ENC -->|\"latent\"| SAMP\n```"
+      ]
+    },
+    {
+      "id": 8,
+      "type": "MarkdownNote",
+      "pos": [
+        690,
+        990
+      ],
+      "size": [
+        680,
+        680
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "title": "Guide: Mode 4: Single-Shot Prompt (No Timeline)",
+      "widgets_values": [
+        "# Mode 4: Single-Shot Prompt (No Timeline)\n\n### Best For\n- One short scene description with no timestamps (e.g. 15s = `362` frames).\n- Continuous camera moves without repeating or looping motion.\n\n### Setup Steps\n1. Write a plain scene prompt with no `Timeline:` block.\n2. Leave `context_config` unplugged on the **Encoder**.\n3. On **H3 Context Patcher**, set `sequential_steps = 6` and `carry_frames = 5`.\n4. Turn `freenoise` off (`False`) to avoid repeating loops.\n\n### Tuning Tips\n- Base H3 uses 20 steps with `res_multistep` and `simple` (6 to 8 with Turbo LoRA).\n- Keep `sequential_steps` below total steps so joint steps polish seams.\n- **H3 Cache** resets cleanly when warmup switches to full blending.\n"
+      ],
+      "color": "#322",
+      "bgcolor": "#533"
+    },
+    {
+      "id": 9,
+      "type": "UC_MermaidNote",
+      "pos": [
+        1580,
+        990
+      ],
+      "size": [
+        600,
+        680
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MermaidNote"
+      },
+      "title": "Wiring: Mode 5: Auto VLM Prompt + Full Patcher Stack",
+      "widgets_values": [
+        "```mermaid\nflowchart TD\n    subgraph L[\"Structured VLM Prompting\"]\n        PRE[\"H3 VLM Schema\\nPresets\"]\n        VLM[\"UC_TextGenerate or\\nGemini Expanded API\"]\n        COMP[\"H3 JSON to Prompt\\n(validated timeline)\"]\n        ENC[\"H3 Clip Continuation\\nEncoder\"]\n        PRE -->|\"sys + schema\"| VLM -->|\"json\"| COMP -->|\"prompt\"| ENC\n        PRE -->|\"coordinator\"| COMP\n    end\n\n    subgraph R[\"Stackable Patcher Chain\"]\n        M[\"MiniMax H3\\nModel\"]\n        CTX[\"H3 Context Patcher\\n124 / 5 / seq 4\"]\n        TILE[\"H3 Spatial Tile\\n(optional hires)\"]\n        ATTN[\"Unified Attention\\n+ H3 Cache\"]\n        M --> CTX -.-> TILE -.-> ATTN\n    end\n\n    CTX -->|\"context_config\"| ENC\n\n    subgraph S[\"Sample & Decode\"]\n        G[\"BasicGuider\"]\n        SAMP[\"SamplerCustom\\nAdvanced\"]\n        DEC[\"MiniMax H3\\nVAE Decode\"]\n        G --> SAMP --> DEC\n    end\n\n    ENC -->|\"positive\"| G\n    ATTN -->|\"model\"| G\n    ENC -->|\"latent\"| SAMP\n```"
+      ]
+    },
+    {
+      "id": 10,
+      "type": "MarkdownNote",
+      "pos": [
+        2230,
+        990
+      ],
+      "size": [
+        680,
+        680
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "title": "Guide: Mode 5: Auto VLM Prompt + Full Patcher Stack",
+      "widgets_values": [
+        "# Mode 5: Auto VLM Prompt + Full Patcher Stack\n\n### Best For\n- Generating timed H3 prompts automatically from a local VLM or Gemini.\n- Combining context windows, fast attention, caching, and optional tiling.\n\n### Prompt Pipeline\n1. Pick a preset on **H3 VLM Schema Presets**.\n2. Wire `system_instruction` and `response_schema` to your VLM node.\n   - Recommended: **[ComfyUI_Gemini_Expanded_API](https://github.com/silveroxides/ComfyUI_Gemini_Expanded_API)**.\n   - Local `UC_TextGenerate` is experimental and can return blank responses.\n3. Wire the JSON output plus `coordinator_config` to **H3 JSON to Prompt**.\n4. Feed the compiled prompt straight into the **Encoder**.\n\n### Patcher Chain Order\n- **H3 Context Patcher**: handles long clips and drives `context_config`.\n- **H3 Spatial Tile**: bypassed by default; enable only for high-res runs.\n- **Unified Attention**: switch between ComfyKitchen, Sage, Flash, SLA, or Sol.\n- **H3 Cache**: skips redundant steps safely per window.\n"
+      ],
+      "color": "#233",
+      "bgcolor": "#355"
+    }
+  ],
+  "links": [],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Mode 1: Single-Wire Auto Windows",
+      "bounding": [
+        4,
+        6,
+        1402,
+        780
+      ],
+      "color": "#2a4d69",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "Mode 2: Clip Continuation List",
+      "bounding": [
+        1544,
+        6,
+        1402,
+        780
+      ],
+      "color": "#355c4d",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "Mode 3: Inspect Slices or Core Nodes",
+      "bounding": [
+        3084,
+        6,
+        1402,
+        780
+      ],
+      "color": "#5a4b81",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "Mode 4: Single-Shot Prompt (No Timeline)",
+      "bounding": [
+        4,
+        926,
+        1402,
+        780
+      ],
+      "color": "#6b4c3b",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "Mode 5: Auto VLM Prompt + Full Patcher Stack",
+      "bounding": [
+        1544,
+        926,
+        1402,
+        780
+      ],
+      "color": "#2f5d62",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.5,
+      "offset": [
+        100,
+        80
+      ]
+    },
+    "frontendVersion": "1.16.0"
+  },
+  "version": 0.4
+}

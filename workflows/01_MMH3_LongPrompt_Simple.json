@@ -1,0 +1,1115 @@
+{
+  "id": "6fef0750-d8bc-45a4-8b90-0d4cd2ba141e",
+  "revision": 0,
+  "last_node_id": 19,
+  "last_link_id": 22,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UC_MermaidNote",
+      "pos": [
+        40,
+        70
+      ],
+      "size": [
+        600,
+        680
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MermaidNote"
+      },
+      "title": "Wiring: Simple Single-Wire",
+      "widgets_values": [
+        "```mermaid\nflowchart TD\n    subgraph L[\"Prompt & Encoding\"]\n        P[\"Long H3 Prompt\\n00.00s - 60.42s\"]\n        Q[\"Qwen3-VL 32B\\nVideo + Audio VAE\"]\n        ENC[\"H3 Clip Continuation\\nEncoder (full length)\"]\n        P -->|\"prompt\"| ENC\n        Q -->|\"clip / vaes\"| ENC\n    end\n\n    subgraph R[\"Model & Context\"]\n        M[\"MiniMax H3\\nModel\"]\n        CTX[\"H3 Context Patcher\\n124 / 5 / seq 4\"]\n        ATTN[\"Unified Attention\\n(ComfyKitchen)\"]\n        CACHE[\"H3 Cache\\n(optional)\"]\n        M --> CTX --> ATTN -.-> CACHE\n    end\n\n    CTX -->|\"context_config\"| ENC\n\n    subgraph S[\"Sampling & Decode\"]\n        G[\"BasicGuider\"]\n        SAMP[\"SamplerCustom\\nAdvanced\"]\n        DEC[\"MiniMax H3\\nVAE Decode\"]\n        G -->|\"guider\"| SAMP -->|\"latent\"| DEC\n    end\n\n    ENC -->|\"positive\"| G\n    CACHE -->|\"model\"| G\n    ENC -->|\"latent\"| SAMP\n```"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "MarkdownNote",
+      "pos": [
+        690,
+        70
+      ],
+      "size": [
+        680,
+        680
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "title": "Guide: Simple Single-Wire",
+      "widgets_values": [
+        "# Mode 1: Single-Wire Auto Windows (Default)\n\n### Best For\n- One long timed prompt (10s to 60s+) in a single run.\n- Simplest setup with no extra splitter nodes needed.\n\n### Setup Steps\n1. Wire `context_config` from **H3 Context Patcher** straight to the **Encoder**.\n2. Set `length` on the encoder to your full video length (must exceed `context_length`).\n3. Run sampling with **SamplerCustomAdvanced**.\n\n### Important Rule\n- Do NOT chain **Context Patcher** -> **Timeline Splitter** -> **Encoder** together.\n- The encoder already slices the prompt internally when `context_config` is wired.\n\n### Recommended Defaults\n- `context_length = 124`, `context_overlap = 5` (ideal for timed prompts and video refs).\n- Raise overlap to `22` only for loose prompts without tight timing.\n- `sequential_steps = 4`, `carry_frames = 5` (keeps characters consistent).\n- No timeline? Unplug `context_config` and turn `freenoise` off.\n"
+      ],
+      "color": "#2a363b",
+      "bgcolor": "#3f5159"
+    },
+    {
+      "id": 3,
+      "type": "UNETLoader",
+      "pos": [
+        40,
+        900
+      ],
+      "size": [
+        330,
+        82
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "title": "MiniMax H3 Diffusion Model",
+      "widgets_values": [
+        "minimax_h3_fl2va_int8_convrot.safetensors",
+        "default"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "CLIPLoader",
+      "pos": [
+        40,
+        1030
+      ],
+      "size": [
+        330,
+        106
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            4
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "title": "Qwen3-VL 32B (MiniMax H3)",
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "minimax",
+        "default"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "VAELoader",
+      "pos": [
+        40,
+        1180
+      ],
+      "size": [
+        330,
+        58
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            5,
+            18
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "title": "MiniMax H3 Video VAE",
+      "widgets_values": [
+        "minimax_h3_video_vae_int8_convrot.safetensors"
+      ]
+    },
+    {
+      "id": 6,
+      "type": "VAELoader",
+      "pos": [
+        40,
+        1280
+      ],
+      "size": [
+        330,
+        58
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            6,
+            20
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "title": "MiniMax H3 Audio VAE",
+      "widgets_values": [
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ]
+    },
+    {
+      "id": 7,
+      "type": "PrimitiveStringMultiline",
+      "pos": [
+        430,
+        900
+      ],
+      "size": [
+        410,
+        438
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": [
+            7
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveStringMultiline"
+      },
+      "title": "Long H3 Timeline Prompt (10s sample)",
+      "widgets_values": [
+        "subject_definitions:\n<Subject 1>: Marco, an animated Mediterranean chef in a flour-dusted white apron and rolled linen sleeves.\n<Subject 2>: Biscotto, a sleek tuxedo cat with bright green eyes perched on a wooden butcher block.\n\nsummary:\nA playful ten-second kitchen standoff between Marco and Biscotto over a ceramic bowl of fresh dough.\n\ndetailed_description:\nTimeline:\n[00.00s-02.50s]:\n[VISUAL]: [Shot 1] Medium shot inside a sunlit terracotta kitchen. <Subject 1> leans over the butcher block facing <Subject 2>, pointing playfully at flour paw prints across the counter.\n[SOUNDS]: Crisp wooden counter tap as Marco sets down a wooden spoon.\n\n[02.50s-05.00s]:\n[VISUAL]: <Subject 1> gestures dramatically toward the ceramic flour bowl while <Subject 2> slowly extends one white paw toward the rim.\n[SPEECH]: <Subject 1> (S1) <d>[Italian] Biscotto, non toccare la pasta!</d>\n\n[05.00s-07.50s]:\n[VISUAL]: [Shot 2] Close up on <Subject 2> flicking its tail calmly before nudging a small pinch of flour off the rim with total composure.\n[SOUNDS]: A soft defiant feline meow followed by a light puff of flour hitting the board.\n\n[07.50s-10.00s]:\n[VISUAL]: [Shot 3] Medium wide shot as <Subject 1> throws both hands up laughing and slides a tiny dish of milk beside <Subject 2>, who immediately leans down to lap it up.\n[SOUNDS]: Warm chuckle from Marco and gentle lapping against ceramic.\n\noverall_soundscape:\nWarm tiled Mediterranean kitchen acoustics with faint distant street breeze through an open window.\n\nnon_diegetic_music:\nPlayful acoustic nylon-string guitar with light pizzicato double bass keeping a brisk comedic rhythm."
+      ]
+    },
+    {
+      "id": 8,
+      "type": "UC_MiniMaxH3ContextPatcher",
+      "pos": [
+        960,
+        900
+      ],
+      "size": [
+        340,
+        290
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "context_config",
+          "type": "MINIMAX_H3_CONTEXT_CONFIG",
+          "links": [
+            8
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MiniMaxH3ContextPatcher"
+      },
+      "widgets_values": [
+        124,
+        5,
+        "pyramid",
+        4,
+        5,
+        true,
+        false,
+        true,
+        true
+      ]
+    },
+    {
+      "id": 9,
+      "type": "UC_UnifiedAttentionPatcher",
+      "pos": [
+        960,
+        1240
+      ],
+      "size": [
+        330,
+        90
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            3
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_UnifiedAttentionPatcher"
+      },
+      "widgets_values": [
+        "ComfyKitchen"
+      ]
+    },
+    {
+      "id": 10,
+      "type": "UC_MiniMaxH3Cache",
+      "pos": [
+        960,
+        1375
+      ],
+      "size": [
+        330,
+        190
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            9,
+            11
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MiniMaxH3Cache"
+      },
+      "widgets_values": [
+        0.05,
+        0.15,
+        0.9,
+        2,
+        "auto",
+        false
+      ]
+    },
+    {
+      "id": 11,
+      "type": "UC_MiniMaxH3ClipContinuationEncoder",
+      "pos": [
+        1420,
+        900
+      ],
+      "size": [
+        360,
+        560
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 4
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 5
+        },
+        {
+          "name": "first_frame",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "last_frame",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "visual_fusion_config",
+          "type": "VISUAL_FUSION_CONFIG",
+          "link": null
+        },
+        {
+          "name": "media_config",
+          "type": "MINIMAX_H3_MEDIA_CONFIG",
+          "link": null
+        },
+        {
+          "name": "context_config",
+          "type": "MINIMAX_H3_CONTEXT_CONFIG",
+          "link": 8
+        },
+        {
+          "name": "video",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "continuation_media",
+          "type": "MINIMAX_H3_CLIP_CONTINUATION_MEDIA",
+          "link": null
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 6
+        },
+        {
+          "name": "reference_images.reference_image_1",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "fusion_images",
+          "type": "VISUAL_FUSION_IMAGES",
+          "link": null
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "link": 7,
+          "widget": {
+            "name": "prompt"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            10
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            16
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "trim_frames",
+          "type": "INT",
+          "links": [],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MiniMaxH3ClipContinuationEncoder"
+      },
+      "widgets_values": [
+        "",
+        1344,
+        768,
+        243,
+        1.0,
+        "match",
+        384,
+        384,
+        "all",
+        "conds_fusion"
+      ]
+    },
+    {
+      "id": 12,
+      "type": "BasicGuider",
+      "pos": [
+        1900,
+        900
+      ],
+      "size": [
+        240,
+        62
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 9
+        },
+        {
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "links": [
+            13
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BasicGuider"
+      }
+    },
+    {
+      "id": 13,
+      "type": "RandomNoise",
+      "pos": [
+        1900,
+        1010
+      ],
+      "size": [
+        240,
+        82
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "NOISE",
+          "type": "NOISE",
+          "links": [
+            12
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RandomNoise"
+      },
+      "widgets_values": [
+        42,
+        "fixed"
+      ]
+    },
+    {
+      "id": 14,
+      "type": "KSamplerSelect",
+      "pos": [
+        1900,
+        1135
+      ],
+      "size": [
+        240,
+        58
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "links": [
+            14
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSamplerSelect"
+      },
+      "widgets_values": [
+        "res_multistep"
+      ]
+    },
+    {
+      "id": 15,
+      "type": "BasicScheduler",
+      "pos": [
+        1900,
+        1235
+      ],
+      "size": [
+        240,
+        106
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            15
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BasicScheduler"
+      },
+      "widgets_values": [
+        "simple",
+        20,
+        1.0
+      ]
+    },
+    {
+      "id": 16,
+      "type": "SamplerCustomAdvanced",
+      "pos": [
+        2210,
+        990
+      ],
+      "size": [
+        260,
+        126
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "noise",
+          "type": "NOISE",
+          "link": 12
+        },
+        {
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 13
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 14
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 15
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "LATENT",
+          "links": [
+            17,
+            19
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "denoised_output",
+          "type": "LATENT",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SamplerCustomAdvanced"
+      }
+    },
+    {
+      "id": 17,
+      "type": "VAEDecode",
+      "pos": [
+        2540,
+        950
+      ],
+      "size": [
+        210,
+        58
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 17
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            21
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "title": "Decode H3 Video"
+    },
+    {
+      "id": 18,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        2540,
+        1070
+      ],
+      "size": [
+        210,
+        58
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 19
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 20
+        }
+      ],
+      "outputs": [
+        {
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            22
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecodeAudio"
+      },
+      "title": "Decode H3 Audio"
+    },
+    {
+      "id": 19,
+      "type": "UC_SaveVideo",
+      "pos": [
+        2820,
+        950
+      ],
+      "size": [
+        310,
+        290
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": null
+        },
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 21
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGES",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "Filepath",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 1
+        },
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [],
+          "slot_index": 2
+        },
+        {
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [],
+          "slot_index": 3
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_SaveVideo"
+      },
+      "widgets_values": [
+        24,
+        "h264_nvenc",
+        100,
+        0,
+        10,
+        19,
+        "minimax_h3/simple_%date:yyyy-MM-dd%",
+        true
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      3,
+      0,
+      8,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      8,
+      0,
+      9,
+      0,
+      "MODEL"
+    ],
+    [
+      3,
+      9,
+      0,
+      10,
+      0,
+      "MODEL"
+    ],
+    [
+      4,
+      4,
+      0,
+      11,
+      0,
+      "CLIP"
+    ],
+    [
+      5,
+      5,
+      0,
+      11,
+      1,
+      "VAE"
+    ],
+    [
+      6,
+      6,
+      0,
+      11,
+      10,
+      "VAE"
+    ],
+    [
+      7,
+      7,
+      0,
+      11,
+      13,
+      "STRING"
+    ],
+    [
+      8,
+      8,
+      1,
+      11,
+      6,
+      "MINIMAX_H3_CONTEXT_CONFIG"
+    ],
+    [
+      9,
+      10,
+      0,
+      12,
+      0,
+      "MODEL"
+    ],
+    [
+      10,
+      11,
+      0,
+      12,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      11,
+      10,
+      0,
+      15,
+      0,
+      "MODEL"
+    ],
+    [
+      12,
+      13,
+      0,
+      16,
+      0,
+      "NOISE"
+    ],
+    [
+      13,
+      12,
+      0,
+      16,
+      1,
+      "GUIDER"
+    ],
+    [
+      14,
+      14,
+      0,
+      16,
+      2,
+      "SAMPLER"
+    ],
+    [
+      15,
+      15,
+      0,
+      16,
+      3,
+      "SIGMAS"
+    ],
+    [
+      16,
+      11,
+      1,
+      16,
+      4,
+      "LATENT"
+    ],
+    [
+      17,
+      16,
+      0,
+      17,
+      0,
+      "LATENT"
+    ],
+    [
+      18,
+      5,
+      0,
+      17,
+      1,
+      "VAE"
+    ],
+    [
+      19,
+      16,
+      0,
+      18,
+      0,
+      "LATENT"
+    ],
+    [
+      20,
+      6,
+      0,
+      18,
+      1,
+      "VAE"
+    ],
+    [
+      21,
+      17,
+      0,
+      19,
+      1,
+      "IMAGE"
+    ],
+    [
+      22,
+      18,
+      0,
+      19,
+      2,
+      "AUDIO"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Guide & Wiring: Simple Single-Wire Long Prompt",
+      "bounding": [
+        4,
+        6,
+        1402,
+        780
+      ],
+      "color": "#2a4d69",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "1. Loaders & Long Prompt",
+      "bounding": [
+        4,
+        836,
+        872,
+        538
+      ],
+      "color": "#3f5e7a",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "2. Model & Patchers",
+      "bounding": [
+        924,
+        836,
+        412,
+        765
+      ],
+      "color": "#2f5d62",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "3. Single-Wire Encoder",
+      "bounding": [
+        1384,
+        836,
+        432,
+        660
+      ],
+      "color": "#4a5568",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "4. Sample & Decode",
+      "bounding": [
+        1864,
+        836,
+        1302,
+        541
+      ],
+      "color": "#5a4b81",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.5,
+      "offset": [
+        100,
+        80
+      ]
+    },
+    "frontendVersion": "1.16.0"
+  },
+  "version": 0.4
+}
