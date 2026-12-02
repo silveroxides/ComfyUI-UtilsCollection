@@ -1,0 +1,496 @@
+"""Window-aligned timeline parsing and slicing for long MiniMax H3 prompts."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+H3_FPS = 24.0
+H3_FRAME_BASE = 5
+H3_FRAME_GROUP = 17
+H3_LATENT_BASE = 2
+H3_LATENT_GROUP = 5
+MINIMAX_H3_CONTEXT_CONFIG_TYPE = "MINIMAX_H3_CONTEXT_CONFIG"
+H3_TIMELINE_MODES = ("context_windows", "clip_continuation")
+
+
+def h3_snap_frame_count(n: int) -> int:
+    """Snap frame count upward onto MiniMax H3's 17n+5 temporal grid (minimum 5)."""
+    frames = max(H3_FRAME_BASE, int(n))
+    rem = (frames - H3_FRAME_BASE) % H3_FRAME_GROUP
+    return frames if rem == 0 else frames + (H3_FRAME_GROUP - rem)
+
+
+_TIME_TOKEN_PATTERN = r"(?:(?P<{p}m>\d+):)?(?P<{p}s>\d+(?:\.\d+)?)(?P<{p}u>s)?"
+_TIMESTAMP_HEADER_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<open>\[)?" + _TIME_TOKEN_PATTERN.format(p="a") + r"\s*[-–—]\s*" + _TIME_TOKEN_PATTERN.format(p="b") + r"(?P<close>\])?(?P<colon>:)?(?P<rest>[ \t]*.*)$")
+_FOOTER_HEADER_RE = re.compile(r"^[ \t]*(?:overall_soundscape|non_diegetic_music|audio_channels)\s*:", re.IGNORECASE)
+_SHOT_TAG_RE = re.compile(r"\[Shot\s+\d+\]")
+_VISUAL_PREFIX_RE = re.compile(r"^([ \t]*\[VISUAL\]\s*:\s*)(.*)$", re.IGNORECASE)
+_CHANNEL_HEADER_RE = re.compile(r"^[ \t]*\[(?:VISUAL|SPEECH|SOUNDS|MUSIC)\]\s*:", re.IGNORECASE)
+_SUBJECT_APPOSITIVE_RE = re.compile(r"<Subject\s+(\d+)>\s*,\s*([^.,;\n]{4,140}?)\s*,")
+_SUBJECT_IS_RE = re.compile(r"<Subject\s+(\d+)>\s+is\s+([^.\n]{4,160}?)\.")
+_SUBJECT_TAG_RE = re.compile(r"<Subject\s+(\d+)>")
+
+
+def h3_frames_to_video_latents(frame_count: int) -> int:
+    frames = max(H3_FRAME_BASE, int(frame_count))
+    return H3_LATENT_BASE if frames <= H3_FRAME_BASE else ((frames - H3_FRAME_BASE) // H3_FRAME_GROUP) * H3_LATENT_GROUP + H3_LATENT_BASE
+
+
+def h3_latent_pixel_starts(latent_t: int) -> list[int]:
+    """Pixel frame index where each H3 video latent starts (plus final end frame)."""
+    starts = [0]
+    for k in range(max(0, int(latent_t))):
+        starts.append(starts[-1] + (1 if k % H3_LATENT_GROUP == 0 else 4))
+    return starts
+
+
+def _parse_time_parts(minutes: str | None, seconds: str) -> float:
+    sec = float(seconds)
+    if minutes is not None:
+        return int(minutes) * 60.0 + sec
+    return sec
+
+
+def _detect_time_style(match: re.Match[str]) -> dict[str, Any]:
+    raw_a = match.group("as")
+    raw_b = match.group("bs")
+    decimals = 2
+    for token in (raw_a, raw_b):
+        if "." in token:
+            decimals = max(decimals, len(token.split(".", 1)[1]))
+    decimals = min(3, decimals)
+    return {
+        "bracketed": bool(match.group("open") and match.group("close")),
+        "colon": bool(match.group("colon")),
+        "suffix_s": bool(match.group("au") or match.group("bu")),
+        "use_mmss": match.group("am") is not None or match.group("bm") is not None,
+        "decimals": decimals,
+    }
+
+
+def _format_timestamp(seconds: float, style: dict[str, Any]) -> str:
+    val = max(0.0, float(seconds))
+    decimals = int(style.get("decimals", 2))
+    if style.get("use_mmss"):
+        mins = int(val // 60)
+        rem = val - mins * 60.0
+        width = 3 + decimals
+        body = f"{mins:02d}:{rem:0{width}.{decimals}f}"
+    else:
+        width = 3 + decimals
+        body = f"{val:0{width}.{decimals}f}"
+    if style.get("suffix_s"):
+        body += "s"
+    return body
+
+
+def _format_interval_header(start_s: float, end_s: float, style: dict[str, Any]) -> str:
+    a = _format_timestamp(start_s, style)
+    b = _format_timestamp(end_s, style)
+    core = f"{a}-{b}"
+    if style.get("bracketed", True):
+        core = f"[{core}]"
+    if style.get("colon", True):
+        core += ":"
+    return core
+
+
+def compute_h3_timeline_windows(
+    total_frames: int,
+    context_length: int = 124,
+    context_overlap: int = 5,
+    mode: str = "context_windows",
+) -> list[dict[str, Any]]:
+    """Compute exact MiniMax H3 17n+5 temporal windows in both latent and frame/second coordinates."""
+    resolved_mode = str(mode or "context_windows").strip().lower()
+    if resolved_mode not in H3_TIMELINE_MODES:
+        raise ValueError(f"Unsupported H3 timeline window mode '{mode}'. Expected one of {H3_TIMELINE_MODES}.")
+
+    snapped_total = h3_snap_frame_count(max(H3_FRAME_BASE, int(total_frames)))
+    snapped_len = h3_snap_frame_count(max(22, int(context_length)))
+    snapped_ov = h3_snap_frame_count(max(H3_FRAME_BASE, int(context_overlap)))
+
+    total_lat = h3_frames_to_video_latents(snapped_total)
+    ctx_len = h3_frames_to_video_latents(snapped_len)
+    ctx_ov = min(h3_frames_to_video_latents(snapped_ov), max(0, ctx_len - H3_LATENT_GROUP))
+    starts = h3_latent_pixel_starts(total_lat)
+
+    latent_spans: list[tuple[int, int]] = []
+    if total_lat <= ctx_len:
+        latent_spans.append((0, total_lat - 1))
+    elif resolved_mode == "context_windows":
+        # Exact mirror of comfy.context_windows.create_windows_static_standard
+        delta = max(H3_LATENT_GROUP, ctx_len - ctx_ov)
+        for start_idx in range(0, total_lat, delta):
+            ending = start_idx + ctx_len
+            if ending >= total_lat:
+                final_start = max(0, total_lat - ctx_len)
+                latent_spans.append((final_start, final_start + ctx_len - 1))
+                break
+            latent_spans.append((start_idx, ending - 1))
+    else:
+        # Sequential clip continuation advancing by (ctx_len - ctx_ov); final clip shrinks to exact remaining frames
+        delta = max(H3_LATENT_GROUP, ctx_len - ctx_ov)
+        start_idx = 0
+        while start_idx < total_lat:
+            ending = min(total_lat, start_idx + ctx_len)
+            if ending - start_idx < H3_LATENT_BASE + H3_LATENT_GROUP and latent_spans:
+                # Avoid a tiny stub clip shorter than 22 frames; pull start back one chunk if needed
+                start_idx = max(0, total_lat - max(ctx_ov + H3_LATENT_GROUP, H3_LATENT_BASE + H3_LATENT_GROUP))
+                ending = total_lat
+            latent_spans.append((start_idx, ending - 1))
+            if ending >= total_lat:
+                break
+            start_idx += delta
+
+    windows: list[dict[str, Any]] = []
+    for idx, (start_lat, end_lat) in enumerate(latent_spans):
+        start_frame = starts[start_lat]
+        end_frame = starts[end_lat + 1]
+        frame_span = end_frame - start_frame
+        start_s = start_frame / H3_FPS
+        end_s = end_frame / H3_FPS
+        windows.append({
+            "window_index": idx,
+            "start_latent": start_lat,
+            "end_latent": end_lat,
+            "latent_length": end_lat - start_lat + 1,
+            "start_frame": start_frame,
+            "end_frame": end_frame,
+            "frame_length": frame_span,
+            "start_seconds": start_s,
+            "end_seconds": end_s,
+            "duration_seconds": frame_span / H3_FPS,
+            "total_frames": snapped_total,
+            "total_latents": total_lat,
+        })
+    return windows
+
+
+def _extract_inline_anchors(segments: list[dict[str, Any]]) -> tuple[str, dict[int, str]]:
+    """Extract opening setting sentence and inline <Subject N> appositive descriptors from earlier segments."""
+    setting_sentence = ""
+    subject_descriptors: dict[int, str] = {}
+
+    for seg_idx, seg in enumerate(segments):
+        in_visual = False
+        for line in seg["lines"]:
+            vm = _VISUAL_PREFIX_RE.match(line)
+            if vm:
+                in_visual = True
+                vis_body = _SHOT_TAG_RE.sub("", vm.group(2)).strip()
+            elif in_visual and not _CHANNEL_HEADER_RE.match(line):
+                vis_body = line.strip()
+            else:
+                in_visual = False
+                continue
+            if seg_idx == 0 and vm and not setting_sentence:
+                first_sent = vis_body.split(".", 1)[0].strip()
+                if len(first_sent) >= 20 and not _SUBJECT_TAG_RE.search(first_sent):
+                    setting_sentence = first_sent + "."
+            for m in _SUBJECT_APPOSITIVE_RE.finditer(vis_body):
+                sid = int(m.group(1))
+                desc = m.group(2).strip()
+                if sid not in subject_descriptors and desc:
+                    subject_descriptors[sid] = desc
+            for m in _SUBJECT_IS_RE.finditer(vis_body):
+                sid = int(m.group(1))
+                desc = m.group(2).strip()
+                if sid not in subject_descriptors and desc:
+                    subject_descriptors[sid] = desc
+
+    return setting_sentence, subject_descriptors
+
+
+def parse_h3_timeline_prompt(prompt: str) -> dict[str, Any] | None:
+    """Parse a MiniMax H3 timeline prompt into prefix envelope, timestamped segments, and suffix envelope."""
+    text = str(prompt or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+
+    seg_starts: list[tuple[int, float, float, str, dict[str, Any]]] = []
+    for idx, line in enumerate(lines):
+        m = _TIMESTAMP_HEADER_RE.match(line)
+        if not m:
+            continue
+        rest = (m.group("rest") or "").strip()
+        has_brackets = bool(m.group("open") and m.group("close"))
+        has_mmss = m.group("am") is not None or m.group("bm") is not None
+        has_s_unit = bool(m.group("au") or m.group("bu"))
+        both_decimal = "." in m.group("as") and "." in m.group("bs")
+        has_colon_header = bool(m.group("colon")) and (not rest or bool(_CHANNEL_HEADER_RE.match(rest)))
+        # Reject prose number ranges like "1-2 minutes later..." lacking explicit timestamp cues
+        if not (has_brackets or has_mmss or has_s_unit or both_decimal or has_colon_header):
+            continue
+        start_s = _parse_time_parts(m.group("am"), m.group("as"))
+        end_s = _parse_time_parts(m.group("bm"), m.group("bs"))
+        if end_s < start_s:
+            continue
+        seg_starts.append((idx, start_s, end_s, rest, _detect_time_style(m)))
+
+    if len(seg_starts) < 2:
+        return None
+
+    first_idx = seg_starts[0][0]
+    prefix = "\n".join(lines[:first_idx]).rstrip("\n")
+    style = seg_starts[0][4]
+
+    footer_idx = len(lines)
+    last_seg_start = seg_starts[-1][0]
+    for idx in range(last_seg_start + 1, len(lines)):
+        if _FOOTER_HEADER_RE.match(lines[idx]):
+            footer_idx = idx
+            break
+    suffix = "\n".join(lines[footer_idx:]).strip("\n")
+
+    segments: list[dict[str, Any]] = []
+    for pos, (line_idx, start_s, end_s, rest, _seg_style) in enumerate(seg_starts):
+        next_idx = seg_starts[pos + 1][0] if pos + 1 < len(seg_starts) else footer_idx
+        body_lines = []
+        if rest:
+            body_lines.append(rest)
+        body_lines.extend(lines[line_idx + 1:next_idx])
+        while body_lines and not body_lines[-1].strip():
+            body_lines.pop()
+        while body_lines and not body_lines[0].strip():
+            body_lines.pop(0)
+        segments.append({
+            "start_s": start_s,
+            "end_s": end_s,
+            "lines": body_lines,
+        })
+
+    has_subject_definitions = bool(re.search(r"(?mi)^\s*subject_definitions\s*:", prefix))
+    uses_shot_tags = any(_SHOT_TAG_RE.search(line) for seg in segments for line in seg["lines"])
+    setting_sentence, subject_descriptors = _extract_inline_anchors(segments)
+    max_end_s = max(seg["end_s"] for seg in segments)
+
+    return {
+        "prefix": prefix,
+        "segments": segments,
+        "suffix": suffix,
+        "style": style,
+        "has_subject_definitions": has_subject_definitions,
+        "uses_shot_tags": uses_shot_tags,
+        "setting_sentence": setting_sentence,
+        "subject_descriptors": subject_descriptors,
+        "max_end_seconds": max_end_s,
+    }
+
+
+def _select_window_segments(segments: list[dict[str, Any]], win_start_s: float, win_end_s: float) -> list[dict[str, Any]]:
+    overlapping: list[tuple[float, dict[str, Any]]] = []
+    for seg in segments:
+        ov_start = max(seg["start_s"], win_start_s)
+        ov_end = min(seg["end_s"], win_end_s)
+        ov_dur = ov_end - ov_start
+        if ov_dur > 1e-4:
+            overlapping.append((ov_dur, seg))
+    if not overlapping:
+        # Fallback to nearest segment by midpoint distance
+        mid = 0.5 * (win_start_s + win_end_s)
+        nearest = min(segments, key=lambda s: abs(0.5 * (s["start_s"] + s["end_s"]) - mid))
+        return [nearest]
+
+    kept: list[dict[str, Any]] = []
+    for ov_dur, seg in overlapping:
+        seg_dur = max(1e-4, seg["end_s"] - seg["start_s"])
+        min_keep = min(0.25, 0.25 * seg_dur)
+        if ov_dur >= min_keep:
+            kept.append(seg)
+    if not kept:
+        kept = [max(overlapping, key=lambda pair: pair[0])[1]]
+    return kept
+
+
+def _renumber_and_anchor_lines(
+    selected: list[dict[str, Any]],
+    *,
+    uses_shot_tags: bool,
+    inject_anchors: bool,
+    setting_sentence: str,
+    subject_descriptors: dict[int, str],
+) -> list[list[str]]:
+    shot_counter = 0
+    injected_subjects: set[int] = set()
+    injected_setting = False
+    rendered: list[list[str]] = []
+
+    for seg_pos, seg in enumerate(selected):
+        out_lines: list[str] = []
+        in_visual = False
+        for line in seg["lines"]:
+            vm = _VISUAL_PREFIX_RE.match(line)
+            if vm:
+                in_visual = True
+                vis_prefix, vis_body = vm.group(1), vm.group(2).strip()
+            elif in_visual and not _CHANNEL_HEADER_RE.match(line):
+                vis_prefix, vis_body = "", line
+            else:
+                in_visual = False
+                out_lines.append(line)
+                continue
+
+            if _SHOT_TAG_RE.search(vis_body):
+
+                def _next_shot(_m: re.Match[str]) -> str:
+                    nonlocal shot_counter
+                    shot_counter += 1
+                    return f"[Shot {shot_counter}]"
+
+                vis_body = _SHOT_TAG_RE.sub(_next_shot, vis_body)
+            elif vm and seg_pos == 0 and uses_shot_tags:
+                shot_counter = 1
+                vis_body = f"[Shot 1] {vis_body}"
+
+            if inject_anchors:
+                if vm and seg_pos == 0 and not injected_setting and setting_sentence:
+                    setting_core = setting_sentence.rstrip(".")
+                    if setting_core.lower() not in vis_body.lower():
+                        shot_match = re.match(r"^(\[Shot\s+\d+\]\s*)(.*)$", vis_body)
+                        if shot_match:
+                            vis_body = f"{shot_match.group(1)}{setting_sentence} {shot_match.group(2)}"
+                        else:
+                            vis_body = f"{setting_sentence} {vis_body}"
+                    injected_setting = True
+
+                if subject_descriptors:
+
+                    def _inject_subject_desc(match: re.Match[str], _body: str = vis_body) -> str:
+                        sid = int(match.group(1))
+                        tag = match.group(0)
+                        if sid in injected_subjects or sid not in subject_descriptors:
+                            return tag
+                        desc = subject_descriptors[sid]
+                        after_raw = _body[match.end():]
+                        # Skip possessive forms like "<Subject 2>'s shoulder" so we inject on a clean mention
+                        if after_raw.startswith(("'s", "\u2019s")):
+                            return tag
+                        injected_subjects.add(sid)
+                        after = after_raw[:len(desc) + 8]
+                        if desc.lower() in after.lower():
+                            return tag
+                        next_ch = after_raw[:1]
+                        if next_ch in ".,;:!?":
+                            return f"{tag}, {desc}"
+                        return f"{tag}, {desc},"
+
+                    vis_body = _SUBJECT_TAG_RE.sub(_inject_subject_desc, vis_body)
+
+            out_lines.append(f"{vis_prefix}{vis_body}")
+        rendered.append(out_lines)
+    return rendered
+
+
+def slice_h3_timeline_prompt_for_windows(
+    prompt: str,
+    total_frames: int = 0,
+    context_length: int = 124,
+    context_overlap: int = 5,
+    mode: str = "context_windows",
+    rezero_timestamps: bool = True,
+    preserve_subject_anchors: bool = True,
+    repeat_if_no_timeline: bool = False,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Slice a long MiniMax H3 timeline prompt into per-window prompts matching exact H3 temporal windows."""
+    parsed = parse_h3_timeline_prompt(prompt)
+    resolved_total_frames = int(total_frames or 0)
+    if resolved_total_frames <= 0:
+        if parsed is not None:
+            resolved_total_frames = h3_snap_frame_count(max(22, int(round(parsed["max_end_seconds"] * H3_FPS))))
+        else:
+            resolved_total_frames = h3_snap_frame_count(max(22, int(context_length)))
+
+    windows = compute_h3_timeline_windows(
+        total_frames=resolved_total_frames,
+        context_length=context_length,
+        context_overlap=context_overlap,
+        mode=mode,
+    )
+
+    if parsed is None or len(windows) <= 1:
+        if repeat_if_no_timeline:
+            return [str(prompt or "")] * len(windows), windows
+        return [str(prompt or "")], windows[:1]
+
+    prefix = parsed["prefix"]
+    suffix = parsed["suffix"]
+    style = parsed["style"]
+    segments = parsed["segments"]
+    need_inline_anchors = bool(preserve_subject_anchors) and not parsed["has_subject_definitions"]
+
+    window_prompts: list[str] = []
+    for win in windows:
+        win_start_s = win["start_seconds"]
+        win_end_s = win["end_seconds"]
+        win_dur_s = win["duration_seconds"]
+        selected = _select_window_segments(segments, win_start_s, win_end_s)
+        rendered_lines = _renumber_and_anchor_lines(
+            selected,
+            uses_shot_tags=parsed["uses_shot_tags"],
+            inject_anchors=need_inline_anchors and win["window_index"] > 0,
+            setting_sentence=parsed["setting_sentence"],
+            subject_descriptors=parsed["subject_descriptors"],
+        )
+
+        # Compute contiguous window-local or original-time intervals
+        intervals: list[tuple[float, float]] = []
+        if rezero_timestamps:
+            for seg in selected:
+                rel_start = max(0.0, seg["start_s"] - win_start_s)
+                rel_end = min(win_dur_s, seg["end_s"] - win_start_s)
+                if rel_end <= rel_start:
+                    rel_end = min(win_dur_s, rel_start + max(0.2, seg["end_s"] - seg["start_s"]))
+                intervals.append((rel_start, rel_end))
+            # Snap boundaries so timeline covers [0.00, win_dur_s] contiguously with positive durations
+            n_seg = len(intervals)
+            min_step = min(0.05, win_dur_s / max(1, n_seg))
+            if n_seg == 1:
+                intervals[0] = (0.0, win_dur_s)
+            else:
+                intervals[0] = (0.0, min(max(min_step, intervals[0][1]), win_dur_s - min_step * (n_seg - 1)))
+                for idx in range(1, n_seg - 1):
+                    prev_end = intervals[idx - 1][1]
+                    max_end = win_dur_s - min_step * (n_seg - 1 - idx)
+                    cur_end = min(max(prev_end + min_step, intervals[idx][1]), max_end)
+                    intervals[idx] = (prev_end, cur_end)
+                intervals[-1] = (intervals[-2][1], win_dur_s)
+        else:
+            for seg in selected:
+                intervals.append((seg["start_s"], seg["end_s"]))
+
+        blocks: list[str] = []
+        for (a_s, b_s), seg_lines in zip(intervals, rendered_lines):
+            header = _format_interval_header(a_s, b_s, style)
+            block_text = "\n".join([header, *seg_lines]) if seg_lines else header
+            blocks.append(block_text)
+
+        timeline_body = "\n\n".join(blocks)
+        parts = []
+        if prefix:
+            parts.append(prefix + "\n" + timeline_body)
+        else:
+            parts.append(timeline_body)
+        if suffix:
+            parts.append(suffix)
+        window_prompts.append("\n\n".join(parts))
+
+    return window_prompts, windows
+
+
+def format_h3_window_preview_markdown(window_prompts: list[str], windows: list[dict[str, Any]], mode: str) -> str:
+    """Format a concise Markdown inspection view of sliced H3 window prompts."""
+    if not windows:
+        return "No windows generated."
+    total_frames = windows[0].get("total_frames", 0)
+    header = (f"## MiniMax H3 Timeline Split ({mode})\n\n"
+              f"- **Windows**: {len(window_prompts)}\n"
+              f"- **Total frames**: {total_frames} ({total_frames / H3_FPS:.2f}s @ 24 fps)\n")
+    sections = [header]
+    for win, text in zip(windows, window_prompts):
+        title = (f"### Window {win['window_index'] + 1} — "
+                 f"{win['start_seconds']:.2f}s..{win['end_seconds']:.2f}s "
+                 f"(frames {win['start_frame']}..{win['end_frame']}, {win['frame_length']}f, "
+                 f"latents {win['start_latent']}..{win['end_latent']})")
+        sections.append(f"{title}\n\n```text\n{text}\n```")
+    return "\n\n".join(sections)

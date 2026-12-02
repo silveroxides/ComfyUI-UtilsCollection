@@ -3,8 +3,11 @@
 import folder_paths
 from comfy_api.latest import io
 
+from ..helpers.minimax_h3_timeline_helpers import MINIMAX_H3_CONTEXT_CONFIG_TYPE
 from ..helpers.patcher_helpers import (
     CUSTOM_SAGE_MODES,
+    H3_CONTEXT_FUSE_METHODS,
+    H3_CONTEXT_MAX_FRAMES,
     H3_SPATIAL_BLEND_PROFILES,
     KREA2_EDIT_BOOST_MODES,
     KREA2_EDIT_ROPE_POSITIONS,
@@ -14,6 +17,7 @@ from ..helpers.patcher_helpers import (
     SOL_SINK_CONDITIONING_MODES,
     MiniMaxH3RadialAttentionConfig,
     MiniMaxH3SlaAttentionConfig,
+    build_minimax_h3_context_config,
     list_minimax_h3_projections,
     patch_ideogram4_debanner,
     patch_krea2_edit_model,
@@ -30,6 +34,7 @@ from ..helpers.patcher_helpers import (
 
 MiniMaxH3RadialAttentionConfigType = io.Custom("MINIMAX_H3_RADIAL_ATTENTION_CONFIG")
 MiniMaxH3SlaAttentionConfigType = io.Custom("MINIMAX_H3_SLA_ATTENTION_CONFIG")
+MiniMaxH3ContextConfigType = io.Custom(MINIMAX_H3_CONTEXT_CONFIG_TYPE)
 
 
 class UC_MiniMaxH3RadialAttentionConfig(io.ComfyNode):
@@ -510,32 +515,90 @@ class UC_MiniMaxH3ContextPatcher(io.ComfyNode):
             node_id="UC_MiniMaxH3ContextPatcher",
             display_name="MiniMax H3 Context Patcher",
             category="advanced/model/patches",
-            description=("Patches a MiniMax H3 model with sliding temporal context windows. Enables generating longer continuous video latents (10s, 15s+) without out-of-memory errors."),
+            description="Sets sliding temporal context windows for a MiniMax H3 model on its 17-frame chunk grid, with optional sequential carry-over warmup and per-window reference video slicing.",
             search_aliases=["minimax context", "h3 context windows", "context patcher", "sliding window", "long video patcher"],
             inputs=[
-                io.Model.Input("model", tooltip="MiniMax H3 model to patch with sliding context windows."),
-                io.Combo.Input(
-                    "window_size",
-                    options=["124 frames (~5.2s - Standard)", "73 frames (~3.0s - Low VRAM)", "141 frames (~5.9s - High VRAM)", "158 frames (~6.6s - Extra High VRAM)", "Disabled (Full Latent)"],
-                    default="124 frames (~5.2s - Standard)",
-                    tooltip=("Maximum temporal window evaluated in a single DiT pass. 124 frames fits standard GPU memory. Total video length is controlled by your latent or encoder node, not this setting."),
+                io.Model.Input("model", tooltip="MiniMax H3 model to configure with sliding temporal context windows."),
+                io.Int.Input(
+                    "context_length",
+                    default=124,
+                    min=22,
+                    max=H3_CONTEXT_MAX_FRAMES,
+                    step=17,
+                    tooltip="Number of real video frames evaluated per sliding window (17n + 5 grid; intermediate values snap up automatically). Default 124 (~5.2s) fits typical GPU memory; raise for longer temporal coherence on higher-VRAM GPUs or lower to reduce memory use.",
+                ),
+                io.Int.Input(
+                    "context_overlap",
+                    default=5,
+                    min=5,
+                    max=H3_CONTEXT_MAX_FRAMES,
+                    step=17,
+                    tooltip="Number of real video frames shared between adjacent windows (17n + 5 grid; capped below context_length). Default 5 is ideal for precisely timed prompts and video references with minimal quality loss; raise to 22 for looser prompts without tight timing control.",
                 ),
                 io.Combo.Input(
-                    "overlap",
-                    options=["39 frames (~1.6s - Standard)", "22 frames (~0.9s - Fast)", "56 frames (~2.3s - Deep Blend)", "5 frames (~0.2s - Minimal)"],
-                    default="39 frames (~1.6s - Standard)",
-                    tooltip=("Overlap between adjacent sliding windows. 39 frames provides smooth seamless blending on the H3 grid; 22 is faster; 56 gives maximum seam smoothing."),
+                    "fuse_method",
+                    options=list(H3_CONTEXT_FUSE_METHODS),
+                    default="pyramid",
+                    tooltip="How overlapping window predictions are blended. Pyramid (default) tapers window edges smoothly; relative weights by distance from boundaries; overlap-linear ramps only the overlap zone; flat averages evenly.",
                 ),
-                io.Combo.Input("blend_profile", options=["pyramid", "flat"], default="pyramid", optional=True, advanced=True, tooltip=("Window weighting profile. Pyramid linearly fades window boundaries to zero for smooth, artifact-free transitions.")),
-                io.Boolean.Input("freenoise", default=True, optional=True, advanced=True, tooltip="Applies FreeNoise noise shuffling across sliding windows to prevent repetitive patterns."),
+                io.Int.Input(
+                    "sequential_steps",
+                    default=0,
+                    min=0,
+                    max=10000,
+                    optional=True,
+                    tooltip="Early denoising steps run window-by-window in sequence before switching to joint overlapping windows. Each window continues from the previous window's carried tail for stronger long-shot continuity and replaces FreeNoise when above 0. Default 0 samples every step jointly.",
+                ),
+                io.Int.Input(
+                    "carry_frames",
+                    default=5,
+                    min=5,
+                    max=H3_CONTEXT_MAX_FRAMES,
+                    step=17,
+                    optional=True,
+                    tooltip="Real frames at the end of the previous window held fixed during sequential steps (17n + 5 grid; values at or above context_overlap hold the full overlap). Default 5 (~0.2s) anchors the boundary while letting the rest of the overlap adapt.",
+                ),
+                io.Boolean.Input("freenoise", default=True, optional=True, advanced=True, tooltip="Shuffles initial noise across sliding windows so longer clips avoid repeating motion patterns. Leave enabled (default) for joint sampling; ignored automatically when sequential_steps is above 0."),
+                io.Boolean.Input("split_conds_to_windows", default=False, optional=True, advanced=True, tooltip="Routes combined regional conditionings (from ConditioningCombine) to matching windows in sequence. Leave disabled (default) to apply the same prompt across every window."),
+                io.Boolean.Input("slice_ref_video", default=True, optional=True, advanced=True, tooltip="Slices full-length reference videos (matching the target clip duration) and their audio per window instead of passing the entire reference clip into every window. Leave enabled (default) for video-to-video and upscaling; disable to keep full reference clips in every window."),
+                io.Boolean.Input("enabled", default=True, optional=True, tooltip="Enables sliding context window patching. Turn off to pass the model through untouched and evaluate the full clip in one pass."),
             ],
-            outputs=[io.Model.Output("model", display_name="model", tooltip="Patched MiniMax H3 model ready to connect to Guider or Sampler.")],
+            outputs=[
+                io.Model.Output("model", display_name="model", tooltip="MiniMax H3 model configured for sliding context window sampling, ready to connect to downstream patchers, guiders, or samplers."),
+                MiniMaxH3ContextConfigType.Output(
+                    "context_config",
+                    display_name="context_config",
+                    tooltip="Optional window settings to connect to MiniMax H3 encoders or H3 Timeline Window Splitter so a single long timestamped prompt is automatically sliced per window.",
+                ),
+            ],
         )
 
     @classmethod
-    def execute(cls, model, window_size="124 frames (~5.2s - Standard)", overlap="39 frames (~1.6s - Standard)", blend_profile="pyramid", freenoise=True) -> io.NodeOutput:
-        patched = patch_minimax_h3_context_windows(model=model, window_size=window_size, overlap=overlap, blend_profile=blend_profile, freenoise=freenoise)
-        return io.NodeOutput(patched)
+    def execute(cls, model, context_length=124, context_overlap=5, fuse_method="pyramid", sequential_steps=0, carry_frames=5, freenoise=True, split_conds_to_windows=False, slice_ref_video=True, enabled=True) -> io.NodeOutput:
+        patched = patch_minimax_h3_context_windows(
+            model=model,
+            context_length=context_length,
+            context_overlap=context_overlap,
+            fuse_method=fuse_method,
+            freenoise=freenoise,
+            split_conds_to_windows=split_conds_to_windows,
+            sequential_steps=sequential_steps,
+            carry_frames=carry_frames,
+            slice_ref_video=slice_ref_video,
+            enabled=enabled,
+        )
+        context_config = build_minimax_h3_context_config(
+            context_length=context_length,
+            context_overlap=context_overlap,
+            fuse_method=fuse_method,
+            freenoise=freenoise,
+            split_conds_to_windows=split_conds_to_windows,
+            sequential_steps=sequential_steps,
+            carry_frames=carry_frames,
+            slice_ref_video=slice_ref_video,
+            enabled=enabled,
+        )
+        return io.NodeOutput(patched, context_config)
 
 
 class UC_MiniMaxH3SpatialTilePatcher(io.ComfyNode):

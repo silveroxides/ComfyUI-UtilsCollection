@@ -564,3 +564,142 @@ def test_minimax_h3_json_to_prompt_contract():
 
     ign_prompt, _, ign_rep_str = compiler.execute(json.dumps(ma_leak), ma_cfg, "ignore", 2, 2.5).args
     assert "<Audio 3>" in ign_prompt and any("undeclared downstream media tag" in e for e in json.loads(ign_rep_str)["errors"])
+
+
+def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
+    splitter = minimax_h3_vlm_nodes.UC_MiniMaxH3TimelineWindowSplitter
+    schema = splitter.define_schema()
+    assert schema.node_id == "UC_MiniMaxH3TimelineWindowSplitter"
+    assert schema.display_name == "H3 Timeline Window Splitter"
+    assert all(inp.tooltip for inp in schema.inputs)
+    assert all(out.tooltip for out in schema.outputs)
+
+    detailed_prompt = ("subject_definitions:\n"
+                       "<Subject 1>: Marco, an animated Mediterranean man in a white apron.\n"
+                       "<Subject 2>: Biscotto, a tuxedo cat with green eyes.\n\n"
+                       "summary:\nA comedic kitchen argument.\n\n"
+                       "detailed_description:\nTimeline:\n"
+                       "[00.00s-02.50s]:\n[VISUAL]: [Shot 1] Marco leans over the butcher block facing Biscotto.\n\n"
+                       "[02.50s-05.00s]:\n[VISUAL]: Marco gestures toward the flour bowl.\n"
+                       "[SPEECH]: <Subject 1> (S1) <d>[Italian] Ma che fai?!</d>\n\n"
+                       "[05.00s-07.50s]:\n[VISUAL]: [Shot 2] Biscotto flicks its tail calmly.\n"
+                       "[SOUNDS]: A defiant feline meow.\n\n"
+                       "[07.50s-10.00s]:\n[VISUAL]: Marco throws his hands up in surrender.\n\n"
+                       "overall_soundscape:\nWarm tiled kitchen acoustics.\n\n"
+                       "non_diegetic_music:\nPlayful acoustic guitar.")
+    ctx_cfg = {"enabled": True, "context_length": 124, "context_overlap": 39}
+    win_prompts, win_lengths, win_count, total_frames, preview = splitter.execute(
+        prompt=detailed_prompt,
+        total_length=0,
+        context_length=73,
+        context_overlap=22,
+        mode="context_windows",
+        rezero_timestamps=True,
+        preserve_subject_anchors=True,
+        context_config=ctx_cfg,
+    ).args
+    assert total_frames == 243  # 10.00s -> 240 -> snapped to 17*14 + 5 = 243
+    assert win_count == 3 and len(win_prompts) == 3 and win_lengths == [124, 124, 124]
+    assert "subject_definitions:" in win_prompts[-1] and "overall_soundscape:" in win_prompts[-1]
+    assert "[00.00s-" in win_prompts[-1] and "[Shot 1]" in win_prompts[-1]
+    assert "Marco leans over the butcher block" not in win_prompts[-1]
+    assert "## MiniMax H3 Timeline Split (context_windows)" in preview
+
+    # Integrated multimodal format (no subject_definitions header) preserves opening setting + inline <Subject N> anchors
+    integrated_prompt = ("integrated_multimodal_description:\nTimeline:\n"
+                         "[00.00s-02.50s]:\n[VISUAL]: [Shot 1] A sunlit Scandinavian kitchen with timber windows. "
+                         "<Subject 1>, a bearded Nordic man in a grey wool sweater, stands beside the island facing <Subject 2>, a fluffy ginger tabby cat, on the marble board.\n\n"
+                         "[02.50s-05.00s]:\n[VISUAL]: <Subject 1> points toward the floor.\n\n"
+                         "[05.00s-07.50s]:\n[VISUAL]: [Shot 2] <Subject 2> narrows green eyes next to <Subject 1>.\n\n"
+                         "[07.50s-10.00s]:\n[VISUAL]: <Subject 1> sighs while <Subject 2> curls up.\n\n"
+                         "overall_soundscape:\nScandinavian kitchen ambience.\n\n"
+                         "non_diegetic_music:\nLight pizzicato melody.")
+    int_prompts, int_lengths, int_count, _, _ = splitter.execute(
+        prompt=integrated_prompt,
+        total_length=243,
+        context_length=124,
+        context_overlap=39,
+        mode="clip_continuation",
+        rezero_timestamps=True,
+        preserve_subject_anchors=True,
+    ).args
+    assert int_count >= 2 and len(int_prompts) == len(int_lengths)
+    assert "subject_definitions:" not in int_prompts[-1]
+    assert "A sunlit Scandinavian kitchen with timber windows." in int_prompts[-1]
+    assert "a bearded Nordic man in a grey wool sweater" in int_prompts[-1]
+    assert "a fluffy ginger tabby cat" in int_prompts[-1]
+    assert ",." not in int_prompts[-1]
+
+    # Disabled context_config returns single unsplit window
+    dis_prompts, dis_lengths, dis_count, _, _ = splitter.execute(
+        prompt=detailed_prompt,
+        total_length=243,
+        context_length=73,
+        context_overlap=22,
+        mode="context_windows",
+        context_config={
+            "enabled": False,
+            "context_length": 124,
+            "context_overlap": 39
+        },
+    ).args
+    assert dis_count == 1 and dis_prompts == [detailed_prompt] and dis_lengths == [243]
+
+    # Prose numeric ranges are not misparsed as timeline headers; dense short segments stay strictly increasing on rezero
+    from utils_collection_h3_schema_test.helpers import minimax_h3_timeline_helpers as timeline_helpers
+
+    assert timeline_helpers.parse_h3_timeline_prompt("Timeline:\n1-2 minutes later Marco arrives at the door.") is None
+    dense_prompt = ("Timeline:\n"
+                    "[00.00s-01.00s]:\n[VISUAL]: Beat 1.\n\n"
+                    "[04.95s-05.00s]:\n[VISUAL]: Beat 2.\n\n"
+                    "[04.98s-05.02s]:\n[VISUAL]: Beat 3.\n\n"
+                    "[05.00s-05.05s]:\n[VISUAL]: Beat 4.")
+    dense_prompts, _ = timeline_helpers.slice_h3_timeline_prompt_for_windows(dense_prompt, total_frames=243, context_length=124, context_overlap=39)
+    dense_w0_segs = timeline_helpers.parse_h3_timeline_prompt(dense_prompts[0])["segments"]
+    assert len(dense_w0_segs) >= 3 and all(seg["end_s"] > seg["start_s"] for seg in dense_w0_segs)
+
+    # Single-wire context_config on encoder splits raw item["prompt"], isolates frame-0 continuation to window 0, and preserves V3 subclass outputs
+    from utils_collection_h3_schema_test.helpers import encoder_helpers
+    from utils_collection_h3_schema_test.nodes import encoder_nodes
+
+    encoder_nodes.UC_AdvancedMiniMaxH3ImageToVideo.GET_SCHEMA()
+    assert len(encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.RETURN_TYPES) == 3
+    assert encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.RETURN_NAMES[2] == "trim_frames"
+    enc_inputs = {inp.id: inp for inp in encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.define_schema().inputs}
+    assert "context_config" in enc_inputs and enc_inputs["context_config"].tooltip
+
+    encoded_items = []
+    orig_single = encoder_helpers._minimax_h3_stage3_clip_single
+    orig_entries = encoder_helpers._minimax_h3_text_entries
+    orig_span = encoder_helpers._conditioning_token_span
+    try:
+        encoder_helpers._minimax_h3_text_entries = lambda _clip, txt: [txt]
+        encoder_helpers._conditioning_token_span = lambda entry: len(str(entry))
+
+        def _fake_single(w_item, s1, _cache):
+            encoded_items.append((w_item["prompt"], s1["actual_prompt"], s1.get("continuation_frames"), s1.get("continuation_picture"), w_item.get("continuation_media")))
+            return [[f"emb_{len(encoded_items) - 1}", {"prompt_preview": w_item["prompt"][:40]}]]
+
+        encoder_helpers._minimax_h3_stage3_clip_single = _fake_single
+        stage1 = {"clip": object(), "actual_prompt": f"frame-0 anchor: {detailed_prompt}", "prompt_length": len(detailed_prompt) + 16, "frame_count": 243, "continuation_frames": "tail", "continuation_picture": "pic"}
+        combined = encoder_helpers._minimax_h3_stage3_clip(
+            {
+                "prompt": detailed_prompt,
+                "context_config": ctx_cfg,
+                "continuation_media": "media"
+            },
+            stage1,
+            cache=None,
+        )
+    finally:
+        encoder_helpers._minimax_h3_stage3_clip_single = orig_single
+        encoder_helpers._minimax_h3_text_entries = orig_entries
+        encoder_helpers._conditioning_token_span = orig_span
+
+    assert len(combined) == 3 and len(encoded_items) == 3
+    assert encoded_items[0][0] != encoded_items[2][0] and "Marco leans over the butcher block" not in encoded_items[2][0]
+    assert encoded_items[0][2] == "tail" and encoded_items[0][3] == "pic" and encoded_items[0][4] == "media"
+    assert encoded_items[1][2] is None and encoded_items[1][3] is None and encoded_items[1][4] is None
+    assert encoded_items[2][2] is None and encoded_items[2][3] is None and encoded_items[2][4] is None
+    assert [entry[1]["minimax_context_window_bounds"] for entry in combined] == [(0, 36), (25, 61), (35, 71)]
+    assert [entry[1]["minimax_context_window_index"] for entry in combined] == [0, 1, 2]

@@ -1,6 +1,7 @@
 from comfy_api.latest import io
 
 from ..helpers.minimax_h3_response_schema_helpers import MINIMAX_H3_AUDIO_MODES, build_minimax_h3_response_schema, collect_minimax_h3_vlm_presets, project_h3_instruction_for_json_schema, resolve_minimax_h3_preset_settings
+from ..helpers.minimax_h3_timeline_helpers import H3_TIMELINE_MODES, MINIMAX_H3_CONTEXT_CONFIG_TYPE, format_h3_window_preview_markdown, slice_h3_timeline_prompt_for_windows
 from ..minimax_h3_vlm_experimental_presets import minimax_h3_system_instructions_vlm_experimental
 from ..minimax_h3_vlm_presets import minimax_h3_system_instructions_vlm, minimax_h3_vlm_jailbreak_prefix, minimax_h3_vlm_jailbreak_suffix
 from ..vlm_motion_presets import motion_system_instructions_vlm
@@ -8,6 +9,7 @@ from ..vlm_presets import additional_instructions_vlm, system_instructions_vlm
 from .vlm_nodes import ResponseSchema, UC_VLMSysInstrAdvPresets
 
 MiniMaxH3CoordinatorConfig = io.Custom("MINIMAX_H3_COORDINATOR_CONFIG")
+MiniMaxH3ContextConfig = io.Custom(MINIMAX_H3_CONTEXT_CONFIG_TYPE)
 
 
 class UC_MiniMaxH3VLMSysInstrPresets(io.ComfyNode):
@@ -179,3 +181,77 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
         )
         final_system_instruction = project_h3_instruction_for_json_schema(base_instruction, pruned_schema, coordinator_config)
         return io.NodeOutput(final_system_instruction, pruned_schema, coordinator_config)
+
+
+class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="UC_MiniMaxH3TimelineWindowSplitter",
+            display_name="H3 Timeline Window Splitter",
+            category="advanced/text",
+            description="Splits a long timestamped MiniMax H3 prompt into window-aligned prompts with re-zeroed local timestamps and preserved subject descriptions for context-window or clip-continuation workflows.",
+            search_aliases=["h3 timeline split", "minimax timeline splitter", "context window prompts", "long prompt splitter", "h3 window prompts"],
+            inputs=[
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Full long-duration MiniMax H3 prompt containing a Timeline section (works with detailed_description, integrated_multimodal_description, and bare Timeline formats)."),
+                io.Int.Input("total_length", default=0, min=0, max=16384, step=1, tooltip="Target clip length in frames at 24 fps (snapped to the 17n + 5 grid). Leave at 0 (default) to detect total length automatically from the prompt's final timestamp."),
+                io.Int.Input("context_length", default=124, min=22, max=16384, step=17, tooltip="Frames per sliding window or continuation clip (17n + 5 grid). Ignored when context_config is connected from MiniMax H3 Context Patcher."),
+                io.Int.Input("context_overlap", default=5, min=5, max=16384, step=17, tooltip="Overlapping frames shared between consecutive windows or clips (17n + 5 grid). Default 5 is ideal for precisely timed prompts and video references with minimal quality loss; raise to 22 for looser prompts without tight timing control. Ignored when context_config is connected."),
+                io.Combo.Input("mode", options=list(H3_TIMELINE_MODES), default="context_windows", tooltip="context_windows matches sliding context window bounds (for ConditioningCombine or Core Context Windows); clip_continuation produces sequential clip lengths for MiniMax H3 Clip Continuation workflows."),
+                io.Boolean.Input("rezero_timestamps", default=True, optional=True, advanced=True, tooltip="Shifts each window's timeline timestamps back to 00.00s so every window matches MiniMax H3's local clip timeline. Leave enabled (default) for generation; disable to keep original global timestamps."),
+                io.Boolean.Input("preserve_subject_anchors", default=True, optional=True, advanced=True, tooltip="For prompts without a subject_definitions header (such as integrated_multimodal_description), carries the opening setting and subject appearance descriptions into later windows so identities do not drift."),
+                MiniMaxH3ContextConfig.Input("context_config", optional=True, tooltip="Optional connection from MiniMax H3 Context Patcher to lock context_length and context_overlap automatically."),
+            ],
+            outputs=[
+                io.String.Output("window_prompts", display_name="window_prompts", is_output_list=True, tooltip="Ordered list of per-window MiniMax H3 prompts ready for batch encoders, clip continuation, or ConditioningCombine."),
+                io.Int.Output("window_lengths", display_name="window_lengths", is_output_list=True, tooltip="Exact 17n + 5 frame length for each window or clip, matching window_prompts."),
+                io.Int.Output("window_count", display_name="window_count", tooltip="Total number of generated window prompts."),
+                io.Int.Output("total_frames", display_name="total_frames", tooltip="Resolved total clip length in frames on the 17n + 5 grid."),
+                io.String.Output("preview", display_name="preview", tooltip="Readable Markdown summary of all window ranges and sliced prompts for inspection."),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        prompt,
+        total_length=0,
+        context_length=124,
+        context_overlap=5,
+        mode="context_windows",
+        rezero_timestamps=True,
+        preserve_subject_anchors=True,
+        context_config=None,
+    ) -> io.NodeOutput:
+        cfg_disabled = isinstance(context_config, dict) and not context_config.get("enabled", True)
+        eff_len = int(context_config.get("context_length", context_length)) if isinstance(context_config, dict) else int(context_length)
+        eff_ov = int(context_config.get("context_overlap", context_overlap)) if isinstance(context_config, dict) else int(context_overlap)
+        if cfg_disabled:
+            window_prompts, windows = slice_h3_timeline_prompt_for_windows(
+                prompt=prompt,
+                total_frames=int(total_length or 0),
+                context_length=max(eff_len, int(total_length or 0), 16384),
+                context_overlap=eff_ov,
+                mode=mode,
+                rezero_timestamps=False,
+                preserve_subject_anchors=False,
+                repeat_if_no_timeline=True,
+            )
+            window_prompts = [str(prompt or "")]
+            windows = windows[:1]
+        else:
+            window_prompts, windows = slice_h3_timeline_prompt_for_windows(
+                prompt=prompt,
+                total_frames=int(total_length or 0),
+                context_length=eff_len,
+                context_overlap=eff_ov,
+                mode=mode,
+                rezero_timestamps=bool(rezero_timestamps),
+                preserve_subject_anchors=bool(preserve_subject_anchors),
+                repeat_if_no_timeline=True,
+            )
+        window_lengths = [int(win["frame_length"]) for win in windows]
+        resolved_total = int(windows[0]["total_frames"]) if windows else int(total_length or eff_len)
+        preview = format_h3_window_preview_markdown(window_prompts, windows, mode)
+        return io.NodeOutput(window_prompts, window_lengths, len(window_prompts), resolved_total, preview)

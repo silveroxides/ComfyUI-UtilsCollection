@@ -32,6 +32,9 @@ from comfy.ldm.flux.math import apply_rope
 from comfy.ldm.ideogram4 import model as ideogram4_model
 from comfy.ldm.krea2 import model as krea2_model
 
+from .minimax_h3_timeline_helpers import MINIMAX_H3_CONTEXT_CONFIG_TYPE as MINIMAX_H3_CONTEXT_CONFIG_TYPE
+from .minimax_h3_timeline_helpers import h3_frames_to_video_latents, h3_snap_frame_count
+
 try:
     from comfy.ldm.moss_image import model as moss_image_model
 except ImportError:
@@ -794,7 +797,7 @@ def patch_minimax_h3_pdd_model(model: Any, pdd_lora: str, nfe: int, partition: s
     patched.add_wrapper_with_key(wrapper_type, PDD_WRAPPER_KEY, make_pdd_diffusion_wrapper(execution_state))
     patched.model_options[MINIMAX_H3_PDD_OWNER_KEY] = True
     if curve_note:
-        LOG.info("MiniMax H3 PDD: %s", curve_note)
+        logging.info("MiniMax H3 PDD: %s", curve_note)
     return patched, torch.tensor(bounds, dtype=torch.float32)
 
 
@@ -834,17 +837,33 @@ class _MiniMaxH3WindowState:
         self.accumulated_relative_l1 = 0.0
         self.consecutive_skips = 0
         self.cached_at_sigma: float | None = None
+        self.last_warmup_phase: bool | None = None
 
-    def reset(self) -> None:
+    def invalidate_residual(self) -> None:
         self.cache_valid = False
         self.residual_buffer = None
         self.previous_feature_signature = None
-        self.layout_signature = None
-        self.last_seen_timestep = None
-        self.step_counter = 0
         self.accumulated_relative_l1 = 0.0
         self.consecutive_skips = 0
         self.cached_at_sigma = None
+
+    def reset(self) -> None:
+        self.invalidate_residual()
+        self.layout_signature = None
+        self.last_seen_timestep = None
+        self.step_counter = 0
+        self.last_warmup_phase = None
+
+
+def _format_h3_win_tag(window_key: Any) -> str:
+    if not window_key or window_key[0] is None:
+        return ""
+    wp = window_key[0]
+    if isinstance(wp, tuple) and len(wp) >= 2:
+        return f" [window {wp[0]}..{wp[1]}]"
+    if isinstance(wp, tuple) and len(wp) == 1:
+        return f" [window {wp[0]}]"
+    return f" [window {wp}]"
 
 
 class MiniMaxH3Cache:
@@ -1079,6 +1098,11 @@ class MiniMaxH3Cache:
             state.reset()
             state.layout_signature = current_layout
 
+        warmup_phase = bool((args.get("transformer_options") or {}).get("uc_h3_sequential_warmup", False))
+        if state.last_warmup_phase is not None and state.last_warmup_phase != warmup_phase:
+            state.invalidate_residual()
+        state.last_warmup_phase = warmup_phase
+
         timestep = self._timestep_value(args.get("timestep"))
         if timestep is None:
             return original_block(args)
@@ -1104,7 +1128,7 @@ class MiniMaxH3Cache:
                 self.skip_count += 1
                 state.consecutive_skips += 1
                 if self.verbose:
-                    win_tag = f" [window {window_key[0][0]}..{window_key[0][1]}]" if (window_key and window_key[0]) else ""
+                    win_tag = _format_h3_win_tag(window_key)
                     logging.info("[UtilsCollection MiniMax H3 Cache%s] Step %s SKIP (relative L1 %.4f < %.4f).", win_tag, state.step_counter, state.accumulated_relative_l1, self.reuse_threshold)
                 return {"img": self._apply_residual(hidden_states, state, rows)}
 
@@ -1118,7 +1142,7 @@ class MiniMaxH3Cache:
             skip_reason = ", ".join(reasons)
 
         if self.verbose:
-            win_tag = f" [window {window_key[0][0]}..{window_key[0][1]}]" if (window_key and window_key[0]) else ""
+            win_tag = _format_h3_win_tag(window_key)
             logging.info("[UtilsCollection MiniMax H3 Cache%s] Step %s RUN (%s).", win_tag, state.step_counter, skip_reason)
 
         self.run_count += 1
@@ -1258,12 +1282,10 @@ class MiniMaxH3DiffusionCache(MiniMaxH3Cache):
         self.total_steps: int = 1
         self._window_states: dict[Any, _MiniMaxH3WindowState] = {}
         self._active_window_key: Any = None
-        self.cached_at_sigma: float | None = None
         self.reset()
 
     def reset(self) -> None:
         super().reset()
-        self.cached_at_sigma = None
 
     def begin(self, schedule: Any) -> None:
         self.reset()
@@ -1335,6 +1357,11 @@ class MiniMaxH3DiffusionCache(MiniMaxH3Cache):
             state.reset()
             state.layout_signature = current_layout
 
+        warmup_phase = bool((args.get("transformer_options") or {}).get("uc_h3_sequential_warmup", False))
+        if state.last_warmup_phase is not None and state.last_warmup_phase != warmup_phase:
+            state.invalidate_residual()
+        state.last_warmup_phase = warmup_phase
+
         timestep = self._timestep_value(args.get("timestep"))
         if timestep is None:
             return original_block(args)
@@ -1364,7 +1391,7 @@ class MiniMaxH3DiffusionCache(MiniMaxH3Cache):
                 self.skip_count += 1
                 state.consecutive_skips += 1
                 if self.verbose:
-                    win_tag = f" [window {window_key[0][0]}..{window_key[0][1]}]" if (window_key and window_key[0]) else ""
+                    win_tag = _format_h3_win_tag(window_key)
                     logging.info("[UtilsCollection MiniMax H3 Diffusion Cache%s] Step %s (noise %.3f) SKIP (relative L1 %.4f < %.4f, delta noise %.3f <= %.3f).", win_tag, state.step_counter, normalized_noise, state.accumulated_relative_l1, self.reuse_threshold, noise_delta, self.max_noise_span)
                 return {"img": self._apply_residual(hidden_states, state, rows)}
 
@@ -1381,7 +1408,7 @@ class MiniMaxH3DiffusionCache(MiniMaxH3Cache):
             skip_reason = ", ".join(reasons)
 
         if self.verbose:
-            win_tag = f" [window {window_key[0][0]}..{window_key[0][1]}]" if (window_key and window_key[0]) else ""
+            win_tag = _format_h3_win_tag(window_key)
             logging.info("[UtilsCollection MiniMax H3 Diffusion Cache%s] Step %s (noise %.3f) RUN (%s).", win_tag, state.step_counter, normalized_noise, skip_reason)
 
         self.run_count += 1
@@ -4043,6 +4070,19 @@ def patch_krea2_edit_model(
     return patched
 
 
+try:
+    import comfy.context_windows as _comfy_context_windows
+    H3_CONTEXT_FUSE_METHODS = tuple(_comfy_context_windows.ContextFuseMethods.LIST_STATIC)
+except Exception:
+    H3_CONTEXT_FUSE_METHODS = ("pyramid", "relative", "flat", "overlap-linear")
+
+try:
+    import nodes as _comfy_nodes
+    H3_CONTEXT_MAX_FRAMES = int(getattr(_comfy_nodes, "MAX_RESOLUTION", 16384))
+except Exception:
+    H3_CONTEXT_MAX_FRAMES = 16384
+
+
 def parse_h3_context_frames(option: Any, default: int) -> int:
     """Extract integer frame count from option string or numeric value."""
     if isinstance(option, (int, float)):
@@ -4051,31 +4091,418 @@ def parse_h3_context_frames(option: Any, default: int) -> int:
     return int(match.group()) if match else default
 
 
-def patch_minimax_h3_context_windows(model: Any, window_size: Any = "124 frames (~5.2s - Standard)", overlap: Any = "39 frames (~1.6s - Standard)", blend_profile: str = "pyramid", freenoise: bool = True) -> Any:
+def _h3_frames_to_video_latents(frames: int) -> int:
+    return h3_frames_to_video_latents(frames)
+
+
+def build_minimax_h3_context_config(
+    context_length: Any = 124,
+    context_overlap: Any = 5,
+    fuse_method: str = "pyramid",
+    freenoise: bool = True,
+    split_conds_to_windows: bool = False,
+    sequential_steps: int = 0,
+    carry_frames: Any = 5,
+    slice_ref_video: bool = True,
+    enabled: bool = True,
+) -> dict[str, Any]:
+    disabled_by_len = str(context_length).strip().lower().startswith("disable") or (isinstance(context_length, (int, float)) and not isinstance(context_length, bool) and int(context_length) <= 0)
+    w_frames = h3_snap_frame_count(max(22, parse_h3_context_frames(context_length, 124)))
+    ov_frames = h3_snap_frame_count(max(5, parse_h3_context_frames(context_overlap, 5)))
+    c_frames = h3_snap_frame_count(max(5, parse_h3_context_frames(carry_frames, 5)))
+    ctx_len = h3_frames_to_video_latents(w_frames)
+    ctx_ov = min(h3_frames_to_video_latents(ov_frames), max(0, ctx_len - 5))
+    clamped_ov_frames = 5 if ctx_ov <= 2 else ((ctx_ov - 2) // 5) * 17 + 5
+    return {
+        "enabled": bool(enabled) and not disabled_by_len,
+        "context_length": w_frames,
+        "context_overlap": clamped_ov_frames,
+        "context_length_latents": ctx_len,
+        "context_overlap_latents": ctx_ov,
+        "fuse_method": str(fuse_method).strip().lower(),
+        "freenoise": bool(freenoise),
+        "split_conds_to_windows": bool(split_conds_to_windows),
+        "sequential_steps": max(0, int(sequential_steps or 0)),
+        "carry_frames": c_frames,
+        "slice_ref_video": bool(slice_ref_video),
+        "rezero_timestamps": True,
+        "preserve_subject_anchors": True,
+    }
+
+
+def _slice_window_tensor(window: Any, tensor: torch.Tensor) -> torch.Tensor:
+    idxs = window.index_list
+    if idxs and idxs[-1] - idxs[0] + 1 == len(idxs) and idxs == list(range(idxs[0], idxs[-1] + 1)):
+        return tensor.narrow(window.dim, idxs[0], len(idxs))
+    return tensor.index_select(window.dim, torch.tensor(idxs, device=tensor.device, dtype=torch.long))
+
+
+def _slice_h3_ref_videos_for_window(payload: dict[str, Any], window: Any, model: Any) -> dict[str, Any] | None:
+    refs_in = payload.get("refs")
+    if not refs_in or len(window.index_list) >= window.total_frames:
+        return None
+    if not any(blk.get("kind") in ("video", "video_audio") and blk.get("latent_t") == window.total_frames for blk in refs_in):
+        return None
+    modality_windows = getattr(window, "modality_windows", None)
+    audio_window = modality_windows.get(1) if isinstance(modality_windows, dict) else None
+    refs_out = []
+    for blk in refs_in:
+        if blk.get("kind") in ("video", "video_audio") and blk.get("latent_t") == window.total_frames:
+            sliced_latent = _slice_window_tensor(window, blk["latent"])
+            updated = dict(blk, latent=sliced_latent, latent_t=sliced_latent.shape[2])
+            if updated.get("ref_audio_t") and updated.get("audio_latent") is not None:
+                if audio_window is not None and getattr(audio_window, "index_list", None):
+                    a0, a1 = audio_window.index_list[0], audio_window.index_list[-1] + 1
+                    sliced_audio = updated["audio_latent"][..., a0:a1]
+                    updated.update(audio_latent=sliced_audio if sliced_audio.shape[-1] else None, ref_audio_t=sliced_audio.shape[-1])
+                elif window.total_frames > 0:
+                    total_a = updated["audio_latent"].shape[-1]
+                    a0 = round(window.index_list[0] * total_a / window.total_frames)
+                    a1 = round((window.index_list[-1] + 1) * total_a / window.total_frames)
+                    sliced_audio = updated["audio_latent"][..., a0:a1]
+                    updated.update(audio_latent=sliced_audio if sliced_audio.shape[-1] else None, ref_audio_t=sliced_audio.shape[-1])
+            refs_out.append(updated)
+        else:
+            refs_out.append(blk)
+    new_payload = {k: v for k, v in payload.items() if k != "layout"}
+    new_payload["refs"] = refs_out
+    keyframes = new_payload.get("keyframes") or []
+    cond_latents_fn = getattr(model, "_cond_latents", None)
+    if callable(cond_latents_fn):
+        new_payload.update(cond_latents_fn(keyframes, refs_out))
+    else:
+        new_payload["cond_video_latents"] = [kf["latent"] for kf in keyframes if kf.get("latent") is not None] + [r["latent"] for r in refs_out if "latent" in r]
+        new_payload["cond_audio_latents"] = [kf["audio_latent"] for kf in keyframes if kf.get("audio_latent") is not None] + [r["audio_latent"] for r in refs_out if r.get("audio_latent") is not None]
+    return new_payload
+
+
+def _build_h3_context_handler(
+    sched_enum: Any,
+    fuse_enum: Any,
+    ctx_len: int,
+    ctx_ov: int,
+    freenoise: bool,
+    split_conds_to_windows: bool,
+    sequential_steps: int,
+    sequential_carry: int,
+    slice_ref_video: bool,
+) -> Any:
+    import comfy.context_windows
+    import comfy.utils
+
+    class _MiniMaxH3ContextHandler(comfy.context_windows.IndexListContextHandler):
+
+        def __init__(self) -> None:
+            super().__init__(
+                context_schedule=sched_enum,
+                fuse_method=fuse_enum,
+                context_length=ctx_len,
+                context_overlap=ctx_ov,
+                context_stride=1,
+                closed_loop=False,
+                dim=2,
+                freenoise=bool(freenoise),
+                cond_retain_index_list="",
+                split_conds_to_windows=bool(split_conds_to_windows),
+                latent_retain_index_list="",
+                causal_window_fix=False,
+            )
+            self.sequential_steps = max(0, int(sequential_steps))
+            self.sequential_carry = max(2, int(sequential_carry))
+            self.slice_ref_video = bool(slice_ref_video)
+            self._active_window_idx: int | None = None
+            self._active_total_windows: int = 0
+
+        def _select_window_conds(self, cond_in: list[dict], window: Any) -> tuple[list[dict], bool]:
+            if not cond_in or len(cond_in) <= 1:
+                return cond_in, False
+            win_start = int(window.index_list[0])
+            win_end = int(window.index_list[-1])
+            tagged: list[tuple[int, int, dict]] = []
+            untagged: list[dict] = []
+            for entry in cond_in:
+                bounds = entry.get("minimax_context_window_bounds")
+                if isinstance(bounds, (tuple, list)) and len(bounds) == 2:
+                    tagged.append((int(bounds[0]), int(bounds[1]), entry))
+                else:
+                    untagged.append(entry)
+            if tagged:
+                exact = [entry for b_start, b_end, entry in tagged if b_start == win_start and b_end == win_end]
+                if exact:
+                    return exact + untagged, True
+                best_bounds = max({(b_start, b_end) for b_start, b_end, _ in tagged}, key=lambda b: (min(b[1], win_end) - max(b[0], win_start), -abs(b[0] - win_start)))
+                matched = [entry for b_start, b_end, entry in tagged if (b_start, b_end) == best_bounds]
+                return matched + untagged, True
+            if self.split_conds_to_windows and self._active_window_idx is not None and self._active_total_windows == len(cond_in):
+                if 0 <= self._active_window_idx < len(cond_in):
+                    return [cond_in[self._active_window_idx]], True
+            return cond_in, False
+
+        def evaluate_context_windows(self, calc_cond_batch, model, x_in, conds, timestep, enumerated_context_windows, model_options, window_state, total_windows=None, device=None, first_device=None):
+            resolved_total = total_windows or len(enumerated_context_windows)
+            extra_kw = {}
+            if device is not None:
+                extra_kw["device"] = device
+            if first_device is not None:
+                extra_kw["first_device"] = first_device
+            if len(enumerated_context_windows) == 1:
+                self._active_window_idx = enumerated_context_windows[0][0]
+                self._active_total_windows = resolved_total
+                try:
+                    return super().evaluate_context_windows(calc_cond_batch, model, x_in, conds, timestep, enumerated_context_windows, model_options, window_state, total_windows=total_windows, **extra_kw)
+                finally:
+                    self._active_window_idx = None
+                    self._active_total_windows = 0
+            results = []
+            for win_idx, win in enumerated_context_windows:
+                self._active_window_idx = win_idx
+                self._active_total_windows = resolved_total
+                try:
+                    results.extend(super().evaluate_context_windows(calc_cond_batch, model, x_in, conds, timestep, [(win_idx, win)], model_options, window_state, total_windows=resolved_total, **extra_kw))
+                finally:
+                    self._active_window_idx = None
+                    self._active_total_windows = 0
+            return results
+
+        def get_resized_cond(self, cond_in: list[dict] | None, x_in: torch.Tensor, window: Any, device=None) -> list | None:
+            routed = False
+            selected_in = cond_in
+            if cond_in is not None:
+                selected_in, routed = self._select_window_conds(cond_in, window)
+            if routed and self.split_conds_to_windows:
+                prev_split = self.split_conds_to_windows
+                self.split_conds_to_windows = False
+                try:
+                    resized = super().get_resized_cond(selected_in, x_in, window, device=device)
+                finally:
+                    self.split_conds_to_windows = prev_split
+            else:
+                resized = super().get_resized_cond(selected_in, x_in, window, device=device)
+            if not self.slice_ref_video or not resized:
+                return resized
+            model_ref = getattr(self, "_model", None)
+            for cond_item in resized:
+                model_conds = cond_item.get("model_conds")
+                if not isinstance(model_conds, dict):
+                    continue
+                payload_cond = model_conds.get("minimax_payload")
+                if payload_cond is None or not isinstance(getattr(payload_cond, "cond", None), dict):
+                    continue
+                sliced_payload = _slice_h3_ref_videos_for_window(payload_cond.cond, window, model_ref)
+                if sliced_payload is not None:
+                    model_conds["minimax_payload"] = payload_cond._copy_with(sliced_payload)
+            return resized
+
+        def sample_sequential(self, executor, guider, sigmas, extra_args, callback, noise, latent_image=None, denoise_mask=None, disable_pbar=False):
+            model = guider.inner_model
+            self._model = model
+            steps = min(self.sequential_steps, max(0, len(sigmas) - 1))
+            if steps <= 0:
+                return executor(guider, sigmas, extra_args, callback, noise, latent_image, denoise_mask, disable_pbar)
+            eff_latent = torch.zeros_like(noise) if latent_image is None else latent_image
+            window_state = self._build_window_state(noise, list(guider.conds.values()), model)
+            windows = [window_state.prepare_window(w, model) for w in self.get_context_windows(model, window_state.latents[0], extra_args["model_options"])]
+            if len(windows) <= 1:
+                return executor(guider, sigmas, extra_args, callback, noise, latent_image, denoise_mask, disable_pbar)
+
+            total_steps = len(windows) * steps + len(sigmas) - 1 - steps
+            state = self._sample_windows(
+                executor,
+                guider,
+                sigmas[:steps + 1],
+                extra_args,
+                callback,
+                noise,
+                eff_latent,
+                denoise_mask,
+                disable_pbar,
+                window_state,
+                windows,
+                total_steps,
+            )
+            sigma = sigmas[steps]
+            model_sampling = model.model_sampling
+            if steps == len(sigmas) - 1 or float(sigma) <= 0.0:
+                inv_fn = getattr(model_sampling, "inverse_noise_scaling", None)
+                return inv_fn(sigma, state) if callable(inv_fn) else state
+
+            state -= model_sampling.noise_scaling(sigma, torch.zeros_like(state), eff_latent)
+            denom = model_sampling.noise_scaling(sigma, torch.ones_like(state), torch.zeros_like(state))
+            state /= denom
+
+            def joint_callback(i, x0, x, total):
+                if callback is not None:
+                    callback(len(windows) * steps + i, x0, x, total_steps)
+
+            return executor(guider, sigmas[steps:], extra_args, joint_callback, state, latent_image, denoise_mask, disable_pbar)
+
+        def _sample_windows(self, executor, guider, sigmas, extra_args, callback, noise, latent_image, denoise_mask, disable_pbar, window_state, windows, total_steps):
+            model = guider.inner_model
+            steps = len(sigmas) - 1
+            cond_lists = list(guider.conds.values())
+            dims = window_state.modality_dims
+            mask_conds_fn = getattr(model, "denoise_mask_conds", None) or getattr(model, "_denoise_mask_conds", None)
+
+            def unpack(t, shapes):
+                return list(comfy.utils.unpack_latents(t, shapes)) if window_state.is_multimodal else [t]
+
+            def pack(parts):
+                return comfy.utils.pack_latents(parts) if window_state.is_multimodal else (parts[0], [parts[0].shape])
+
+            shapes = window_state.latent_shapes
+            noise_parts = unpack(noise, shapes)
+            mask_parts = unpack(denoise_mask, shapes) if denoise_mask is not None else None
+            state = [torch.empty_like(p) for p in noise_parts]
+            clean = [p.clone() for p in unpack(latent_image, shapes)]
+            owned = [0] * len(dims)
+            base_model_options = {k: v for k, v in extra_args["model_options"].items() if k != "context_handler"}
+            base_t_opts = base_model_options.get("transformer_options") or {}
+            conds, latent_shapes = guider.conds, getattr(model, "latent_shapes", None)
+
+            for wi, window in enumerate(windows):
+                warm_t_opts = dict(base_t_opts)
+                warm_t_opts["context_window"] = window
+                warm_t_opts["uc_h3_sequential_warmup"] = True
+                warm_model_options = dict(base_model_options)
+                warm_model_options["transformer_options"] = warm_t_opts
+                warm_args = {**extra_args, "model_options": warm_model_options}
+                if extra_args.get("seed") is not None:
+                    warm_args["seed"] = extra_args["seed"] + wi
+
+                mod_windows = [window.get_window_for_modality(m) for m in range(len(dims))]
+                sub_noise, sub_shapes = pack([_slice_window_tensor(w, p) for w, p in zip(mod_windows, noise_parts)])
+                sub_latent, _ = pack([_slice_window_tensor(w, p) for w, p in zip(mod_windows, clean)])
+                masks = [_slice_window_tensor(w, p).clone() for w, p in zip(mod_windows, mask_parts)] if mask_parts is not None else None
+                for m, w in enumerate(mod_windows):
+                    held = owned[m] - w.index_list[0]
+                    if held > 0:
+                        start = max(0, held - self.sequential_carry) if m == 0 else 0
+                        if masks is None:
+                            masks = [torch.ones_like(p) for p in unpack(sub_noise, sub_shapes)]
+                        masks[m].narrow(dims[m], start, held - start).zero_()
+                sub_mask = pack(masks)[0] if masks is not None else None
+
+                self._active_window_idx = wi
+                self._active_total_windows = len(windows)
+                try:
+                    sub_conds = [self.get_resized_cond(c, window_state.latents[0], window) for c in cond_lists]
+                finally:
+                    self._active_window_idx = None
+                    self._active_total_windows = 0
+                window_state.patch_latent_shapes(sub_conds, sub_shapes)
+                if sub_mask is not None and callable(mask_conds_fn):
+                    mask_conds = mask_conds_fn(sub_mask, sub_shapes)
+                    if mask_conds:
+                        for c in sub_conds:
+                            for item in c or []:
+                                item["model_conds"].update(mask_conds)
+
+                def window_callback(i, x0, x, total, _wi=wi, _mod_windows=mod_windows, _sub_shapes=sub_shapes):
+                    for m, (w, p) in enumerate(zip(_mod_windows, unpack(x0, _sub_shapes))):
+                        clean[m].narrow(dims[m], w.index_list[0], len(w.index_list)).copy_(p)
+                    if callback is not None:
+                        full = pack(clean)[0]
+                        callback(_wi * steps + i, full, full, total_steps)
+
+                guider.conds = dict(zip(conds.keys(), sub_conds))
+                if window_state.is_multimodal:
+                    model.latent_shapes = sub_shapes
+                try:
+                    out = executor(guider, sigmas, warm_args, window_callback, sub_noise, sub_latent, sub_mask, disable_pbar)
+                finally:
+                    guider.conds = conds
+                    if hasattr(model, "latent_shapes"):
+                        model.latent_shapes = latent_shapes
+
+                out = model.model_sampling.noise_scaling(sigmas[-1], torch.zeros_like(out), out)
+                for m, (w, x_part) in enumerate(zip(mod_windows, unpack(out, sub_shapes))):
+                    local = max(0, owned[m] - w.index_list[0])
+                    n = len(w.index_list) - local
+                    state[m].narrow(dims[m], w.index_list[0] + local, n).copy_(x_part.narrow(dims[m], local, n))
+                    owned[m] = w.index_list[-1] + 1
+                del out, sub_noise, sub_latent, sub_mask, sub_conds, masks
+
+            return pack(state)[0]
+
+    return _MiniMaxH3ContextHandler()
+
+
+def _uc_h3_sampler_sample_wrapper(executor, guider, sigmas, extra_args, callback, noise, *args, **kwargs):
+    model_options = extra_args.get("model_options", None)
+    if model_options is None:
+        raise Exception("model_options not found in sampler_sample_wrapper; this should never happen, something went wrong.")
+    handler = model_options.get("context_handler", None)
+    if handler is None:
+        raise Exception("context_handler not found in sampler_sample_wrapper; this should never happen, something went wrong.")
+    if getattr(handler, "sequential_steps", 0) > 0 and hasattr(handler, "sample_sequential"):
+        return handler.sample_sequential(executor, guider, sigmas, extra_args, callback, noise, *args, **kwargs)
+    if getattr(handler, "freenoise", False):
+        conds = [guider.conds.get("positive", guider.conds.get("negative", []))]
+        noise = handler._apply_freenoise(noise, conds, extra_args["seed"], guider.model_patcher.model)
+    return executor(guider, sigmas, extra_args, callback, noise, *args, **kwargs)
+
+
+def patch_minimax_h3_context_windows(
+    model: Any,
+    context_length: Any = 124,
+    context_overlap: Any = 5,
+    fuse_method: str = "pyramid",
+    freenoise: bool = True,
+    split_conds_to_windows: bool = False,
+    sequential_steps: int = 0,
+    carry_frames: Any = 5,
+    slice_ref_video: bool = True,
+    enabled: bool = True,
+    *,
+    window_size: Any = None,
+    overlap: Any = None,
+    blend_profile: str | None = None,
+) -> Any:
     """Patch a MiniMax H3 model with sliding temporal context windows aligned to its 17n+5 grid."""
-    if str(window_size).strip().lower().startswith("disable"):
+    if not enabled:
+        return model
+
+    raw_length = window_size if window_size is not None else context_length
+    raw_overlap = overlap if overlap is not None else context_overlap
+    raw_fuse = blend_profile if blend_profile is not None else fuse_method
+
+    if str(raw_length).strip().lower().startswith("disable") or (isinstance(raw_length, (int, float)) and not isinstance(raw_length, bool) and int(raw_length) <= 0):
         return model
 
     import comfy.context_windows
+    import comfy.patcher_extension
 
-    from .sampling_helpers import h3_snap_frame_count
-
-    w_frames = h3_snap_frame_count(parse_h3_context_frames(window_size, 124))
-    ov_frames = h3_snap_frame_count(parse_h3_context_frames(overlap, 39))
+    w_frames = h3_snap_frame_count(max(22, parse_h3_context_frames(raw_length, 124)))
+    ov_frames = h3_snap_frame_count(max(5, parse_h3_context_frames(raw_overlap, 39)))
+    c_frames = h3_snap_frame_count(max(5, parse_h3_context_frames(carry_frames, 5)))
 
     # Convert frames on the 17n+5 grid to DiT video latent temporal units (5n+2)
-    ctx_len = 2 if w_frames <= 5 else ((w_frames - 5) // 17) * 5 + 2
-    ctx_ov = 2 if ov_frames <= 5 else ((ov_frames - 5) // 17) * 5 + 2
-    ctx_ov = min(ctx_ov, max(0, ctx_len - 5))
+    ctx_len = _h3_frames_to_video_latents(w_frames)
+    ctx_ov = min(_h3_frames_to_video_latents(ov_frames), max(0, ctx_len - 5))
+    seq_steps = max(0, int(sequential_steps or 0))
+    seq_carry = _h3_frames_to_video_latents(c_frames)
 
-    fuse_enum = comfy.context_windows.get_matching_fuse_method(str(blend_profile).strip().lower())
+    fuse_enum = comfy.context_windows.get_matching_fuse_method(str(raw_fuse).strip().lower())
     sched_enum = comfy.context_windows.get_matching_context_schedule(comfy.context_windows.ContextSchedules.STATIC_STANDARD)
 
     patched = model.clone()
-    patched.model_options["context_handler"] = comfy.context_windows.IndexListContextHandler(context_schedule=sched_enum, fuse_method=fuse_enum, context_length=ctx_len, context_overlap=ctx_ov, context_stride=1, closed_loop=False, dim=2, freenoise=bool(freenoise), cond_retain_index_list="", split_conds_to_windows=False, latent_retain_index_list="", causal_window_fix=False)
+    patched.model_options["context_handler"] = _build_h3_context_handler(
+        sched_enum=sched_enum,
+        fuse_enum=fuse_enum,
+        ctx_len=ctx_len,
+        ctx_ov=ctx_ov,
+        freenoise=bool(freenoise),
+        split_conds_to_windows=bool(split_conds_to_windows),
+        sequential_steps=seq_steps,
+        sequential_carry=seq_carry,
+        slice_ref_video=bool(slice_ref_video),
+    )
+    if hasattr(patched, "remove_wrappers_with_key"):
+        patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.PREPARE_SAMPLING, "ContextWindows_prepare_sampling")
+        patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE, "ContextWindows_sampler_sample")
     comfy.context_windows.create_prepare_sampling_wrapper(patched)
-    if freenoise:
-        comfy.context_windows.create_sampler_sample_wrapper(patched)
+    if freenoise or seq_steps > 0:
+        patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE, "ContextWindows_sampler_sample", _uc_h3_sampler_sample_wrapper)
     return patched
 
 

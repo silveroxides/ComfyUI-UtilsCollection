@@ -608,6 +608,22 @@ def test_cache_isolates_and_skips_across_context_windows():
     assert cache.skip_count == 2
     assert cache.run_count == 2
 
+    # Transitioning from uc_h3_sequential_warmup=True -> False invalidates masked residual without resetting step_counter
+    warm_cache = _cache(max_steps=4, start=0.0, end=1.0)
+    warm_calls = []
+
+    def warm_orig(args):
+        warm_calls.append(bool(args["transformer_options"].get("uc_h3_sequential_warmup")))
+        return {"img": args["img"] + (100.0 if warm_calls[-1] else 5.0)}
+
+    warm_img = torch.ones((1, 8))
+    warm_out = warm_cache({"img": warm_img, "timestep": torch.tensor([900.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {"context_window": win_a, "uc_h3_sequential_warmup": True}}, {"original_block": warm_orig})["img"]
+    assert torch.allclose(warm_out, torch.full((1, 8), 101.0))
+    joint_out = warm_cache({"img": warm_img + 0.0001, "timestep": torch.tensor([800.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {"context_window": win_a}}, {"original_block": warm_orig})["img"]
+    assert warm_calls == [True, False]
+    assert torch.allclose(joint_out, torch.full((1, 8), 6.0001), atol=1e-4)
+    assert warm_cache.step_counter == 2
+
 
 def test_diffusion_cache_schema_exposes_physical_controls():
     schema = patcher_nodes.UC_MiniMaxH3DiffusionCache.define_schema()
@@ -1678,26 +1694,42 @@ def test_minimax_h3_context_patcher_schema():
     assert schema.category == "advanced/model/patches"
     inputs = {inp.id: inp for inp in schema.inputs}
     assert "model" in inputs
-    assert inputs["window_size"].default == "124 frames (~5.2s - Standard)"
-    assert "124 frames (~5.2s - Standard)" in inputs["window_size"].options
-    assert "Disabled (Full Latent)" in inputs["window_size"].options
-    assert inputs["overlap"].default == "39 frames (~1.6s - Standard)"
-    assert "39 frames (~1.6s - Standard)" in inputs["overlap"].options
-    assert inputs["blend_profile"].default == "pyramid"
+    assert inputs["context_length"].default == 124
+    assert inputs["context_length"].min == 22
+    assert inputs["context_length"].step == 17
+    assert inputs["context_length"].max == patcher_helpers.H3_CONTEXT_MAX_FRAMES
+    assert inputs["context_overlap"].default == 5
+    assert inputs["context_overlap"].min == 5
+    assert inputs["context_overlap"].step == 17
+    assert inputs["context_overlap"].max == patcher_helpers.H3_CONTEXT_MAX_FRAMES
+    assert inputs["fuse_method"].default == "pyramid"
+    assert set(["pyramid", "relative", "flat", "overlap-linear"]).issubset(set(inputs["fuse_method"].options))
+    assert inputs["sequential_steps"].default == 0
+    assert inputs["sequential_steps"].min == 0
+    assert inputs["carry_frames"].default == 5
+    assert inputs["carry_frames"].min == 5
+    assert inputs["carry_frames"].step == 17
     assert inputs["freenoise"].default is True
-    assert len(schema.outputs) == 1
-    assert schema.outputs[0].id == "model"
+    assert inputs["split_conds_to_windows"].default is False
+    assert inputs["slice_ref_video"].default is True
+    assert inputs["enabled"].default is True
+    assert all(inp.tooltip for inp in schema.inputs)
+    assert len(schema.outputs) == 2
+    assert [out.id for out in schema.outputs] == ["model", "context_config"]
+    assert all(out.tooltip for out in schema.outputs)
 
 
 def test_minimax_h3_context_patcher_option_parsing():
     assert patcher_helpers.parse_h3_context_frames("124 frames (~5.2s - Standard)", 124) == 124
     assert patcher_helpers.parse_h3_context_frames("73 frames (~3.0s - Low VRAM)", 124) == 73
-    assert patcher_helpers.parse_h3_context_frames(141, 124) == 141
+    assert patcher_helpers.parse_h3_context_frames(192, 124) == 192
     assert patcher_helpers.parse_h3_context_frames(None, 124) == 124
 
 
 def test_minimax_h3_context_patcher_execution_and_grid_snapping():
+    import comfy.conds
     import comfy.context_windows
+    import comfy.utils
 
     class FakePatcher:
 
@@ -1714,16 +1746,23 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
         def add_wrapper_with_key(self, wrapper_type, key, wrapper):
             self.wrappers.setdefault(wrapper_type, {}).setdefault(key, []).append(wrapper)
 
+        def remove_wrappers_with_key(self, wrapper_type, key):
+            if wrapper_type in self.wrappers:
+                self.wrappers[wrapper_type].pop(key, None)
+
     base = FakePatcher()
-    out = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, window_size="124 frames (~5.2s - Standard)", overlap="39 frames (~1.6s - Standard)", blend_profile="pyramid", freenoise=True)
-    patched = out.args[0]
+    out = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=124, context_overlap=39, fuse_method="pyramid", freenoise=True, split_conds_to_windows=False, enabled=True)
+    patched, ctx_cfg = out.args
     assert patched is not base
+    assert ctx_cfg["enabled"] is True and ctx_cfg["context_length"] == 124 and ctx_cfg["context_overlap"] == 39
+    assert ctx_cfg["context_length_latents"] == 37 and ctx_cfg["context_overlap_latents"] == 12
     handler = patched.model_options.get("context_handler")
     assert isinstance(handler, comfy.context_windows.IndexListContextHandler)
     # 124 frames -> 37 latents; 39 frames -> 12 latents
     assert handler.context_length == 37
     assert handler.context_overlap == 12
     assert handler.freenoise is True
+    assert handler.split_conds_to_windows is False
     assert callable(handler.context_schedule.func)
     assert callable(handler.fuse_method.func)
     windows = handler.get_context_windows(None, torch.zeros(1, 24, 72, 16, 16), {})
@@ -1731,9 +1770,173 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
     assert "prepare_sampling" in patched.wrappers
     assert "sampler_sample" in patched.wrappers
 
-    # Disabled mode leaves model untouched
-    out_disabled = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, window_size="Disabled (Full Latent)")
+    # Arbitrary larger Core-compatible frame counts, non-grid snapping, overlap-linear, and split_conds_to_windows
+    out_large = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=180, context_overlap=73, fuse_method="overlap-linear", freenoise=False, split_conds_to_windows=True, enabled=True)
+    handler_large = out_large.args[0].model_options["context_handler"]
+    # 180 snaps up to 192 frames -> 57 latents; 73 frames -> 22 latents
+    assert handler_large.context_length == 57
+    assert handler_large.context_overlap == 22
+    assert handler_large.fuse_method.name == "overlap-linear"
+    assert handler_large.freenoise is False
+    assert handler_large.split_conds_to_windows is True
+    assert not out_large.args[0].wrappers.get("sampler_sample")
+
+    # Disabled toggle leaves model untouched
+    out_disabled = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=124, enabled=False)
     assert out_disabled.args[0] is base
+
+    # Sequential carry-over warmup + joint finish + per-window cache isolation + ref video slicing
+    out_seq = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=22, context_overlap=5, fuse_method="pyramid", sequential_steps=2, carry_frames=5, freenoise=False, slice_ref_video=True, enabled=True)
+    seq_patched = out_seq.args[0]
+    seq_handler = seq_patched.model_options["context_handler"]
+    assert seq_handler.sequential_steps == 2
+    assert seq_handler.sequential_carry == 2
+    assert seq_patched.wrappers.get("sampler_sample")
+
+    class FakeModelSampling:
+
+        def __init__(self):
+            self.inverse_calls = []
+
+        def noise_scaling(self, sigma, noise, latent_image):
+            return sigma * noise + (1.0 - sigma) * latent_image
+
+        def inverse_noise_scaling(self, sigma, latent):
+            self.inverse_calls.append(float(sigma))
+            return latent * 0.5
+
+    class FakeH3Model:
+
+        def __init__(self, shapes):
+            self.latent_shapes = shapes
+            self.model_sampling = FakeModelSampling()
+            self.latent_format = types.SimpleNamespace(temporal_downscale_ratio=1)
+
+        def context_window_modality_dims(self, latent_shapes, dim):
+            return [dim, len(latent_shapes[1]) - 1]
+
+        def map_context_window_to_modalities(self, primary_indices, latent_shapes, dim):
+            total_v = latent_shapes[0][dim]
+            total_a = latent_shapes[1][-1]
+            edges = [round(i * total_a / total_v) for i in range(total_v + 1)]
+            return [primary_indices, [a for k in primary_indices for a in range(edges[k], edges[k + 1])]]
+
+        def resize_cond_for_context_window(self, cond_key, cond_value, window, x_in, device, retain_index_list=None):
+            return None
+
+        def _denoise_mask_conds(self, denoise_mask, latent_shapes):
+            return {"denoise_mask": comfy.conds.CONDRegular(denoise_mask)}
+
+    vid = torch.randn(1, 4, 12, 2, 2)  # 12 video latents -> 2 windows: [0..6], [5..11]
+    aud = torch.randn(1, 2, 2, 24)  # 24 audio latents (2 per video latent)
+    packed_noise, shapes = comfy.utils.pack_latents([vid, aud])
+    packed_latent, _ = comfy.utils.pack_latents([torch.zeros_like(vid), torch.zeros_like(aud)])
+    full_ref_vid = torch.randn(1, 4, 12, 2, 2)
+    full_ref_aud = torch.randn(1, 2, 2, 24)
+    short_ref_vid = torch.randn(1, 4, 2, 2, 2)
+    payload = {
+        "refs": [
+            {
+                "kind": "video_audio",
+                "latent": full_ref_vid,
+                "latent_t": 12,
+                "audio_latent": full_ref_aud,
+                "ref_audio_t": 24
+            },
+            {
+                "kind": "image",
+                "latent": short_ref_vid,
+                "latent_t": 2
+            },
+        ]
+    }
+    cond_item = {"model_conds": {"latent_shapes": comfy.conds.CONDConstant(shapes), "minimax_payload": comfy.conds.CONDConstant(payload)}}
+    guider = types.SimpleNamespace(inner_model=FakeH3Model(shapes), conds={"positive": [cond_item]})
+    sigmas = torch.tensor([1.0, 0.75, 0.5, 0.25, 0.0])
+
+    calls = []
+
+    def fake_executor(g, s, ea, cb, n, lat, dm, dp):
+        calls.append({
+            "sigmas_len": len(s),
+            "has_handler": "context_handler" in ea["model_options"],
+            "ctx_win": (ea["model_options"].get("transformer_options") or {}).get("context_window"),
+            "denoise_mask": dm.clone() if dm is not None else None,
+            "shapes": list(g.inner_model.latent_shapes),
+            "refs": g.conds["positive"][0]["model_conds"]["minimax_payload"].cond["refs"],
+            "has_mask_cond": "denoise_mask" in g.conds["positive"][0]["model_conds"],
+        })
+        if cb is not None:
+            cb(0, n, n, len(s) - 1)
+        return n
+
+    wrapper = seq_patched.wrappers["sampler_sample"]["ContextWindows_sampler_sample"][0]
+    result = wrapper(fake_executor, guider, sigmas, {"model_options": {"context_handler": seq_handler}, "seed": 10}, None, packed_noise, packed_latent, None, True)
+    assert result.shape == packed_noise.shape
+    assert len(calls) == 3  # 2 sequential warmup windows + 1 joint finish
+    assert calls[0]["has_handler"] is False and calls[0]["sigmas_len"] == 3 and calls[0]["denoise_mask"] is None
+    assert calls[1]["has_handler"] is False and calls[1]["sigmas_len"] == 3 and calls[1]["denoise_mask"] is not None
+    assert calls[1]["has_mask_cond"] is True
+    # Distinct context_window objects attached on warmup windows for UC_MiniMaxH3Cache isolation
+    assert calls[0]["ctx_win"].index_list == list(range(0, 7))
+    assert calls[1]["ctx_win"].index_list == list(range(5, 12))
+    # Window 1 holds carry_frames (2 video latents) + full audio overlap (4 audio latents) at 0.0
+    w1_masks = comfy.utils.unpack_latents(calls[1]["denoise_mask"], calls[1]["shapes"])
+    assert torch.all(w1_masks[0][:, :, :2] == 0.0) and torch.all(w1_masks[0][:, :, 2:] == 1.0)
+    assert torch.all(w1_masks[1][..., :4] == 0.0) and torch.all(w1_masks[1][..., 4:] == 1.0)
+    # Full-length ref video/audio sliced per window; short image ref left intact
+    assert calls[0]["refs"][0]["latent_t"] == 7 and calls[0]["refs"][0]["ref_audio_t"] == 14
+    assert calls[1]["refs"][0]["latent_t"] == 7 and calls[1]["refs"][0]["ref_audio_t"] == 14
+    assert calls[0]["refs"][1]["latent_t"] == 2
+    # Joint finish runs remaining sigmas[2:] with context_handler restored
+    assert calls[2]["has_handler"] is True and calls[2]["sigmas_len"] == 3
+
+    # slice_ref_video=False leaves full-length ref untouched
+    out_noslice = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=22, context_overlap=5, slice_ref_video=False, enabled=True)
+    noslice_handler = out_noslice.args[0].model_options["context_handler"]
+    noslice_handler._model = FakeH3Model(shapes)
+    win0 = comfy.context_windows.IndexListContextWindow(list(range(0, 7)), dim=2, total_frames=12, context_overlap=2)
+    win1 = comfy.context_windows.IndexListContextWindow(list(range(5, 12)), dim=2, total_frames=12, context_overlap=2)
+    resized_noslice = noslice_handler.get_resized_cond([cond_item], vid, win0)
+    assert resized_noslice[0]["model_conds"]["minimax_payload"].cond["refs"][0]["latent_t"] == 12
+
+    # Tagged per-window conditionings preserve all multi-entry timestep ranges sharing a window plus global entries,
+    # even when split_conds_to_windows=True (no double-splitting or dropping)
+    tagged_conds = [
+        {
+            "minimax_context_window_bounds": (0, 6),
+            "tag": "w0_early",
+            "model_conds": {}
+        },
+        {
+            "minimax_context_window_bounds": (0, 6),
+            "tag": "w0_late",
+            "model_conds": {}
+        },
+        {
+            "minimax_context_window_bounds": (5, 11),
+            "tag": "w1",
+            "model_conds": {}
+        },
+        {
+            "tag": "global",
+            "model_conds": {}
+        },
+    ]
+    assert [c["tag"] for c in noslice_handler.get_resized_cond(tagged_conds, vid, win0)] == ["w0_early", "w0_late", "global"]
+    assert [c["tag"] for c in noslice_handler.get_resized_cond(tagged_conds, vid, win1)] == ["w1", "global"]
+    noslice_handler.split_conds_to_windows = True
+    assert [c["tag"] for c in noslice_handler.get_resized_cond(tagged_conds, vid, win0)] == ["w0_early", "w0_late", "global"]
+
+    # When sequential_steps covers all sigmas (no joint finish), inverse_noise_scaling is invoked cleanly
+    full_seq_out = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=22, context_overlap=5, fuse_method="pyramid", sequential_steps=4, carry_frames=5, freenoise=False, enabled=True)
+    full_seq_handler = full_seq_out.args[0].model_options["context_handler"]
+    full_seq_wrapper = full_seq_out.args[0].wrappers["sampler_sample"]["ContextWindows_sampler_sample"][0]
+    full_seq_model = FakeH3Model(shapes)
+    full_seq_guider = types.SimpleNamespace(inner_model=full_seq_model, conds={"positive": [cond_item]})
+    full_seq_res = full_seq_wrapper(fake_executor, full_seq_guider, sigmas, {"model_options": {"context_handler": full_seq_handler}, "seed": 10}, None, packed_noise, packed_latent, None, True)
+    assert full_seq_res.shape == packed_noise.shape
+    assert len(full_seq_model.model_sampling.inverse_calls) == 1
 
 
 def test_h3_sol_sparse_attention_matches_eager_sol_and_guards_missing_triton(monkeypatch):

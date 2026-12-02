@@ -266,9 +266,7 @@ class UC_MiniMaxH3ClipContinuationApply(io.ComfyNode):
 
     @classmethod
     def execute(cls, conditioning, latent, tail_frames: str = "22", audio_tail_frames: int = 0, continuation_latent=None, continuation_media=None, continuation_frames=None, continuation_audio=None, vae=None, audio_vae=None) -> io.NodeOutput:
-        out_cond, trim_frames = apply_minimax_h3_clip_continuation(
-            conditioning, latent, tail_frames=int(tail_frames), audio_tail_frames=int(audio_tail_frames), continuation_latent=continuation_latent, continuation_media=continuation_media, continuation_frames=continuation_frames, continuation_audio=continuation_audio, vae=vae, audio_vae=audio_vae
-        )
+        out_cond, trim_frames = apply_minimax_h3_clip_continuation(conditioning, latent, tail_frames=int(tail_frames), audio_tail_frames=int(audio_tail_frames), continuation_latent=continuation_latent, continuation_media=continuation_media, continuation_frames=continuation_frames, continuation_audio=continuation_audio, vae=vae, audio_vae=audio_vae)
         return io.NodeOutput(out_cond, trim_frames)
 
 
@@ -293,11 +291,9 @@ class UC_MiniMaxH3ClipContinuationSampler(io.ComfyNode):
                     "tail_frames",
                     options=["22", "5", "39", "56", "73", "90", "0"],
                     default="22",
-                    tooltip="Keep at 22 (recommended ~0.9s sweet spot). Controls how many ending video frames of the previous segment are pinned onto the start of the next segment to lock in motion, then removed by Trim. 0 disables continuation chaining; 5 is barely fluid; higher values spend more of each render on overlap frames.",
+                    tooltip="How many ending video frames of the previous segment are pinned onto the start of the next segment, then removed by Trim. 5 frames is ideal for precisely timed prompts and video references (minimal quality loss and smooth transitions). 22 frames helps compensate for looser prompts without tight timing control; 0 disables continuation chaining.",
                 ),
-                io.Int.Input(
-                    "audio_tail_frames", default=0, min=-1, max=240, step=1, tooltip="Keep at 0 to match tail_frames (recommended). Positive values carry that many ending audio frames across the cut (24 is 1 second, 48 is 2 seconds). Set to -1 to skip audio continuation when external audio drives each segment."
-                ),
+                io.Int.Input("audio_tail_frames", default=0, min=-1, max=240, step=1, tooltip="Keep at 0 to match tail_frames (recommended). Positive values carry that many ending audio frames across the cut (24 is 1 second, 48 is 2 seconds). Set to -1 to skip audio continuation when external audio drives each segment."),
             ],
             outputs=[
                 io.Latent.Output("latent", display_name="latent", is_output_list=True, tooltip="Sampled segment latents (as a list). Connect to VAEDecode and VAEDecodeAudio."),

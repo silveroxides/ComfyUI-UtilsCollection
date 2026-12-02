@@ -134,6 +134,7 @@ class SamplingUtils(ComfyExtension):
             UC_MiniMaxH3VLMSysInstrAdvPresets,
             UC_MiniMaxH3VLMSysInstrAdvPresetsExperimental,
             UC_MiniMaxH3VLMResponseSchemaPresets,
+            UC_MiniMaxH3TimelineWindowSplitter,
             UC_LegacyPromptPresets,
             UC_UnifiedPresets,
             UC_AttentionBiasTextEncode,
