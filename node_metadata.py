@@ -72,6 +72,8 @@ DESCRIPTIONS = {
     "UC_MiniMaxH3VLMSysInstrPresetsExperimental": "Provides experimental system instruction presets for MiniMax H3 video workflows.",
     "UC_MiniMaxH3VLMSysInstrAdvPresets": "Provides MiniMax H3 VLM instructions with explicit user and system overrides.",
     "UC_MiniMaxH3VLMSysInstrAdvPresetsExperimental": "Provides experimental MiniMax H3 instructions with explicit user and system overrides.",
+    "UC_MiniMaxH3VLMResponseSchemaPresets": "Provides all standard and motion MiniMax H3 VLM presets paired with exact per-preset JSON response schemas and downstream media limits.",
+    "UC_MiniMaxH3JSONToPrompt": "Compiles structured MiniMax H3 VLM JSON output into the active preset's exact prompt sections with media-tag validation, rectified timestamps, and diagnostics.",
     "UC_AttentionBiasTextEncode": "Encodes text while applying token-level attention bias controls.",
     "UC_EmbeddingDetokenizerAnalysis": "Analyzes stored embedding vectors against every compatible connected text-encoder vocabulary.",
     "UC_TextConsensusBlendConfig": "Configures consensus-based blending of multiple text conditioning tensors.",
@@ -231,6 +233,8 @@ EXTRA_ALIASES = {
     "UC_LayeredBackgroundComposite": ["scene composite", "layered composite", "object placement", "background replacement", "cutout"],
     "UC_CreateBoundingBoxes": ["create bounding boxes", "nodes 1.0 bounding boxes", "flux3 layout prompt", "ideogram layout", "moss image layout", "bbox canvas editor"],
     "UC_MOSSImageBBoxConvert": ["moss image", "moss bbox convert", "abs_centralized", "gemini bbox", "layout prompt"],
+    "UC_MiniMaxH3VLMResponseSchemaPresets": ["h3 schema", "h3 response schema", "minimax h3 schema presets", "h3 motion schema"],
+    "UC_MiniMaxH3JSONToPrompt": ["h3 json", "h3 json compiler", "minimax h3 json to prompt"],
     "UC_ResolutionSelectorExtended": ["megapixels", "aspect ratio", "width height", "resolution"],
     "UC_VideoResolutionAndLengthPicker": ["video resolution", "video length", "video dimensions", "duration", "aspect ratio"],
     "UC_ImageScaleAndResolutionPicker": ["megapixels", "image resize", "upscale", "resolution"],
@@ -285,9 +289,9 @@ EXTRA_ALIASES = {
 
 def _search_terms(schema):
     text = f"{schema.node_id} {schema.display_name or ''} {schema.category or ''}"
-    words = re.findall(r"[A-Z]+(?=[A-Z][a-z]|\d|\b)|[A-Z]?[a-z]+|\d+", text)
-    ignored = {"uc", "node", "utils", "utilities", "advanced"}
-    terms = [word.lower() for word in words if word.lower() not in ignored]
+    words = re.findall(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]+[0-9]+[a-z0-9]*|[A-Z]?[a-z]+[0-9]*|[0-9]+[A-Za-z]+", text)
+    ignored = {"uc", "node", "utils", "utilities", "advanced", "to", "of", "as", "in", "on", "at", "by", "for", "and", "the", "a"}
+    terms = [word.lower() for word in words if len(word) >= 2 and word.lower() not in ignored]
     display = (schema.display_name or "").strip().lower()
     if display:
         terms.append(display)

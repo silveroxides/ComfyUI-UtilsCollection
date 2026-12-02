@@ -13,9 +13,16 @@ def default_h3_prompt_state() -> dict:
         "precision": 2,
         "active_tab": "subjects",
         "definitions": [],
-        "summary": {"task_types": ["reference generation"], "text": ""},
+        "summary": {
+            "task_types": ["reference generation"],
+            "text": ""
+        },
         "retention": [],
-        "detailed": {"has_timeline": True, "continuous_text": "", "segment_duration": 2.333},
+        "detailed": {
+            "has_timeline": True,
+            "continuous_text": "",
+            "segment_duration": 2.333
+        },
         "segments": [],
         "overall_soundscape": "",
         "non_diegetic_music": "N/A",
@@ -201,17 +208,29 @@ def compile_h3_prompt(serialized: str) -> str:
                 lines.append(f"[VISUAL]: {shot_prefix}{visual}".strip())
 
             speech = seg.get("speech", {})
-            if isinstance(speech, dict) and speech.get("enabled"):
-                speaker = speech.get("speaker", "S1").strip()
-                lang = speech.get("language", "English").strip()
-                s_text = speech.get("text", "").strip()
-                subj = speech.get("subject", "").strip()
-                subj_prefix = f"{subj} " if subj else ""
-                speaker_tag = f"({speaker}) " if speaker else ""
-                d_body = f"<d>[{lang}] {s_text}</d>" if s_text else ""
-                lines.append(f"[SPEECH]: {subj_prefix}{speaker_tag}{d_body}".strip())
-            elif isinstance(speech, str) and speech.strip():
-                lines.append(f"[SPEECH]: {speech.strip()}")
+            speech_items = speech if isinstance(speech, list) else [speech]
+            for sp_item in speech_items:
+                if isinstance(sp_item, dict) and sp_item.get("enabled"):
+                    raw_sp = str(sp_item.get("raw", "")).strip()
+                    if raw_sp:
+                        lines.append(f"[SPEECH]: {raw_sp}")
+                        continue
+                    speaker = str(sp_item.get("speaker", "S1")).strip()
+                    lang = str(sp_item.get("language", "English")).strip()
+                    s_text = str(sp_item.get("text", "")).strip()
+                    subj = str(sp_item.get("subject", "")).strip()
+                    delivery = str(sp_item.get("delivery", "")).strip()
+                    post_note = str(sp_item.get("post_note", "")).strip()
+                    subj_prefix = f"{subj} " if subj else ""
+                    speaker_tag = f"({speaker}) " if speaker else ""
+                    delivery_prefix = f"{delivery} " if delivery else ""
+                    d_body = f"<d>[{lang}] {s_text}</d>" if s_text else ""
+                    post_suffix = f" {post_note}" if post_note else ""
+                    rendered_sp = f"{subj_prefix}{speaker_tag}{delivery_prefix}{d_body}{post_suffix}".strip()
+                    if rendered_sp:
+                        lines.append(f"[SPEECH]: {rendered_sp}")
+                elif isinstance(sp_item, str) and sp_item.strip():
+                    lines.append(f"[SPEECH]: {sp_item.strip()}")
 
             sounds = seg.get("sounds", {})
             if isinstance(sounds, dict) and sounds.get("enabled"):
@@ -341,11 +360,29 @@ def compile_h3_base_prompt(prompt_state: Union[str, dict[str, Any]]) -> str:
                 lines.append(f"[VISUAL]: {shot_prefix}{visual}".strip())
 
             speech = seg.get("speech", {})
-            if isinstance(speech, dict) and speech.get("enabled", False):
-                spk = str(speech.get("speaker", "S1")).strip() or "S1"
-                lang = str(speech.get("language", "English")).strip() or "English"
-                txt = str(speech.get("text", "")).strip()
-                lines.append(f"[SPEECH]: ({spk}) <d>[{lang}] {txt}</d>".strip())
+            speech_items = speech if isinstance(speech, list) else [speech]
+            for sp_item in speech_items:
+                if isinstance(sp_item, dict) and sp_item.get("enabled", False):
+                    raw_sp = str(sp_item.get("raw", "")).strip()
+                    if raw_sp:
+                        lines.append(f"[SPEECH]: {raw_sp}")
+                        continue
+                    spk = str(sp_item.get("speaker", "S1")).strip()
+                    lang = str(sp_item.get("language", "English")).strip() or "English"
+                    txt = str(sp_item.get("text", "")).strip()
+                    subj = str(sp_item.get("subject", "")).strip()
+                    delivery = str(sp_item.get("delivery", "")).strip()
+                    post_note = str(sp_item.get("post_note", "")).strip()
+                    subj_prefix = f"{subj} " if subj else ""
+                    speaker_tag = f"({spk}) " if spk else ""
+                    delivery_prefix = f"{delivery} " if delivery else ""
+                    d_body = f"<d>[{lang}] {txt}</d>" if txt else ""
+                    post_suffix = f" {post_note}" if post_note else ""
+                    rendered_sp = f"{subj_prefix}{speaker_tag}{delivery_prefix}{d_body}{post_suffix}".strip()
+                    if rendered_sp:
+                        lines.append(f"[SPEECH]: {rendered_sp}")
+                elif isinstance(sp_item, str) and sp_item.strip():
+                    lines.append(f"[SPEECH]: {sp_item.strip()}")
 
             sounds = seg.get("sounds", {})
             if isinstance(sounds, dict) and sounds.get("enabled", False):
@@ -516,7 +553,7 @@ def fingerprint_text_directory(directory_path: str, start_index: int = 0, load_c
     count = int(load_count)
     if start < 0 or count < 1:
         return ""
-    selected = list_text_files(normalized)[start : start + count]
+    selected = list_text_files(normalized)[start:start + count]
     digest = hashlib.sha256()
     for path in selected:
         stat = os.stat(path)
@@ -536,7 +573,7 @@ def validate_text_directory(directory_path: str, start_index: int = 0, load_coun
     count = int(load_count)
     if start < 0 or count < 1:
         return "Text directory start_index must be >= 0 and load_count must be >= 1"
-    if not list_text_files(normalized)[start : start + count]:
+    if not list_text_files(normalized)[start:start + count]:
         return f"No .txt files found in requested range: {directory_path}"
     return True
 
@@ -547,9 +584,22 @@ _MOSS_IMAGE_RESPONSE_SCHEMA: dict[str, Any] = {
         "summary": {
             "type": "object",
             "properties": {
-                "meta": {"type": "array", "description": "1 to 3 concise medium or genre tags describing the image format or genre.", "items": {"type": "string"}},
-                "canvas": {"type": "string", "enum": ["single", "multi_panel", "collage"], "description": "Canvas layout type: single, multi_panel, or collage."},
-                "caption": {"type": "string", "description": "Whole-scene description combining subject overview, camera viewpoint, background environment, lighting, medium, and aesthetics."},
+                "meta": {
+                    "type": "array",
+                    "description": "1 to 3 concise medium or genre tags describing the image format or genre.",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "canvas": {
+                    "type": "string",
+                    "enum": ["single", "multi_panel", "collage"],
+                    "description": "Canvas layout type: single, multi_panel, or collage."
+                },
+                "caption": {
+                    "type": "string",
+                    "description": "Whole-scene description combining subject overview, camera viewpoint, background environment, lighting, medium, and aesthetics."
+                },
             },
             "required": ["meta", "canvas", "caption"],
         },
@@ -559,17 +609,47 @@ _MOSS_IMAGE_RESPONSE_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "label": {"type": "string", "enum": ["character", "object", "text"], "description": "Item category: character for subjects/creatures, object for props/clothing/body-part sub-boxes, text for rendered text."},
-                    "caption": {"type": "string", "description": "Detailed visual description of this item (30 to 60 words)."},
-                    "text": {"type": "string", "description": "Verbatim rendered characters when label is text."},
-                    "palette": {"type": "array", "description": "2 to 5 dominant colors of this item as uppercase #RRGGBB hex codes.", "items": {"type": "string"}},
-                    "bbox": {"type": "array", "description": "Four integers [ymin, xmin, ymax, xmax] on a 0..1000 normalized top-left grid.", "items": {"type": "integer", "minimum": 0, "maximum": 1000}},
+                    "label": {
+                        "type": "string",
+                        "enum": ["character", "object", "text"],
+                        "description": "Item category: character for subjects/creatures, object for props/clothing/body-part sub-boxes, text for rendered text."
+                    },
+                    "caption": {
+                        "type": "string",
+                        "description": "Detailed visual description of this item (30 to 60 words)."
+                    },
+                    "text": {
+                        "type": "string",
+                        "description": "Verbatim rendered characters when label is text."
+                    },
+                    "palette": {
+                        "type": "array",
+                        "description": "2 to 5 dominant colors of this item as uppercase #RRGGBB hex codes.",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "bbox": {
+                        "type": "array",
+                        "description": "Four integers [ymin, xmin, ymax, xmax] on a 0..1000 normalized top-left grid.",
+                        "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
+                        }
+                    },
                 },
                 "required": ["label", "caption", "palette", "bbox"],
             },
         },
-        "bbox_coord_space": {"type": "string", "enum": ["abs_centralized"]},
-        "bbox_format": {"type": "string", "enum": ["yxyx"]},
+        "bbox_coord_space": {
+            "type": "string",
+            "enum": ["abs_centralized"]
+        },
+        "bbox_format": {
+            "type": "string",
+            "enum": ["yxyx"]
+        },
     },
     "required": ["summary", "items", "bbox_coord_space", "bbox_format"],
 }
@@ -580,9 +660,22 @@ _MOSS_IMAGE_SHORT_RESPONSE_SCHEMA: dict[str, Any] = {
         "summary": {
             "type": "object",
             "properties": {
-                "meta": {"type": "array", "description": "1 to 3 concise medium or genre tags describing the image format or genre.", "items": {"type": "string"}},
-                "canvas": {"type": "string", "enum": ["single", "multi_panel", "collage"], "description": "Canvas layout type: single, multi_panel, or collage."},
-                "caption": {"type": "string", "description": "Concise whole-scene description combining subject overview, camera viewpoint, background environment, lighting, medium, and aesthetics."},
+                "meta": {
+                    "type": "array",
+                    "description": "1 to 3 concise medium or genre tags describing the image format or genre.",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "canvas": {
+                    "type": "string",
+                    "enum": ["single", "multi_panel", "collage"],
+                    "description": "Canvas layout type: single, multi_panel, or collage."
+                },
+                "caption": {
+                    "type": "string",
+                    "description": "Concise whole-scene description combining subject overview, camera viewpoint, background environment, lighting, medium, and aesthetics."
+                },
             },
             "required": ["meta", "canvas", "caption"],
         },
@@ -592,16 +685,39 @@ _MOSS_IMAGE_SHORT_RESPONSE_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "label": {"type": "string", "enum": ["character", "object", "text"]},
-                    "caption": {"type": "string", "description": "Detailed visual description of this item (30 to 60 words)."},
-                    "text": {"type": "string", "description": "Verbatim rendered characters when label is text."},
-                    "bbox": {"type": "array", "description": "Four integers [ymin, xmin, ymax, xmax] on a 0..1000 normalized top-left grid.", "items": {"type": "integer", "minimum": 0, "maximum": 1000}},
+                    "label": {
+                        "type": "string",
+                        "enum": ["character", "object", "text"]
+                    },
+                    "caption": {
+                        "type": "string",
+                        "description": "Detailed visual description of this item (30 to 60 words)."
+                    },
+                    "text": {
+                        "type": "string",
+                        "description": "Verbatim rendered characters when label is text."
+                    },
+                    "bbox": {
+                        "type": "array",
+                        "description": "Four integers [ymin, xmin, ymax, xmax] on a 0..1000 normalized top-left grid.",
+                        "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
+                        }
+                    },
                 },
                 "required": ["label", "caption", "bbox"],
             },
         },
-        "bbox_coord_space": {"type": "string", "enum": ["abs_centralized"]},
-        "bbox_format": {"type": "string", "enum": ["yxyx"]},
+        "bbox_coord_space": {
+            "type": "string",
+            "enum": ["abs_centralized"]
+        },
+        "bbox_format": {
+            "type": "string",
+            "enum": ["yxyx"]
+        },
     },
     "required": ["summary", "items", "bbox_coord_space", "bbox_format"],
 }
@@ -612,9 +728,22 @@ _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA: dict[str, Any] = {
         "summary": {
             "type": "object",
             "properties": {
-                "meta": {"type": "array", "description": "1 to 3 concise medium or genre tags describing the image format or genre.", "items": {"type": "string"}},
-                "canvas": {"type": "string", "enum": ["single", "multi_panel", "collage"], "description": "Canvas layout type: single, multi_panel, or collage."},
-                "caption": {"type": "string", "description": "Complete natural language scene description combining viewpoint, spatial arrangement, primary subjects, actions, background environment, lighting, medium, and atmosphere."},
+                "meta": {
+                    "type": "array",
+                    "description": "1 to 3 concise medium or genre tags describing the image format or genre.",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "canvas": {
+                    "type": "string",
+                    "enum": ["single", "multi_panel", "collage"],
+                    "description": "Canvas layout type: single, multi_panel, or collage."
+                },
+                "caption": {
+                    "type": "string",
+                    "description": "Complete natural language scene description combining viewpoint, spatial arrangement, primary subjects, actions, background environment, lighting, medium, and atmosphere."
+                },
             },
             "required": ["meta", "canvas", "caption"],
         },
@@ -624,16 +753,40 @@ _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "label": {"type": "string", "enum": ["character", "object", "text"], "description": "Item category: character for human, humanoid, anthropomorphic, feral, or creature subjects; object for distinct physical objects or props; text for visible rendered text regions."},
-                    "caption": {"type": "string", "description": "Detailed natural language visual description of this coherent item's identity, species, gender, anatomy, pose, action, interactions, colors, and surface traits in the resulting scene, or typography and surface treatment for text items."},
-                    "text": {"type": "string", "description": "Exact verbatim visible characters when label is text."},
-                    "bbox": {"type": "array", "description": "Four integers [ymin, xmin, ymax, xmax] on a 0 to 1000 top left grid measured strictly from the first input image's canvas coordinates.", "items": {"type": "integer", "minimum": 0, "maximum": 1000}},
+                    "label": {
+                        "type": "string",
+                        "enum": ["character", "object", "text"],
+                        "description": "Item category: character for human, humanoid, anthropomorphic, feral, or creature subjects; object for distinct physical objects or props; text for visible rendered text regions."
+                    },
+                    "caption": {
+                        "type": "string",
+                        "description": "Detailed natural language visual description of this coherent item's identity, species, gender, anatomy, pose, action, interactions, colors, and surface traits in the resulting scene, or typography and surface treatment for text items."
+                    },
+                    "text": {
+                        "type": "string",
+                        "description": "Exact verbatim visible characters when label is text."
+                    },
+                    "bbox": {
+                        "type": "array",
+                        "description": "Four integers [ymin, xmin, ymax, xmax] on a 0 to 1000 top left grid measured strictly from the first input image's canvas coordinates.",
+                        "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1000
+                        }
+                    },
                 },
                 "required": ["label", "caption", "bbox"],
             },
         },
-        "bbox_coord_space": {"type": "string", "enum": ["abs_centralized"]},
-        "bbox_format": {"type": "string", "enum": ["yxyx"]},
+        "bbox_coord_space": {
+            "type": "string",
+            "enum": ["abs_centralized"]
+        },
+        "bbox_format": {
+            "type": "string",
+            "enum": ["yxyx"]
+        },
     },
     "required": ["summary", "items", "bbox_coord_space", "bbox_format"],
 }
@@ -641,21 +794,67 @@ _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA: dict[str, Any] = {
 _IDEOGRAM_4_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "high_level_description": {"type": "string"},
+        "high_level_description": {
+            "type": "string"
+        },
         "style_description": {
             "type": "object",
-            "properties": {"aesthetics": {"type": "string"}, "lighting": {"type": "string"}, "photo": {"type": "string"}, "medium": {"type": "string"}, "color_palette": {"type": "array", "items": {"type": "string"}}},
+            "properties": {
+                "aesthetics": {
+                    "type": "string"
+                },
+                "lighting": {
+                    "type": "string"
+                },
+                "photo": {
+                    "type": "string"
+                },
+                "medium": {
+                    "type": "string"
+                },
+                "color_palette": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
             "required": ["aesthetics", "lighting", "photo", "medium", "color_palette"],
         },
         "compositional_deconstruction": {
             "type": "object",
             "properties": {
-                "background": {"type": "string"},
+                "background": {
+                    "type": "string"
+                },
                 "elements": {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": {"type": {"type": "string", "enum": ["obj", "text"]}, "bbox": {"type": "array", "items": {"type": "integer"}}, "desc": {"type": "string"}, "text": {"type": "string"}, "color_palette": {"type": "array", "items": {"type": "string"}}},
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["obj", "text"]
+                            },
+                            "bbox": {
+                                "type": "array",
+                                "items": {
+                                    "type": "integer"
+                                }
+                            },
+                            "desc": {
+                                "type": "string"
+                            },
+                            "text": {
+                                "type": "string"
+                            },
+                            "color_palette": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        },
                         "required": ["type", "bbox", "desc", "color_palette"],
                     },
                 },
@@ -669,13 +868,43 @@ _IDEOGRAM_4_RESPONSE_SCHEMA: dict[str, Any] = {
 _IDEOGRAM_4_SHORT_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "aspect_ratio": {"type": "string"},
-        "high_level_description": {"type": "string"},
+        "aspect_ratio": {
+            "type": "string"
+        },
+        "high_level_description": {
+            "type": "string"
+        },
         "compositional_deconstruction": {
             "type": "object",
             "properties": {
-                "background": {"type": "string"},
-                "elements": {"type": "array", "items": {"type": "object", "properties": {"type": {"type": "string", "enum": ["obj", "text"]}, "bbox": {"type": "array", "items": {"type": "integer"}}, "text": {"type": "string"}, "desc": {"type": "string"}}, "required": ["type", "bbox", "desc"]}},
+                "background": {
+                    "type": "string"
+                },
+                "elements": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["obj", "text"]
+                            },
+                            "bbox": {
+                                "type": "array",
+                                "items": {
+                                    "type": "integer"
+                                }
+                            },
+                            "text": {
+                                "type": "string"
+                            },
+                            "desc": {
+                                "type": "string"
+                            }
+                        },
+                        "required": ["type", "bbox", "desc"]
+                    }
+                },
             },
             "required": ["background", "elements"],
         },
@@ -686,14 +915,64 @@ _IDEOGRAM_4_SHORT_RESPONSE_SCHEMA: dict[str, Any] = {
 _IDEOGRAM_4_STYLE_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "aspect_ratio": {"type": "string"},
-        "high_level_description": {"type": "string"},
-        "style_description": {"type": "object", "properties": {"aesthetics": {"type": "string"}, "lighting": {"type": "string"}, "photo": {"type": "string"}, "medium": {"type": "string"}, "art_style": {"type": "string"}}, "required": ["aesthetics", "lighting", "medium"]},
+        "aspect_ratio": {
+            "type": "string"
+        },
+        "high_level_description": {
+            "type": "string"
+        },
+        "style_description": {
+            "type": "object",
+            "properties": {
+                "aesthetics": {
+                    "type": "string"
+                },
+                "lighting": {
+                    "type": "string"
+                },
+                "photo": {
+                    "type": "string"
+                },
+                "medium": {
+                    "type": "string"
+                },
+                "art_style": {
+                    "type": "string"
+                }
+            },
+            "required": ["aesthetics", "lighting", "medium"]
+        },
         "compositional_deconstruction": {
             "type": "object",
             "properties": {
-                "background": {"type": "string"},
-                "elements": {"type": "array", "items": {"type": "object", "properties": {"type": {"type": "string", "enum": ["obj", "text"]}, "bbox": {"type": "array", "items": {"type": "integer"}}, "text": {"type": "string"}, "desc": {"type": "string"}}, "required": ["type", "bbox", "desc"]}},
+                "background": {
+                    "type": "string"
+                },
+                "elements": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["obj", "text"]
+                            },
+                            "bbox": {
+                                "type": "array",
+                                "items": {
+                                    "type": "integer"
+                                }
+                            },
+                            "text": {
+                                "type": "string"
+                            },
+                            "desc": {
+                                "type": "string"
+                            }
+                        },
+                        "required": ["type", "bbox", "desc"]
+                    }
+                },
             },
             "required": ["background", "elements"],
         },
@@ -704,22 +983,73 @@ _IDEOGRAM_4_STYLE_RESPONSE_SCHEMA: dict[str, Any] = {
 _IDEOGRAM_4_COLOR_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "aspect_ratio": {"type": "string"},
-        "high_level_description": {"type": "string"},
+        "aspect_ratio": {
+            "type": "string"
+        },
+        "high_level_description": {
+            "type": "string"
+        },
         "style_description": {
             "type": "object",
-            "properties": {"aesthetics": {"type": "string"}, "lighting": {"type": "string"}, "photo": {"type": "string"}, "medium": {"type": "string"}, "art_style": {"type": "string"}, "color_palette": {"type": "array", "items": {"type": "string"}}},
+            "properties": {
+                "aesthetics": {
+                    "type": "string"
+                },
+                "lighting": {
+                    "type": "string"
+                },
+                "photo": {
+                    "type": "string"
+                },
+                "medium": {
+                    "type": "string"
+                },
+                "art_style": {
+                    "type": "string"
+                },
+                "color_palette": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
             "required": ["aesthetics", "lighting", "medium"],
         },
         "compositional_deconstruction": {
             "type": "object",
             "properties": {
-                "background": {"type": "string"},
+                "background": {
+                    "type": "string"
+                },
                 "elements": {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": {"type": {"type": "string", "enum": ["obj", "text"]}, "bbox": {"type": "array", "items": {"type": "integer"}}, "text": {"type": "string"}, "desc": {"type": "string"}, "color_palette": {"type": "array", "items": {"type": "string"}}},
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["obj", "text"]
+                            },
+                            "bbox": {
+                                "type": "array",
+                                "items": {
+                                    "type": "integer"
+                                }
+                            },
+                            "text": {
+                                "type": "string"
+                            },
+                            "desc": {
+                                "type": "string"
+                            },
+                            "color_palette": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            }
+                        },
                         "required": ["type", "bbox", "desc"],
                     },
                 },

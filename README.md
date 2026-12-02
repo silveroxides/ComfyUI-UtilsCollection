@@ -44,6 +44,7 @@ Native inference uses ComfyUI model management and attention, UEL safetensors lo
 - `UC_H3RefVideoSegments`
 - `UC_MiniMaxH3BasePromptBuilder`
 - `UC_MiniMaxH3DynamicPromptBuilder`
+- `UC_MiniMaxH3JSONToPrompt`
 - `UC_MiniMaxH3VLMGuide`
 - `UC_MiniMaxH3VLMFrameGuide`
 - `UC_MiniMaxH3MediaConfig`
@@ -331,6 +332,9 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_MiniMaxH3VLMSysInstrPresetsExperimental`
 - `UC_MiniMaxH3VLMSysInstrAdvPresets`
 - `UC_MiniMaxH3VLMSysInstrAdvPresetsExperimental`
+- `UC_MiniMaxH3VLMResponseSchemaPresets`
+
+**H3 VLM Schema Presets** (`UC_MiniMaxH3VLMResponseSchemaPresets`) and **H3 JSON to Prompt** (`UC_MiniMaxH3JSONToPrompt`) provide a dedicated structured-JSON MiniMax H3 prompt pipeline without altering existing VLM preset dropdowns or preset text. `UC_MiniMaxH3VLMResponseSchemaPresets` exposes all 19 standard and 19 motion (`[motion]`) MiniMax H3 presets paired with exact per-preset JSON response schemas (covering 3-field standalone, 5-field standalone, runtime 5-or-6-field `ANY2VA` with dual-role `<Picture 1>` and multi-picture turnaround, FL2VA 1-or-2 keyframe, specialized attribute-transfer, and multi-audio general/alt/mixed reference presets) using natural preset defaults (`-1` / `preset_default`) and top-and-bottom JSON framing for paired query presets. `UC_MiniMaxH3JSONToPrompt` validates declared Picture, Video, and multi-Audio limits, rectifies timestamps, strips echoed channel/shot wrappers, places vocal delivery cues before `<d>` tags, compiles into the exact prompt sections and definition syntax (`:` vs `is`) for the active preset, and outputs the compiled prompt, reusable prompt builder state, and a preset-aware validation report.
 - `UC_LegacyPromptPresets`
 - `UC_UnifiedPresets`
 
