@@ -217,6 +217,11 @@ def test_save_video_schema_and_execution(tmp_path, monkeypatch):
     assert pathlib.Path(cat_path).is_file()
     assert cat_audio is not None
 
+    # A connected video keeps its own frame rate even when fps is set to something else
+    save_cat_fps = video_nodes.UC_SaveVideo.execute(video=cat_video, fps=48.0, codec="libx264", filename_prefix="test_save_cat_fps")
+    with av.open(save_cat_fps.args[1]) as container:
+        assert container.streams.video[0].average_rate == 24
+
     # Test AV1 encoding through UC_SaveVideo (CPU libsvtav1 and GPU av1_nvenc when supported)
     save_av1 = video_nodes.UC_SaveVideo.execute(
         images=images[:4],
