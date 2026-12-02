@@ -569,7 +569,7 @@ class UC_MiniMaxH3ContextPatcher(io.ComfyNode):
                 MiniMaxH3ContextConfigType.Output(
                     "context_config",
                     display_name="context_config",
-                    tooltip="Optional window settings to connect to MiniMax H3 encoders or H3 Timeline Window Splitter so a single long timestamped prompt is automatically sliced per window.",
+                    tooltip="Connect directly to the MiniMax H3 encoder's context_config input so one full-length latent (longer than context_length) gets per-window prompts automatically. Do not chain through Timeline Window Splitter's window_lengths when using Context Patcher.",
                 ),
             ],
         )
