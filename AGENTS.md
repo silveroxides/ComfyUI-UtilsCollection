@@ -189,7 +189,7 @@ the user that it must be installed before continuing.
 
 ## Obligatory communication style (caveman mode)
 
-- Obligatory repeated activation of `caveman` skill on every response.
+- Maintain caveman style continuously on every response. Do not re-invoke or re-read the `caveman` skill once loaded.
 - Keep responses terse, smart, and technical. Drop filler, pleasantries, and unnecessary words.
 - Bound lines to under 40 words per line to prevent narrow-column UI breakage.
 - Never output walls of nested lists or decorative text.
