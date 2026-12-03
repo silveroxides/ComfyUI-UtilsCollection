@@ -5,12 +5,10 @@ import re
 
 import torch
 import torch.nn.functional as F
-
 from comfy_api.latest import io, ui
 
+from ..model_assets import download_huggingface_model
 from .helper_functions import resize_nchw
-from ..model_assets import require_huggingface_model
-
 
 _RESIZE_METHODS = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos"]
 
@@ -38,63 +36,86 @@ _DEFAULT_LAYER_PLACEMENT = {
 
 _DEFAULT_LAYER_PLACEMENT_V2 = {"scale": 0.9, "center_x": 0.5, "center_y": 0.5}
 
-_BACKGROUND_REMOVAL_MODEL_FILES = {
-    "birefnet": "birefnet.safetensors",
-    "lucida": "lucida.safetensors",
+_DEFAULT_BACKGROUND_REMOVAL_MODEL = "birefnet_hr"
+
+_IMAGENET_IMAGE_MEAN = [0.485, 0.456, 0.406]
+
+_IMAGENET_IMAGE_STD = [0.229, 0.224, 0.225]
+
+_LUCIDA_IMAGE_MEAN = _IMAGENET_IMAGE_MEAN
+
+_LUCIDA_IMAGE_STD = _IMAGENET_IMAGE_STD
+
+_BACKGROUND_REMOVAL_MODEL_SPECS = {
+    "birefnet_hr": {
+        "filename": "birefnet_hr.safetensors",
+        "repo_id": "ZhengPeng7/BiRefNet_HR",
+        "repo_path": "model.safetensors",
+        "image_size": 2048,
+        "image_mean": _IMAGENET_IMAGE_MEAN,
+        "image_std": _IMAGENET_IMAGE_STD,
+    },
+    "birefnet": {
+        "filename": "birefnet.safetensors",
+        "repo_id": "Comfy-Org/BiRefNet",
+        "repo_path": "background_removal/birefnet.safetensors",
+        "image_size": 1024,
+        "image_mean": _IMAGENET_IMAGE_MEAN,
+        "image_std": _IMAGENET_IMAGE_STD,
+    },
+    "lucida": {
+        "filename": "lucida.safetensors",
+        "repo_id": "Comfy-Org/BiRefNet",
+        "repo_path": "background_removal/lucida.safetensors",
+        "image_size": 1024,
+        "image_mean": _IMAGENET_IMAGE_MEAN,
+        "image_std": _IMAGENET_IMAGE_STD,
+    },
 }
 
-_LUCIDA_IMAGE_MEAN = [0.485, 0.456, 0.406]
+_BACKGROUND_REMOVAL_MODEL_FILES = {name: spec["filename"] for name, spec in _BACKGROUND_REMOVAL_MODEL_SPECS.items()}
 
-_LUCIDA_IMAGE_STD = [0.229, 0.224, 0.225]
 
 def _load_internal_background_removal_model(model_name):
-    selected = str(model_name or "birefnet").lower()
-    filename = _BACKGROUND_REMOVAL_MODEL_FILES.get(selected)
-    if filename is None:
-        choices = ", ".join(_BACKGROUND_REMOVAL_MODEL_FILES)
-        raise ValueError(
-            f"Unsupported internal background-removal model {model_name!r}; choose {choices}."
-        )
+    selected = str(model_name or _DEFAULT_BACKGROUND_REMOVAL_MODEL).lower()
+    spec = _BACKGROUND_REMOVAL_MODEL_SPECS.get(selected)
+    if spec is None:
+        choices = ", ".join(_BACKGROUND_REMOVAL_MODEL_SPECS)
+        raise ValueError(f"Unsupported internal background-removal model {model_name!r}; choose {choices}.")
 
     from comfy import bg_removal_model
 
-    model_path = require_huggingface_model(
+    filename = spec["filename"]
+    model_path = download_huggingface_model(
         "background_removal",
         filename,
-        "Comfy-Org/BiRefNet",
-        f"background_removal/{filename}",
+        spec["repo_id"],
+        spec["repo_path"],
     )
 
     try:
         model = bg_removal_model.load(model_path)
     except Exception as exc:
-        raise ValueError(
-            f"Comfy Core could not load {filename} as the {selected} background-removal model."
-        ) from exc
+        raise ValueError(f"Comfy Core could not load {filename} as the {selected} background-removal model.") from exc
     if model is None or not callable(getattr(model, "encode_image", None)):
-        raise ValueError(
-            f"Comfy Core did not recognize {filename} as a supported background-removal model."
-        )
+        raise ValueError(f"Comfy Core did not recognize {filename} as a supported background-removal model.")
 
-    if selected == "lucida":
-        model.image_size = 1024
-        model.image_mean = list(_LUCIDA_IMAGE_MEAN)
-        model.image_std = list(_LUCIDA_IMAGE_STD)
-        if isinstance(getattr(model, "config", None), dict):
-            model.config.update(
-                {
-                    "image_size": model.image_size,
-                    "image_mean": list(model.image_mean),
-                    "image_std": list(model.image_std),
-                }
-            )
+    model.image_size = int(spec["image_size"])
+    model.image_mean = list(spec["image_mean"])
+    model.image_std = list(spec["image_std"])
+    if isinstance(getattr(model, "config", None), dict):
+        model.config.update({
+            "image_size": model.image_size,
+            "image_mean": list(model.image_mean),
+            "image_std": list(model.image_std),
+        })
 
     return model
 
 
 def resolve_background_removal_model(model=None):
-    """Use a connected Core model or the internal BiRefNet default."""
-    return model if model is not None else _load_internal_background_removal_model("birefnet")
+    """Use a connected Core model or the internal BiRefNet HR default."""
+    return model if model is not None else _load_internal_background_removal_model(_DEFAULT_BACKGROUND_REMOVAL_MODEL)
 
 
 def background_removal_with_alpha(image, model, background_options=None):
@@ -111,11 +132,7 @@ def background_removal_with_alpha(image, model, background_options=None):
             raise ValueError("RGB background removal requires a removal model.")
         if background_options is not None and not isinstance(background_options, dict):
             raise ValueError("Background Options must be a dictionary.")
-        options = (
-            None
-            if background_options is None
-            else _STAGED_BACKGROUND_OPTION_DEFAULTS | background_options
-        )
+        options = (None if background_options is None else _STAGED_BACKGROUND_OPTION_DEFAULTS | background_options)
         mask_input = rgb
         if options is not None:
             requested_size = max(0, int(options["mask_processing_resolution"]))
@@ -139,9 +156,7 @@ def background_removal_with_alpha(image, model, background_options=None):
         elif raw_mask.ndim == 4 and raw_mask.shape[-1] == 1:
             raw_mask = raw_mask[..., 0]
         if raw_mask.ndim != 3 or raw_mask.shape[0] != rgb.shape[0]:
-            raise ValueError(
-                "Background removal must return one [batch, height, width] mask per image."
-            )
+            raise ValueError("Background removal must return one [batch, height, width] mask per image.")
         if raw_mask.shape[-2:] != mask_input.shape[1:3]:
             raw_mask = _resize_composite_mask(
                 raw_mask,
@@ -153,18 +168,13 @@ def background_removal_with_alpha(image, model, background_options=None):
         if options is None:
             alpha = raw_mask
         else:
-            alpha = torch.stack(
-                [
-                    _refine_foreground_mask(
-                        mask,
-                        float(options["mask_threshold"]),
-                        options["border_cleanup_width"],
-                        options["artifact_cleanup_radius"],
-                        options["gap_fill_radius"],
-                    )
-                    for mask in raw_mask
-                ]
-            )
+            alpha = torch.stack([_refine_foreground_mask(
+                mask,
+                float(options["mask_threshold"]),
+                options["border_cleanup_width"],
+                options["artifact_cleanup_radius"],
+                options["gap_fill_radius"],
+            ) for mask in raw_mask])
             if alpha.shape[-2:] != rgb.shape[1:3]:
                 alpha = _resize_composite_mask(
                     alpha,
@@ -174,9 +184,7 @@ def background_removal_with_alpha(image, model, background_options=None):
                 )
             feather_radius = max(0, int(options["feather_radius"]))
             if feather_radius:
-                alpha = torch.stack(
-                    [_feather_mask(mask, -feather_radius) for mask in alpha]
-                )
+                alpha = torch.stack([_feather_mask(mask, -feather_radius) for mask in alpha])
     return torch.cat((rgb, alpha.unsqueeze(-1)), dim=-1), alpha
 
 
@@ -188,9 +196,7 @@ def _resize_mask(mask, width, height, method, crop="disabled"):
     return resize_nchw(mask.unsqueeze(1), width, height, method, crop).squeeze(1)
 
 
-def _composite_resize_method(
-    method, source_width, source_height, width, height, mask=False
-):
+def _composite_resize_method(method, source_width, source_height, width, height, mask=False):
     if method not in _COMPOSITE_RESIZE_METHODS:
         raise ValueError(f"Unsupported composite resize method: {method!r}.")
     if method != "auto":
@@ -206,9 +212,7 @@ def _resize_composite_image(image, width, height, method):
     source_height, source_width = image.shape[1:3]
     if (source_width, source_height) == (width, height):
         return image
-    selected = _composite_resize_method(
-        method, source_width, source_height, width, height
-    )
+    selected = _composite_resize_method(method, source_width, source_height, width, height)
     return _resize_image(image, width, height, selected)
 
 
@@ -218,9 +222,7 @@ def _resize_composite_mask(mask, width, height, method):
         resized = mask
         selected = method
     else:
-        selected = _composite_resize_method(
-            method, source_width, source_height, width, height, mask=True
-        )
+        selected = _composite_resize_method(method, source_width, source_height, width, height, mask=True)
         resized = _resize_mask(mask, width, height, selected)
     if selected == "nearest-exact":
         return (resized >= 0.5).to(resized)
@@ -240,14 +242,10 @@ def _blur_mask(mask, radius):
         return mask
     sigma = max(float(radius) / 3.0, 0.1)
     kernel_radius = max(1, int(math.ceil(sigma * 3.0)))
-    coordinates = torch.arange(
-        -kernel_radius, kernel_radius + 1, device=mask.device, dtype=mask.dtype
-    )
+    coordinates = torch.arange(-kernel_radius, kernel_radius + 1, device=mask.device, dtype=mask.dtype)
     kernel = torch.exp(-(coordinates * coordinates) / (2.0 * sigma * sigma))
     kernel = kernel / kernel.sum()
-    mask = F.conv2d(
-        mask.unsqueeze(1), kernel.view(1, 1, 1, -1), padding=(0, kernel_radius)
-    )
+    mask = F.conv2d(mask.unsqueeze(1), kernel.view(1, 1, 1, -1), padding=(0, kernel_radius))
     mask = F.conv2d(mask, kernel.view(1, 1, -1, 1), padding=(kernel_radius, 0))
     return mask.squeeze(1)
 
@@ -295,9 +293,7 @@ def _binary_erode(mask, radius):
     return 1.0 - F.max_pool2d(1.0 - padded, kernel, stride=1)[0, 0]
 
 
-def _refine_foreground_mask(
-    raw_mask, threshold, border_cleanup_width, artifact_cleanup_radius, gap_fill_radius
-):
+def _refine_foreground_mask(raw_mask, threshold, border_cleanup_width, artifact_cleanup_radius, gap_fill_radius):
     raw_mask = raw_mask.clamp(0.0, 1.0)
     mask = (raw_mask >= threshold).to(raw_mask)
     border_width = min(max(0, int(border_cleanup_width)), min(mask.shape) // 2)
@@ -305,18 +301,11 @@ def _refine_foreground_mask(
         height, width = mask.shape
         rows = torch.arange(height, device=mask.device)
         columns = torch.arange(width, device=mask.device)
-        border = (
-            (rows[:, None] < border_width)
-            | (rows[:, None] >= height - border_width)
-            | (columns[None, :] < border_width)
-            | (columns[None, :] >= width - border_width)
-        )
+        border = ((rows[:, None] < border_width) | (rows[:, None] >= height - border_width) | (columns[None, :] < border_width) | (columns[None, :] >= width - border_width))
         strong_threshold = min(1.0, float(threshold) + 0.25)
         mask = mask * (~(border & (raw_mask < strong_threshold))).to(mask)
     if artifact_cleanup_radius:
-        mask = _binary_dilate(
-            _binary_erode(mask, artifact_cleanup_radius), artifact_cleanup_radius
-        )
+        mask = _binary_dilate(_binary_erode(mask, artifact_cleanup_radius), artifact_cleanup_radius)
     if gap_fill_radius:
         mask = _binary_erode(_binary_dilate(mask, gap_fill_radius), gap_fill_radius)
     return (mask >= 0.5).to(raw_mask)
@@ -334,10 +323,8 @@ def _flatten_autogrow_images(image_inputs):
             if item is None:
                 continue
             if not torch.is_tensor(item) or item.ndim != 4:
-                raise ValueError(
-                    f"Foreground input {key} must have shape [batch, height, width, channels]."
-                )
-            images.extend(item[index : index + 1] for index in range(item.shape[0]))
+                raise ValueError(f"Foreground input {key} must have shape [batch, height, width, channels].")
+            images.extend(item[index:index + 1] for index in range(item.shape[0]))
     return images
 
 
@@ -353,14 +340,10 @@ def _ordered_single_foregrounds(image_inputs):
         values = value if isinstance(value, (list, tuple)) else [value]
         values = [item for item in values if item is not None]
         if len(values) != 1 or not torch.is_tensor(values[0]) or values[0].ndim != 4:
-            raise ValueError(
-                f"Foreground input {key} must contain exactly one image tensor."
-            )
+            raise ValueError(f"Foreground input {key} must contain exactly one image tensor.")
         image = values[0]
         if image.shape[0] != 1:
-            raise ValueError(
-                f"Foreground input {key} must contain exactly one image, not a batch."
-            )
+            raise ValueError(f"Foreground input {key} must contain exactly one image, not a batch.")
         foregrounds.append((key, image))
     return foregrounds
 
@@ -370,18 +353,14 @@ def _parse_layer_payload(value):
         value = {}
     if isinstance(value, str):
         if value.strip() in _COMPOSITE_RESIZE_METHODS:
-            logging.warning(
-                "Detected legacy layered-composite widget ordering; using default placement data. "
-                "Reload the workflow in the frontend once to migrate its saved values."
-            )
+            logging.warning("Detected legacy layered-composite widget ordering; using default placement data. "
+                            "Reload the workflow in the frontend once to migrate its saved values.")
             value = {}
         else:
             try:
                 value = json.loads(value)
             except json.JSONDecodeError as error:
-                raise ValueError(
-                    f"Layer placement data is not valid JSON: {error.msg}."
-                ) from error
+                raise ValueError(f"Layer placement data is not valid JSON: {error.msg}.") from error
     if not isinstance(value, dict):
         raise ValueError("Layer placement data must be a JSON object.")
     version = value.get("version", 1)
@@ -391,21 +370,15 @@ def _parse_layer_payload(value):
     if not isinstance(layers, dict):
         raise ValueError("Layer placement data 'layers' must be a JSON object.")
     layer_order = value.get("layer_order", [])
-    if not isinstance(layer_order, list) or any(
-        not isinstance(key, str) for key in layer_order
-    ):
-        raise ValueError(
-            "Layer placement data 'layer_order' must be an array of layer identifiers."
-        )
+    if not isinstance(layer_order, list) or any(not isinstance(key, str) for key in layer_order):
+        raise ValueError("Layer placement data 'layer_order' must be an array of layer identifiers.")
     workspace_padding = value.get("workspace_padding", 0.5)
     if isinstance(workspace_padding, bool):
         raise ValueError("Layer placement workspace_padding must be numeric.")
     try:
         workspace_padding = float(workspace_padding)
     except (TypeError, ValueError) as error:
-        raise ValueError(
-            "Layer placement workspace_padding must be numeric."
-        ) from error
+        raise ValueError("Layer placement workspace_padding must be numeric.") from error
     if not math.isfinite(workspace_padding) or not 0.0 <= workspace_padding <= 1.0:
         raise ValueError("Layer placement workspace_padding must be between 0 and 1.")
     return version, layers, layer_order, workspace_padding
@@ -420,9 +393,7 @@ def _parse_paint_layer(value):
         try:
             value = json.loads(value)
         except json.JSONDecodeError as error:
-            raise ValueError(
-                f"Layer placement data is not valid JSON: {error.msg}."
-            ) from error
+            raise ValueError(f"Layer placement data is not valid JSON: {error.msg}.") from error
     if not isinstance(value, dict):
         raise ValueError("Layer placement data must be a JSON object.")
     paint = value.get("paint_layer")
@@ -463,19 +434,13 @@ def _parse_layer_placements(value):
     parsed = {}
     for key, placement in layers.items():
         if not isinstance(key, str) or not isinstance(placement, dict):
-            raise ValueError(
-                "Every layer placement must be an object keyed by its foreground socket name."
-            )
-        result = dict(
-            _DEFAULT_LAYER_PLACEMENT_V2 if version >= 2 else _DEFAULT_LAYER_PLACEMENT
-        )
+            raise ValueError("Every layer placement must be an object keyed by its foreground socket name.")
+        result = dict(_DEFAULT_LAYER_PLACEMENT_V2 if version >= 2 else _DEFAULT_LAYER_PLACEMENT)
         fields = [("scale", 0.05, 10.0)]
         if version >= 2:
             fields.extend((("center_x", -10.0, 10.0), ("center_y", -10.0, 10.0)))
         else:
-            fields.extend(
-                (("long_axis_shift", -1.0, 1.0), ("short_axis_shift", -1.0, 1.0))
-            )
+            fields.extend((("long_axis_shift", -1.0, 1.0), ("short_axis_shift", -1.0, 1.0)))
         for field, minimum, maximum in fields:
             raw = placement.get(field, result[field])
             if isinstance(raw, bool):
@@ -483,13 +448,9 @@ def _parse_layer_placements(value):
             try:
                 number = float(raw)
             except (TypeError, ValueError) as error:
-                raise ValueError(
-                    f"Layer {key} field {field} must be numeric."
-                ) from error
+                raise ValueError(f"Layer {key} field {field} must be numeric.") from error
             if not math.isfinite(number) or number < minimum or number > maximum:
-                raise ValueError(
-                    f"Layer {key} field {field} must be between {minimum} and {maximum}."
-                )
+                raise ValueError(f"Layer {key} field {field} must be between {minimum} and {maximum}.")
             result[field] = number
         for flip_field in ("flip_horizontal", "flip_vertical"):
             flip_value = placement.get(flip_field, False)
@@ -503,9 +464,7 @@ def _parse_layer_placements(value):
             try:
                 rotation = float(rotation)
             except (TypeError, ValueError) as error:
-                raise ValueError(
-                    f"Layer {key} field rotation must be numeric."
-                ) from error
+                raise ValueError(f"Layer {key} field rotation must be numeric.") from error
             if not math.isfinite(rotation):
                 raise ValueError(f"Layer {key} field rotation must be finite.")
             result["rotation"] = ((rotation + 180.0) % 360.0) - 180.0
@@ -531,33 +490,16 @@ def _validate_quad(corners, key="face"):
         if isinstance(x, bool) or isinstance(y, bool):
             raise ValueError(f"Layer {key} corner coordinates must be numeric.")
         x, y = float(x), float(y)
-        if (
-            not math.isfinite(x)
-            or not math.isfinite(y)
-            or not (-1 <= x <= 1 and -1 <= y <= 1)
-        ):
+        if (not math.isfinite(x) or not math.isfinite(y) or not (-1 <= x <= 1 and -1 <= y <= 1)):
             raise ValueError(f"Layer {key} corner coordinates must be within [-1, 1].")
         points.append([x, y])
     cross = []
     for index in range(4):
         a, b, c = points[index], points[(index + 1) % 4], points[(index + 2) % 4]
         cross.append((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]))
-    area = (
-        abs(
-            sum(
-                points[i][0] * points[(i + 1) % 4][1]
-                - points[(i + 1) % 4][0] * points[i][1]
-                for i in range(4)
-            )
-        )
-        * 0.5
-    )
-    if area < 1e-4 or not (
-        all(value > 1e-6 for value in cross) or all(value < -1e-6 for value in cross)
-    ):
-        raise ValueError(
-            f"Layer {key} corners must form a convex, non-zero-area quadrilateral."
-        )
+    area = (abs(sum(points[i][0] * points[(i + 1) % 4][1] - points[(i + 1) % 4][0] * points[i][1] for i in range(4))) * 0.5)
+    if area < 1e-4 or not (all(value > 1e-6 for value in cross) or all(value < -1e-6 for value in cross)):
+        raise ValueError(f"Layer {key} corners must form a convex, non-zero-area quadrilateral.")
     return points
 
 
@@ -581,19 +523,9 @@ def _placement_offsets(
     placement,
     workspace_padding=0.0,
 ):
-    if (
-        placement.get("_version") == 2
-        or "center_x" in placement
-        or "center_y" in placement
-    ):
-        offset_x = round(
-            float(placement.get("center_x", 0.5)) * background_width
-            - placed_width / 2.0
-        )
-        offset_y = round(
-            float(placement.get("center_y", 0.5)) * background_height
-            - placed_height / 2.0
-        )
+    if (placement.get("_version") == 2 or "center_x" in placement or "center_y" in placement):
+        offset_x = round(float(placement.get("center_x", 0.5)) * background_width - placed_width / 2.0)
+        offset_y = round(float(placement.get("center_y", 0.5)) * background_height - placed_height / 2.0)
         padding_x = background_width * 0.25 * workspace_padding
         padding_y = background_height * 0.25 * workspace_padding
         x_limits = (
@@ -629,9 +561,7 @@ def _placement_offsets(
     return offset_x, offset_y
 
 
-def _visible_placement_slices(
-    background_width, background_height, placed_width, placed_height, offset_x, offset_y
-):
+def _visible_placement_slices(background_width, background_height, placed_width, placed_height, offset_x, offset_y):
     destination_top = max(0, offset_y)
     destination_bottom = min(background_height, offset_y + placed_height)
     destination_left = max(0, offset_x)
@@ -704,9 +634,7 @@ def crop_staged_layers_by_indices(image, layer_masks, layer_indices):
     layer_count = int(layer_masks.shape[0])
     invalid = [index for index in indices if index < 0 or index >= layer_count]
     if invalid:
-        raise ValueError(
-            f"Layer index {invalid[0]} is outside the available range 0-{layer_count - 1}."
-        )
+        raise ValueError(f"Layer index {invalid[0]} is outside the available range 0-{layer_count - 1}.")
 
     if layer_masks.shape[-2:] != image.shape[1:3]:
         layer_masks = _resize_mask(
@@ -718,12 +646,12 @@ def crop_staged_layers_by_indices(image, layer_masks, layer_indices):
 
     crops = []
     for index in indices:
-        mask = layer_masks[index : index + 1]
+        mask = layer_masks[index:index + 1]
         try:
             x, y, width, height = _crop_bounds(mask, padding=0, multiple=8)
         except ValueError as error:
             raise ValueError(f"Layer mask index {index} is empty.") from error
-        crops.append(image[:, y : y + height, x : x + width])
+        crops.append(image[:, y:y + height, x:x + width])
     return crops
 
 
@@ -864,9 +792,7 @@ def parse_bounding_box_editor_data(box_data, width: int, height: int) -> tuple[l
         for item in raw_last_incoming:
             norm = _normalize_region_entry(item, width, height)
             if norm is not None:
-                last_incoming.append({
-                    k: norm[k] for k in ("x", "y", "w", "h", "type", "text", "desc", "palette")
-                })
+                last_incoming.append({k: norm[k] for k in ("x", "y", "w", "h", "type", "text", "desc", "palette")})
     return regions, last_incoming
 
 
@@ -1112,45 +1038,34 @@ def execute_create_bounding_boxes(
         h_px,
     )
     incoming_regions = core_bboxes.boxes_to_regions(incoming_boxes, w_px, h_px) if incoming_boxes else []
-    canonical_incoming = [
-        {
-            "x": round(float(r.get("x", 0.0)), 6),
-            "y": round(float(r.get("y", 0.0)), 6),
-            "w": round(float(r.get("w", 0.0)), 6),
-            "h": round(float(r.get("h", 0.0)), 6),
-            "type": "text" if r.get("type") == "text" else "obj",
-            "text": str(r.get("text", "") or ""),
-            "desc": str(r.get("desc", "") or ""),
-            "palette": list(r.get("palette") or []),
-        }
-        for r in incoming_regions
-    ]
+    canonical_incoming = [{
+        "x": round(float(r.get("x", 0.0)), 6),
+        "y": round(float(r.get("y", 0.0)), 6),
+        "w": round(float(r.get("w", 0.0)), 6),
+        "h": round(float(r.get("h", 0.0)), 6),
+        "type": "text" if r.get("type") == "text" else "obj",
+        "text": str(r.get("text", "") or ""),
+        "desc": str(r.get("desc", "") or ""),
+        "palette": list(r.get("palette") or []),
+    } for r in incoming_regions]
 
     editor_regions, last_incoming = parse_bounding_box_editor_data(box_data, w_px, h_px)
-    canonical_last = [
-        {
-            "x": round(float(r.get("x", 0.0)), 6),
-            "y": round(float(r.get("y", 0.0)), 6),
-            "w": round(float(r.get("w", 0.0)), 6),
-            "h": round(float(r.get("h", 0.0)), 6),
-            "type": "text" if r.get("type") == "text" else "obj",
-            "text": str(r.get("text", "") or ""),
-            "desc": str(r.get("desc", "") or ""),
-            "palette": list(r.get("palette") or []),
-        }
-        for r in (last_incoming or [])
-    ]
+    canonical_last = [{
+        "x": round(float(r.get("x", 0.0)), 6),
+        "y": round(float(r.get("y", 0.0)), 6),
+        "w": round(float(r.get("w", 0.0)), 6),
+        "h": round(float(r.get("h", 0.0)), 6),
+        "type": "text" if r.get("type") == "text" else "obj",
+        "text": str(r.get("text", "") or ""),
+        "desc": str(r.get("desc", "") or ""),
+        "palette": list(r.get("palette") or []),
+    } for r in (last_incoming or [])]
 
     upstream_changed = bool(canonical_incoming) and canonical_incoming != canonical_last
     if upstream_changed or (canonical_incoming and not editor_regions):
-        active_regions = [
-            {**region, "included": True, "locked": False}
-            for region in incoming_regions
-        ]
+        active_regions = [{**region, "included": True, "locked": False} for region in incoming_regions]
     else:
-        active_regions = [
-            region for region in editor_regions if region.get("included", True)
-        ]
+        active_regions = [region for region in editor_regions if region.get("included", True)]
 
     preview_regions = []
     for index, region in enumerate(active_regions):
@@ -1194,5 +1109,5 @@ def execute_create_bounding_boxes(
         pixel_bboxes,
         elements,
         moss_prompt,
-        ui={"uc_bounding_boxes_editor": (ui_payload,)},
+        ui={"uc_bounding_boxes_editor": (ui_payload, )},
     )

@@ -8,7 +8,6 @@ import pytest
 import torch
 from PIL import Image
 
-
 CUSTOM_NODE_ROOT = pathlib.Path(__file__).parents[1]
 PACKAGE_NAME = "utils_collection_composite_test"
 package = types.ModuleType(PACKAGE_NAME)
@@ -20,17 +19,10 @@ from comfy.cli_args import args as cli_args
 prior_cpu = cli_args.cpu
 cli_args.cpu = True
 try:
-    from utils_collection_composite_test.helpers import (
-        background_replace_helpers,
-        composite_helpers,
-        foreground_content_helpers,
-        image_helpers,
-        staged_compositor_helpers,
-        staged_face_helpers,
-    )
-    from utils_collection_composite_test.nodes import composite_nodes, image_nodes
     from utils_collection_composite_test import model_assets
+    from utils_collection_composite_test.helpers import background_replace_helpers, composite_helpers, foreground_content_helpers, image_helpers, staged_compositor_helpers, staged_face_helpers
     from utils_collection_composite_test.helpers.helper_functions import resize_nchw
+    from utils_collection_composite_test.nodes import composite_nodes, image_nodes
 finally:
     cli_args.cpu = prior_cpu
 
@@ -38,40 +30,36 @@ finally:
 def _paint_test_stage():
     return {
         "version": 1,
-        "layers": [
-            {
-                "socket": "foreground_0",
-                "image": torch.tensor([[[[1.0, 0.0, 0.0]]]]).expand(1, 4, 4, 3),
-                "mask": torch.ones(1, 4, 4),
-                "uses_embedded_alpha": True,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0",
+            "image": torch.tensor([[[[1.0, 0.0, 0.0]]]]).expand(1, 4, 4, 3),
+            "mask": torch.ones(1, 4, 4),
+            "uses_embedded_alpha": True,
+        }],
     }
 
 
 def _paint_placement(order, included=True):
-    return json.dumps(
-        {
-            "version": 3,
-            "workspace_padding": 0,
-            "layer_order": order,
-            "layers": {
-                "foreground_0": {
-                    "scale": 1,
-                    "center_x": 0.5,
-                    "center_y": 0.5,
-                }
+    return json.dumps({
+        "version": 3,
+        "workspace_padding": 0,
+        "layer_order": order,
+        "layers": {
+            "foreground_0": {
+                "scale": 1,
+                "center_x": 0.5,
+                "center_y": 0.5,
+            }
+        },
+        "paint_layer": {
+            "included": included,
+            "asset": {
+                "filename": "paint.png",
+                "subfolder": "clipspace",
+                "type": "input",
             },
-            "paint_layer": {
-                "included": included,
-                "asset": {
-                    "filename": "paint.png",
-                    "subfolder": "clipspace",
-                    "type": "input",
-                },
-            },
-        }
-    )
+        },
+    })
 
 
 @pytest.mark.parametrize("individual", [False, True])
@@ -93,10 +81,7 @@ def test_foreground_annotations_fill_transparency_keep_indices_and_leave_stage_u
     original_mask = stage["layers"][0]["mask"].clone()
     data = json.loads(_paint_placement([socket]))
     data["layers"] = {socket: data["layers"]["foreground_0"]}
-    data["foreground_content"] = {socket: {
-        kind: {"visible": True, "asset": {"filename": f"{kind}.png", "subfolder": "", "type": "input"}}
-        for kind in ("brush", "text")
-    }}
+    data["foreground_content"] = {socket: {kind: {"visible": True, "asset": {"filename": f"{kind}.png", "subfolder": "", "type": "input"}} for kind in ("brush", "text")}}
     render = staged_compositor_helpers._composite_staged_individual_foregrounds if individual else staged_compositor_helpers._composite_staged_foregrounds
     result = render(torch.zeros(1, 4, 4, 3), stage, json.dumps(data), 0)
     expected = torch.tensor([0.0, 128 / 255, 127 / 255])
@@ -116,7 +101,9 @@ def test_foreground_annotations_fill_transparency_keep_indices_and_leave_stage_u
 
 
 @pytest.mark.parametrize("flip_h,flip_v,rotation,target", [
-    (True, False, 0, (0, 3)), (False, True, 0, (3, 0)), (False, False, 180, (3, 3)),
+    (True, False, 0, (0, 3)),
+    (False, True, 0, (3, 0)),
+    (False, False, 180, (3, 3)),
 ])
 def test_foreground_annotations_follow_transform_after_restaging(tmp_path, monkeypatch, flip_h, flip_v, rotation, target):
     monkeypatch.setattr(foreground_content_helpers.folder_paths, "get_input_directory", lambda: str(tmp_path))
@@ -129,9 +116,17 @@ def test_foreground_annotations_follow_transform_after_restaging(tmp_path, monke
     stage["layers"][0]["flip_vertical"] = flip_v
     data = json.loads(_paint_placement(["foreground_0"]))
     data["layers"]["foreground_0"].update(flip_horizontal=flip_h, flip_vertical=flip_v, rotation=rotation)
-    data["foreground_content"] = {"foreground_0": {"brush": {
-        "asset": {"filename": "brush.png", "subfolder": "", "type": "input"},
-    }}}
+    data["foreground_content"] = {
+        "foreground_0": {
+            "brush": {
+                "asset": {
+                    "filename": "brush.png",
+                    "subfolder": "",
+                    "type": "input"
+                },
+            }
+        }
+    }
     result = staged_compositor_helpers._composite_staged_foregrounds(torch.zeros(1, 4, 4, 3), stage, json.dumps(data), 0)
     torch.testing.assert_close(result.result[0][(0, *target)], torch.tensor([0.0, 0.0, 1.0]), atol=1e-6, rtol=0)
 
@@ -159,10 +154,19 @@ def test_object_eraser_reduces_original_alpha_without_erasing_text_or_mutating_s
     asset = lambda name: {"filename": name, "subfolder": "", "type": "input"}
     data = json.loads(_paint_placement(["foreground_0"]))
     data["layers"]["foreground_0"]["flip_horizontal"] = flipped
-    data["foreground_content"] = {"foreground_0": {
-        "brush": {"visible": True}, "object_erase": {"asset": asset("erase.png")},
-        "text": {"asset": asset("text.png")},
-    }}
+    data["foreground_content"] = {
+        "foreground_0": {
+            "brush": {
+                "visible": True
+            },
+            "object_erase": {
+                "asset": asset("erase.png")
+            },
+            "text": {
+                "asset": asset("text.png")
+            },
+        }
+    }
     stage = _paint_test_stage()
     render = staged_compositor_helpers._composite_staged_individual_foregrounds if individual else staged_compositor_helpers._composite_staged_foregrounds
     result = render(torch.zeros(1, 4, 4, 3), stage, json.dumps(data), 0)
@@ -183,9 +187,7 @@ def test_resize_mask_preserves_asymmetric_orientation():
     mask = torch.zeros(1, 2, 3)
     mask[0, 0, 0] = 1.0
 
-    output = composite_nodes.UC_ResizeMask.execute(
-        mask, 6, 4, False, "nearest-exact", "disabled"
-    )
+    output = composite_nodes.UC_ResizeMask.execute(mask, 6, 4, False, "nearest-exact", "disabled")
     resized, width, height = output.result
 
     assert (width, height) == (6, 4)
@@ -200,12 +202,8 @@ def test_image_and_mask_resize_uses_target_and_optional_overrides():
     mask = image[..., 0]
     target = torch.zeros(1, 8, 10, 3)
 
-    target_sized = composite_nodes.UC_ImageAndMaskResize.execute(
-        image, mask, target, "nearest-exact", "disabled", 0
-    )
-    width_overridden = composite_nodes.UC_ImageAndMaskResize.execute(
-        image, mask, target, "nearest-exact", "disabled", 0, width=6
-    )
+    target_sized = composite_nodes.UC_ImageAndMaskResize.execute(image, mask, target, "nearest-exact", "disabled", 0)
+    width_overridden = composite_nodes.UC_ImageAndMaskResize.execute(image, mask, target, "nearest-exact", "disabled", 0, width=6)
 
     assert target_sized.result[0].shape == (1, 8, 10, 3)
     assert target_sized.result[1].shape == (1, 8, 10)
@@ -216,9 +214,7 @@ def test_image_and_mask_resize_uses_target_and_optional_overrides():
 
 
 def test_fp32_resize_bypasses_equal_dimensions_and_lanczos_does_not_quantize():
-    image = torch.linspace(0.0003, 0.9991, 8 * 10 * 3, dtype=torch.float32).reshape(
-        1, 3, 8, 10
-    )
+    image = torch.linspace(0.0003, 0.9991, 8 * 10 * 3, dtype=torch.float32).reshape(1, 3, 8, 10)
 
     unchanged = resize_nchw(image, 10, 8, "lanczos")
     reduced = resize_nchw(image, 5, 4, "lanczos")
@@ -232,12 +228,8 @@ def test_exact_size_crop_merge_and_image_mask_resize_are_bit_exact():
     image = torch.rand(1, 8, 10, 3)
     mask = torch.rand(1, 8, 10)
 
-    merged = composite_nodes.UC_ImageCropMerge.execute(
-        image, torch.zeros_like(image), 0, 0, 10, 8, "lanczos"
-    ).result[0]
-    resized_image, resized_mask = composite_nodes.UC_ImageAndMaskResize.execute(
-        image, mask, image, "lanczos", "disabled", 0
-    ).result
+    merged = composite_nodes.UC_ImageCropMerge.execute(image, torch.zeros_like(image), 0, 0, 10, 8, "lanczos").result[0]
+    resized_image, resized_mask = composite_nodes.UC_ImageAndMaskResize.execute(image, mask, image, "lanczos", "disabled", 0).result
 
     assert torch.equal(merged, image)
     assert torch.equal(resized_image, image)
@@ -268,7 +260,16 @@ def test_image_pad_target_directional_slack():
 
     # 1. Centered default (all 0)
     padded_center, mask_center = image_nodes.UC_ImagePad.execute(
-        image, 0, 0, 0, 0, 0, "0, 0, 0", "color", target_width=100, target_height=100,
+        image,
+        0,
+        0,
+        0,
+        0,
+        0,
+        "0, 0, 0",
+        "color",
+        target_width=100,
+        target_height=100,
     ).result
     assert padded_center.shape == (1, 100, 100, 3)
     assert mask_center[:, :25, :].sum() == 25 * 100
@@ -277,7 +278,16 @@ def test_image_pad_target_directional_slack():
 
     # 2. Down = 1 (pad only bottom)
     padded_down, mask_down = image_nodes.UC_ImagePad.execute(
-        image, 0, 0, 0, 1, 0, "0, 0, 0", "color", target_width=100, target_height=100,
+        image,
+        0,
+        0,
+        0,
+        1,
+        0,
+        "0, 0, 0",
+        "color",
+        target_width=100,
+        target_height=100,
     ).result
     assert padded_down.shape == (1, 100, 100, 3)
     assert mask_down[:, :50, :].sum() == 0.0
@@ -285,7 +295,16 @@ def test_image_pad_target_directional_slack():
 
     # 3. Top = 1 (pad only top)
     padded_top, mask_top = image_nodes.UC_ImagePad.execute(
-        image, 0, 0, 1, 0, 0, "0, 0, 0", "color", target_width=100, target_height=100,
+        image,
+        0,
+        0,
+        1,
+        0,
+        0,
+        "0, 0, 0",
+        "color",
+        target_width=100,
+        target_height=100,
     ).result
     assert padded_top.shape == (1, 100, 100, 3)
     assert mask_top[:, :50, :].sum() == 50 * 100
@@ -297,7 +316,16 @@ def test_image_pad_target_extra_padding_weighted():
 
     # 1. Extra padding 32 with all directions 0: expands only height axis
     padded_all0, mask_all0 = image_nodes.UC_ImagePad.execute(
-        image, 0, 0, 0, 0, 32, "0, 0, 0", "color", target_width=100, target_height=100,
+        image,
+        0,
+        0,
+        0,
+        0,
+        32,
+        "0, 0, 0",
+        "color",
+        target_width=100,
+        target_height=100,
     ).result
     # base slack h = 50 (25 top, 25 bottom), extra 32 top, extra 32 bottom -> total height = 50 + 25*2 + 32*2 = 164
     assert padded_all0.shape == (1, 164, 100, 3)
@@ -305,7 +333,16 @@ def test_image_pad_target_extra_padding_weighted():
 
     # 2. Down = 1, extra padding 32: only down receives extra 32
     padded_d1, mask_d1 = image_nodes.UC_ImagePad.execute(
-        image, 0, 0, 0, 1, 32, "0, 0, 0", "color", target_width=100, target_height=100,
+        image,
+        0,
+        0,
+        0,
+        1,
+        32,
+        "0, 0, 0",
+        "color",
+        target_width=100,
+        target_height=100,
     ).result
     # base top=0, base bottom=50, extra bottom=32 -> total height = 50 + 50 + 32 = 132, width=100
     assert padded_d1.shape == (1, 132, 100, 3)
@@ -314,7 +351,16 @@ def test_image_pad_target_extra_padding_weighted():
 
     # 3. Down = 1, Left = 1, Right = 1, extra padding 32
     padded_d1_lr1, mask_d1_lr1 = image_nodes.UC_ImagePad.execute(
-        image, 1, 1, 0, 1, 32, "0, 0, 0", "color", target_width=100, target_height=100,
+        image,
+        1,
+        1,
+        0,
+        1,
+        32,
+        "0, 0, 0",
+        "color",
+        target_width=100,
+        target_height=100,
     ).result
     # extra: down=32, left=32, right=32 -> total width = 100 + 64 = 164, total height = 50 + 50 + 32 = 132
     assert padded_d1_lr1.shape == (1, 132, 164, 3)
@@ -322,7 +368,16 @@ def test_image_pad_target_extra_padding_weighted():
 
     # 4. Down = 1, Left = 2, Right = 2, extra padding 32
     padded_d1_lr2, mask_d1_lr2 = image_nodes.UC_ImagePad.execute(
-        image, 2, 2, 0, 1, 32, "0, 0, 0", "color", target_width=100, target_height=100,
+        image,
+        2,
+        2,
+        0,
+        1,
+        32,
+        "0, 0, 0",
+        "color",
+        target_width=100,
+        target_height=100,
     ).result
     # extra: down = round(32 * 1/2) = 16, left = 32, right = 32
     # total width = 100 + 64 = 164, total height = 50 + 50 + 16 = 116
@@ -340,10 +395,8 @@ def test_crop_by_mask_uses_batch_union_and_rejects_empty_masks():
 
     assert output.result[0].shape[0] == 2
     cropped_mask, crop_x, crop_y = output.result[1:4]
-    assert cropped_mask[0, 4 - crop_y : 6 - crop_y, 4 - crop_x : 6 - crop_x].sum() == 4
-    assert (
-        cropped_mask[1, 24 - crop_y : 26 - crop_y, 24 - crop_x : 26 - crop_x].sum() == 4
-    )
+    assert cropped_mask[0, 4 - crop_y:6 - crop_y, 4 - crop_x:6 - crop_x].sum() == 4
+    assert (cropped_mask[1, 24 - crop_y:26 - crop_y, 24 - crop_x:26 - crop_x].sum() == 4)
     with pytest.raises(ValueError, match="Mask is empty"):
         composite_nodes.UC_CropByMask.execute(image[:1], torch.zeros(1, 32, 32), 0)
 
@@ -359,9 +412,7 @@ def test_crop_by_mask_exposes_dimension_multiple_without_resizing():
     assert (width, height) == (16, 16)
     assert cropped_image.shape == (1, 16, 16, 3)
     assert cropped_mask.shape == (1, 16, 16)
-    assert torch.equal(
-        cropped_image, image[:, crop_y : crop_y + height, crop_x : crop_x + width]
-    )
+    assert torch.equal(cropped_image, image[:, crop_y:crop_y + height, crop_x:crop_x + width])
     assert cropped_mask.sum() == 81
 
 
@@ -435,9 +486,7 @@ def test_crop_merge_supports_mask_and_singleton_broadcast():
     mask = torch.zeros(1, 4, 4)
     mask[:, :, :2] = 1.0
 
-    output = composite_nodes.UC_ImageCropMerge.execute(
-        crop, original, 2, 2, 4, 4, "nearest-exact", mask
-    ).result[0]
+    output = composite_nodes.UC_ImageCropMerge.execute(crop, original, 2, 2, 4, 4, "nearest-exact", mask).result[0]
 
     assert torch.equal(output[:, 2:6, 2:4], torch.ones(2, 4, 2, 3))
     assert output[:, 2:6, 4:6].sum() == 0
@@ -464,6 +513,7 @@ def test_mask_expansion_and_feather_support_contraction():
 
 
 class _QueuedBackgroundModel:
+
     def __init__(self, masks):
         self.masks = list(masks)
         self.colors = []
@@ -488,9 +538,7 @@ def _replace_background(model, background, foregrounds, **overrides):
         "workspace_padding": 0.0,
     }
     options.update(overrides)
-    return composite_nodes.UC_UnifiedBackgroundReplace.execute(
-        model, background, foregrounds, **options
-    ).result
+    return composite_nodes.UC_UnifiedBackgroundReplace.execute(model, background, foregrounds, **options).result
 
 
 def test_unified_background_flattens_inputs_and_centers_foreground_bounds():
@@ -511,7 +559,10 @@ def test_unified_background_flattens_inputs_and_centers_foreground_bounds():
     images, masks = _replace_background(
         model,
         background,
-        {"foreground_10": second, "foreground_2": first},
+        {
+            "foreground_10": second,
+            "foreground_2": first
+        },
     )
 
     assert images.shape == (3, 100, 160, 3)
@@ -573,9 +624,7 @@ def test_unified_background_keeps_strong_edge_subject_and_feathers_only_boundary
         ((100, 60), 1.0, (46, 100, 3, 57)),
     ],
 )
-def test_unified_background_shifts_along_background_long_axis(
-    background_shape, shift, expected_bounds
-):
+def test_unified_background_shifts_along_background_long_axis(background_shape, shift, expected_bounds):
     height, width = background_shape
     background = torch.zeros(1, height, width, 3)
     foreground = torch.ones(1, 8, 8, 3)
@@ -620,9 +669,7 @@ def test_unified_background_overscale_crops_to_canvas_perimeter():
         ((100, 60), 1.0, (23, 77, 6, 60)),
     ],
 )
-def test_unified_background_shifts_along_background_short_axis(
-    background_shape, shift, expected_bounds
-):
+def test_unified_background_shifts_along_background_short_axis(background_shape, shift, expected_bounds):
     height, width = background_shape
     background = torch.zeros(1, height, width, 3)
     foreground = torch.ones(1, 8, 8, 3)
@@ -659,28 +706,12 @@ def test_unified_background_square_canvas_uses_both_axis_shifts():
 
 def test_composite_auto_resize_selects_direction_appropriate_methods():
     assert composite_helpers._composite_resize_method("auto", 100, 80, 50, 40) == "area"
-    assert (
-        composite_helpers._composite_resize_method("auto", 50, 40, 100, 80) == "bicubic"
-    )
-    assert (
-        composite_helpers._composite_resize_method("auto", 100, 40, 50, 80) == "bicubic"
-    )
-    assert (
-        composite_helpers._composite_resize_method("auto", 100, 80, 50, 40, mask=True)
-        == "area"
-    )
-    assert (
-        composite_helpers._composite_resize_method("auto", 50, 40, 100, 80, mask=True)
-        == "bilinear"
-    )
-    assert (
-        composite_helpers._composite_resize_method("auto", 100, 40, 50, 80, mask=True)
-        == "bilinear"
-    )
-    assert (
-        composite_helpers._composite_resize_method("nearest-exact", 100, 80, 50, 40)
-        == "nearest-exact"
-    )
+    assert (composite_helpers._composite_resize_method("auto", 50, 40, 100, 80) == "bicubic")
+    assert (composite_helpers._composite_resize_method("auto", 100, 40, 50, 80) == "bicubic")
+    assert (composite_helpers._composite_resize_method("auto", 100, 80, 50, 40, mask=True) == "area")
+    assert (composite_helpers._composite_resize_method("auto", 50, 40, 100, 80, mask=True) == "bilinear")
+    assert (composite_helpers._composite_resize_method("auto", 100, 40, 50, 80, mask=True) == "bilinear")
+    assert (composite_helpers._composite_resize_method("nearest-exact", 100, 80, 50, 40) == "nearest-exact")
 
 
 def test_background_compositor_schemas_place_variable_foregrounds_after_static_controls():
@@ -689,9 +720,7 @@ def test_background_compositor_schemas_place_variable_foregrounds_after_static_c
         composite_nodes.UC_LayeredBackgroundComposite.define_schema(),
         composite_nodes.UC_StagedLayeredBackgroundComposite.define_schema(),
     ]
-    unified, layered, staged = (
-        [value.id for value in schema.inputs] for schema in schemas
-    )
+    unified, layered, staged = ([value.id for value in schema.inputs] for schema in schemas)
 
     assert unified[-1] == "foreground_images"
     assert unified[-4:-1] == [
@@ -732,30 +761,18 @@ def test_nonstaged_background_and_face_models_are_optional():
         composite_nodes.UC_UnifiedBackgroundReplace,
         composite_nodes.UC_LayeredBackgroundComposite,
     ):
-        model_input = next(
-            value
-            for value in node.define_schema().inputs
-            if value.id == "background_removal_model"
-        )
+        model_input = next(value for value in node.define_schema().inputs if value.id == "background_removal_model")
         assert model_input.optional is True
         assert model_input.display_name == "background_removal_model_opt"
 
-    face_inputs = {
-        value.id: value
-        for value in composite_nodes.UC_MediaPipeFaceComposite.define_schema().inputs
-    }
+    face_inputs = {value.id: value for value in composite_nodes.UC_MediaPipeFaceComposite.define_schema().inputs}
     assert face_inputs["face_detection_model"].optional is True
     assert face_inputs["face_detection_model"].display_name == "face_detection_model_opt"
     assert face_inputs["background_removal_model"].optional is True
-    assert (
-        face_inputs["background_removal_model"].display_name
-        == "background_removal_model_opt"
-    )
+    assert (face_inputs["background_removal_model"].display_name == "background_removal_model_opt")
 
 
-def test_background_model_resolver_uses_internal_birefnet_only_when_disconnected(
-    monkeypatch,
-):
+def test_background_model_resolver_uses_internal_birefnet_only_when_disconnected(monkeypatch, ):
     internal = object()
     external = object()
     requested = []
@@ -767,13 +784,11 @@ def test_background_model_resolver_uses_internal_birefnet_only_when_disconnected
 
     assert composite_helpers.resolve_background_removal_model(None) is internal
     assert composite_helpers.resolve_background_removal_model(external) is external
-    assert requested == ["birefnet"]
+    assert requested == ["birefnet_hr"]
 
 
 def test_nonstaged_compositors_resolve_disconnected_background_model(monkeypatch):
-    fallback = _QueuedBackgroundModel(
-        [torch.ones(1, 4, 4), torch.ones(1, 4, 4)]
-    )
+    fallback = _QueuedBackgroundModel([torch.ones(1, 4, 4), torch.ones(1, 4, 4)])
     requested = []
     monkeypatch.setattr(
         composite_nodes,
@@ -783,12 +798,8 @@ def test_nonstaged_compositors_resolve_disconnected_background_model(monkeypatch
     background = torch.zeros(1, 16, 16, 3)
     foreground = torch.ones(1, 4, 4, 3)
 
-    _replace_background(
-        None, background, {"foreground_0": foreground}, foreground_scale=0.5
-    )
-    _layered_composite(
-        None, background, {"foreground_0": foreground}
-    )
+    _replace_background(None, background, {"foreground_0": foreground}, foreground_scale=0.5)
+    _layered_composite(None, background, {"foreground_0": foreground})
 
     assert requested == [None, None]
 
@@ -833,18 +844,12 @@ def test_unified_background_validates_background_and_empty_masks():
     foreground = torch.ones(1, 8, 8, 3)
     model = _QueuedBackgroundModel([torch.zeros(1, 4, 4)])
     with pytest.raises(ValueError, match="exactly one background"):
-        _replace_background(
-            model, torch.zeros(2, 16, 16, 3), {"foreground_0": foreground}
-        )
+        _replace_background(model, torch.zeros(2, 16, 16, 3), {"foreground_0": foreground})
     with pytest.raises(ValueError, match="empty foreground mask for image 1"):
-        _replace_background(
-            model, torch.zeros(1, 16, 16, 3), {"foreground_0": foreground}
-        )
+        _replace_background(model, torch.zeros(1, 16, 16, 3), {"foreground_0": foreground})
 
 
-def _layered_composite(
-    model, background, foregrounds, placement_data=None, **overrides
-):
+def _layered_composite(model, background, foregrounds, placement_data=None, **overrides):
     options = {
         "placement_data": placement_data or '{"version":1,"layers":{}}',
         "mask_threshold": 0.5,
@@ -854,9 +859,7 @@ def _layered_composite(
         "feather_radius": 0,
     }
     options.update(overrides)
-    return composite_nodes.UC_LayeredBackgroundComposite.execute(
-        model, background, foregrounds, **options
-    )
+    return composite_nodes.UC_LayeredBackgroundComposite.execute(model, background, foregrounds, **options)
 
 
 def test_layered_background_composites_in_socket_order(monkeypatch):
@@ -875,7 +878,10 @@ def test_layered_background_composites_in_socket_order(monkeypatch):
     output = _layered_composite(
         model,
         background,
-        {"foreground_1": green, "foreground_0": red},
+        {
+            "foreground_1": green,
+            "foreground_0": red
+        },
         '{"version":1,"layers":{"foreground_0":{"scale":0.5},"foreground_1":{"scale":0.25}}}',
     )
     image, mask = output.result
@@ -886,10 +892,7 @@ def test_layered_background_composites_in_socket_order(monkeypatch):
     assert image[0, 5:15, 5:15, 0].sum().item() == pytest.approx(75)
     assert mask.sum() == 100
     metadata = output.ui["uc_layered_scene_editor"][0]
-    assert [
-        (layer["socket"], layer["crop_width"], layer["crop_height"])
-        for layer in metadata["layers"]
-    ] == [
+    assert [(layer["socket"], layer["crop_width"], layer["crop_height"]) for layer in metadata["layers"]] == [
         ("foreground_0", 4, 4),
         ("foreground_1", 4, 4),
     ]
@@ -901,15 +904,11 @@ def test_layered_background_uses_independent_landscape_positions(monkeypatch):
     left = torch.ones(1, 4, 4, 3)
     right = torch.ones(1, 4, 4, 3) * 0.5
     model = _QueuedBackgroundModel([torch.ones(1, 4, 4), torch.ones(1, 4, 4)])
-    placement = (
-        '{"version":1,"layers":{'
-        '"foreground_0":{"scale":0.5,"long_axis_shift":-1,"short_axis_shift":0},'
-        '"foreground_1":{"scale":0.5,"long_axis_shift":1,"short_axis_shift":0}}}'
-    )
+    placement = ('{"version":1,"layers":{'
+                 '"foreground_0":{"scale":0.5,"long_axis_shift":-1,"short_axis_shift":0},'
+                 '"foreground_1":{"scale":0.5,"long_axis_shift":1,"short_axis_shift":0}}}')
 
-    image, mask = _layered_composite(
-        model, background, {"foreground_0": left, "foreground_1": right}, placement
-    ).result
+    image, mask = _layered_composite(model, background, {"foreground_0": left, "foreground_1": right}, placement).result
 
     assert torch.allclose(image[0, 5:15, 0:10], torch.ones(10, 10, 3))
     assert torch.allclose(image[0, 5:15, 30:40], torch.full((10, 10, 3), 0.5))
@@ -920,15 +919,15 @@ def test_layered_version_two_centers_allow_partial_off_canvas_placement(monkeypa
     monkeypatch.setattr(composite_nodes, "_save_editor_preview", lambda *args: None)
     background = torch.zeros(1, 100, 100, 3)
     foreground = torch.ones(1, 8, 8, 3)
-    placement = (
-        '{"version":2,"workspace_padding":1,"layers":{'
-        '"foreground_0":{"scale":0.2,"center_x":0,"center_y":0.5}}}'
-    )
+    placement = ('{"version":2,"workspace_padding":1,"layers":{'
+                 '"foreground_0":{"scale":0.2,"center_x":0,"center_y":0.5}}}')
 
     image, mask = _layered_composite(
         _QueuedBackgroundModel([torch.ones(1, 8, 8)]),
         background,
-        {"foreground_0": foreground},
+        {
+            "foreground_0": foreground
+        },
         placement,
     ).result
 
@@ -945,14 +944,10 @@ def test_layered_background_uses_explicit_layer_order(monkeypatch):
     green = torch.zeros(1, 4, 4, 3)
     green[..., 1] = 1
     model = _QueuedBackgroundModel([torch.ones(1, 4, 4), torch.ones(1, 4, 4)])
-    placement = (
-        '{"version":1,"layer_order":["foreground_1","foreground_0"],"layers":{'
-        '"foreground_0":{"scale":0.5},"foreground_1":{"scale":0.5}}}'
-    )
+    placement = ('{"version":1,"layer_order":["foreground_1","foreground_0"],"layers":{'
+                 '"foreground_0":{"scale":0.5},"foreground_1":{"scale":0.5}}}')
 
-    image, _ = _layered_composite(
-        model, background, {"foreground_0": red, "foreground_1": green}, placement
-    ).result
+    image, _ = _layered_composite(model, background, {"foreground_0": red, "foreground_1": green}, placement).result
 
     assert torch.allclose(image[0, 5:15, 5:15, 0], torch.ones(10, 10))
     assert image[0, 5:15, 5:15, 1].sum().item() == pytest.approx(0, abs=1e-6)
@@ -963,9 +958,7 @@ def test_layered_background_rejects_batches_and_invalid_placements(monkeypatch):
     background = torch.zeros(1, 16, 16, 3)
     foreground = torch.ones(2, 4, 4, 3)
     with pytest.raises(ValueError, match="not a batch"):
-        _layered_composite(
-            _QueuedBackgroundModel([]), background, {"foreground_0": foreground}
-        )
+        _layered_composite(_QueuedBackgroundModel([]), background, {"foreground_0": foreground})
     with pytest.raises(ValueError, match="scale must be between"):
         _layered_composite(
             _QueuedBackgroundModel([]),
@@ -976,6 +969,7 @@ def test_layered_background_rejects_batches_and_invalid_placements(monkeypatch):
 
 
 def test_layered_background_preview_failure_does_not_change_result(monkeypatch):
+
     def fail_preview(*args):
         raise OSError("preview unavailable")
 
@@ -1033,9 +1027,7 @@ def test_staged_layered_composite_reuses_prepared_cutouts(monkeypatch):
     ("model_resolution", "configured_resolution"),
     [(12, 0), (16, 12)],
 )
-def test_staged_foreground_masks_use_model_resolution_and_preserve_source_crop(
-    monkeypatch, model_resolution, configured_resolution
-):
+def test_staged_foreground_masks_use_model_resolution_and_preserve_source_crop(monkeypatch, model_resolution, configured_resolution):
     foreground = torch.zeros(1, 300, 200, 3)
     foreground[:, 60:240, 40:160, 0] = 1
     model = _QueuedBackgroundModel([torch.ones(1, 12, 8)])
@@ -1053,8 +1045,7 @@ def test_staged_foreground_masks_use_model_resolution_and_preserve_source_crop(
     monkeypatch.setattr(
         staged_compositor_helpers.torch,
         "nonzero",
-        lambda value, *args, **kwargs: nonzero_shapes.append(tuple(value.shape))
-        or original_nonzero(value, *args, **kwargs),
+        lambda value, *args, **kwargs: nonzero_shapes.append(tuple(value.shape)) or original_nonzero(value, *args, **kwargs),
     )
     staged = staged_compositor_helpers._stage_layered_foregrounds(
         model,
@@ -1085,19 +1076,15 @@ def test_staged_editor_preview_is_bounded_without_changing_layer_geometry(monkey
     staged = {
         "version": 1,
         "mask_processing_resolution": 12,
-        "layers": [
-            {
-                "socket": "foreground_0",
-                "image": torch.ones(1, 30, 20, 3),
-                "mask": torch.ones(1, 30, 20),
-                "uses_embedded_alpha": False,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0",
+            "image": torch.ones(1, 30, 20, 3),
+            "mask": torch.ones(1, 30, 20),
+            "uses_embedded_alpha": False,
+        }],
     }
 
-    output = staged_compositor_helpers._preview_staged_foregrounds(
-        torch.zeros(1, 40, 40, 3), staged, 0
-    )
+    output = staged_compositor_helpers._preview_staged_foregrounds(torch.zeros(1, 40, 40, 3), staged, 0)
 
     assert saved_shapes == [(1, 12, 8, 4)]
     metadata = output.ui["uc_layered_scene_editor"][0]["layers"][0]
@@ -1105,9 +1092,7 @@ def test_staged_editor_preview_is_bounded_without_changing_layer_geometry(monkey
 
 
 def test_staged_compositor_uses_embedded_alpha_without_background_removal(monkeypatch):
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
     foreground = torch.zeros(1, 4, 5, 4)
     foreground[..., 0] = 0.75
     foreground[:, 1:3, 2:4, 3] = 0.5
@@ -1130,9 +1115,7 @@ def test_staged_compositor_uses_embedded_alpha_without_background_removal(monkey
 
 
 def test_staged_compositor_uses_threshold_only_for_embedded_alpha_bounds(monkeypatch):
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
     foreground = torch.zeros(1, 8, 10, 4)
     foreground[..., 0] = 0.75
     foreground[..., 3] = 1.0 / 255.0
@@ -1152,9 +1135,7 @@ def test_staged_compositor_uses_threshold_only_for_embedded_alpha_bounds(monkeyp
     assert len(model.masks) == 0
     assert layer["image"].shape == (1, 4, 5, 3)
     assert torch.allclose(layer["mask"], torch.full((1, 4, 5), 0.75))
-    preview = staged_compositor_helpers._preview_staged_foregrounds(
-        torch.zeros(1, 16, 16, 3), staged, 0
-    )
+    preview = staged_compositor_helpers._preview_staged_foregrounds(torch.zeros(1, 16, 16, 3), staged, 0)
     metadata = preview.ui["uc_layered_scene_editor"][0]["layers"][0]
     assert (metadata["crop_width"], metadata["crop_height"]) == (5, 4)
 
@@ -1181,15 +1162,11 @@ def test_staged_compositor_uses_full_frame_when_solid_rgb_removal_is_empty():
 
 
 def test_staged_layered_composite_tracks_and_applies_horizontal_flip(monkeypatch):
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
     foreground = torch.zeros(1, 2, 3, 3)
     foreground[:, :, 0, 0] = 1.0
     model = _QueuedBackgroundModel([torch.ones(1, 2, 3)])
-    flipped_placement = (
-        '{"version":2,"layers":{"foreground_0":{"flip_horizontal":true}}}'
-    )
+    flipped_placement = ('{"version":2,"layers":{"foreground_0":{"flip_horizontal":true}}}')
 
     staged = staged_compositor_helpers._stage_layered_foregrounds(
         model,
@@ -1209,15 +1186,11 @@ def test_staged_layered_composite_tracks_and_applies_horizontal_flip(monkeypatch
         '{"version":2,"layers":{"foreground_0":{"flip_horizontal":false}}}',
         0,
     )
-    assert (
-        output.ui["uc_layered_scene_editor"][0]["layers"][0]["flip_horizontal"] is True
-    )
+    assert (output.ui["uc_layered_scene_editor"][0]["layers"][0]["flip_horizontal"] is True)
 
 
 def test_staged_layered_composite_tracks_and_applies_vertical_flip(monkeypatch):
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
     foreground = torch.zeros(1, 3, 2, 3)
     foreground[:, 0, :, 0] = 1.0
     model = _QueuedBackgroundModel([torch.ones(1, 3, 2)])
@@ -1246,9 +1219,7 @@ def test_staged_layered_composite_tracks_and_applies_vertical_flip(monkeypatch):
 
 def test_staged_layered_composite_rejects_missing_stage():
     with pytest.raises(ValueError, match="missing or incompatible"):
-        staged_compositor_helpers._composite_staged_foregrounds(
-            torch.zeros(1, 20, 20, 3), None, '{"version":1,"layers":{}}', 0
-        )
+        staged_compositor_helpers._composite_staged_foregrounds(torch.zeros(1, 20, 20, 3), None, '{"version":1,"layers":{}}', 0)
 
 
 def test_paint_resize_uses_premultiplied_alpha_without_dark_fringe():
@@ -1273,14 +1244,10 @@ def test_paint_loader_requires_a_single_rgba_png(tmp_path, monkeypatch):
         "get_annotated_filepath",
         lambda annotated: str(path),
     )
-    paint = {
-        "asset": {"filename": "paint.png", "subfolder": "clipspace", "type": "input"}
-    }
+    paint = {"asset": {"filename": "paint.png", "subfolder": "clipspace", "type": "input"}}
 
     with pytest.raises(ValueError, match="preserve an RGBA channel"):
-        staged_compositor_helpers.load_staged_paint_rgba(
-            paint, 2, 2, torch.device("cpu"), torch.float32
-        )
+        staged_compositor_helpers.load_staged_paint_rgba(paint, 2, 2, torch.device("cpu"), torch.float32)
 
 
 @pytest.mark.parametrize(
@@ -1290,9 +1257,7 @@ def test_paint_loader_requires_a_single_rgba_png(tmp_path, monkeypatch):
         (["foreground_0", "__uc_paint__"], [0.0, 1.0, 0.0]),
     ],
 )
-def test_paint_composites_at_its_exact_layer_position(
-    monkeypatch, order, expected_pixel
-):
+def test_paint_composites_at_its_exact_layer_position(monkeypatch, order, expected_pixel):
     monkeypatch.setattr(staged_compositor_helpers, "_PAINT_LAYER_ENABLED", True)
     rgba = torch.zeros(1, 4, 4, 4)
     rgba[0, 1, 1] = torch.tensor([0.0, 1.0, 0.0, 1.0])
@@ -1387,14 +1352,10 @@ def test_staged_compositor_publishes_transparent_cutout_previews(monkeypatch):
         saved.append(image.clone())
         return {"filename": f"{prefix}.png"}
 
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", capture_preview
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", capture_preview)
     node = composite_nodes.UC_StagedLayeredBackgroundComposite
     node._staged_by_node.clear()
-    monkeypatch.setattr(
-        node, "hidden", types.SimpleNamespace(unique_id="preview-compositor")
-    )
+    monkeypatch.setattr(node, "hidden", types.SimpleNamespace(unique_id="preview-compositor"))
     foreground = torch.ones(1, 6, 8, 3)
     mask = torch.zeros(1, 6, 8)
     mask[:, 1:5, 3] = 1
@@ -1428,14 +1389,12 @@ def test_staged_compositor_uses_connected_background_options(monkeypatch):
     captured = {}
     staged = {
         "version": 1,
-        "layers": [
-            {
-                "socket": "foreground_0",
-                "image": torch.ones(1, 2, 2, 3),
-                "mask": torch.ones(1, 2, 2),
-                "uses_embedded_alpha": False,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0",
+            "image": torch.ones(1, 2, 2, 3),
+            "mask": torch.ones(1, 2, 2),
+            "uses_embedded_alpha": False,
+        }],
     }
 
     def capture_stage(
@@ -1462,9 +1421,7 @@ def test_staged_compositor_uses_connected_background_options(monkeypatch):
 
     sentinel = object()
 
-    def capture_preview(
-        background, preview_stage, feather, placement, image_resize, mask_resize
-    ):
+    def capture_preview(background, preview_stage, feather, placement, image_resize, mask_resize):
         captured["preview"] = (
             preview_stage,
             feather,
@@ -1525,21 +1482,11 @@ def test_staged_compositor_uses_connected_background_options(monkeypatch):
 def test_staged_compositor_automatically_reuses_and_refreshes_its_stage(monkeypatch):
     node = composite_nodes.UC_StagedLayeredBackgroundComposite
     schema = node.define_schema()
-    model_input = next(
-        value for value in schema.inputs if value.id == "background_removal_model"
-    )
-    options_input = next(
-        value for value in schema.inputs if value.id == "background_options"
-    )
-    foreground_input = next(
-        value for value in schema.inputs if value.id == "foreground_images"
-    )
-    execution_input = next(
-        value for value in schema.inputs if value.id == "execution_mode"
-    )
-    selector_input = next(
-        value for value in schema.inputs if value.id == "background_removal_model_name"
-    )
+    model_input = next(value for value in schema.inputs if value.id == "background_removal_model")
+    options_input = next(value for value in schema.inputs if value.id == "background_options")
+    foreground_input = next(value for value in schema.inputs if value.id == "foreground_images")
+    execution_input = next(value for value in schema.inputs if value.id == "execution_mode")
+    selector_input = next(value for value in schema.inputs if value.id == "background_removal_model_name")
     assert schema.is_output_node is True
     assert schema.display_name == "Staged Background Composite"
     assert "Automatically rebuilds retained cutouts" in schema.description
@@ -1551,14 +1498,12 @@ def test_staged_compositor_automatically_reuses_and_refreshes_its_stage(monkeypa
     assert model_input.display_name == "background_removal_model_opt"
     assert options_input.optional is True
     assert options_input.display_name == "Background Options"
-    assert selector_input.options == ["birefnet", "lucida"]
-    assert selector_input.default == "birefnet"
+    assert selector_input.options == ["birefnet_hr", "birefnet", "lucida"]
+    assert selector_input.default == "birefnet_hr"
     assert foreground_input.template.input.lazy is True
     node._staged_by_node.clear()
     monkeypatch.setattr(node, "hidden", types.SimpleNamespace(unique_id="compositor-a"))
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
     background = torch.zeros(1, 20, 20, 3)
 
     model = _QueuedBackgroundModel([torch.ones(1, 4, 4)])
@@ -1569,29 +1514,15 @@ def test_staged_compositor_automatically_reuses_and_refreshes_its_stage(monkeypa
         "gap_fill_radius": 0,
         "feather_radius": 0,
     }
-    assert node.check_lazy_status(
-        "run_staging", foreground_images={"foreground_0": (None, "foreground_0")}
-    ) == ["foreground_0"]
-    assert node.check_lazy_status(
-        "run_staging", None, {"foreground_0": (None, "foreground_0")}
-    ) == ["background_removal_model", "foreground_0"]
-    assert (
-        node.check_lazy_status(
-            "full_run",
-            model,
-            {"foreground_0": (foregrounds["foreground_0"], "foreground_0")},
-        )
-        == []
-    )
-    assert (
-        node.check_lazy_status(
-            "run_staged", None, {"foreground_0": (None, "foreground_0")}
-        )
-        == ["background_removal_model", "foreground_0"]
-    )
-    model = _QueuedBackgroundModel(
-        [torch.ones(1, 4, 4), torch.ones(1, 4, 4)]
-    )
+    assert node.check_lazy_status("run_staging", foreground_images={"foreground_0": (None, "foreground_0")}) == ["foreground_0"]
+    assert node.check_lazy_status("run_staging", None, {"foreground_0": (None, "foreground_0")}) == ["background_removal_model", "foreground_0"]
+    assert (node.check_lazy_status(
+        "full_run",
+        model,
+        {"foreground_0": (foregrounds["foreground_0"], "foreground_0")},
+    ) == [])
+    assert (node.check_lazy_status("run_staged", None, {"foreground_0": (None, "foreground_0")}) == ["background_removal_model", "foreground_0"])
+    model = _QueuedBackgroundModel([torch.ones(1, 4, 4), torch.ones(1, 4, 4)])
     fresh = node.execute(
         background,
         foregrounds,
@@ -1657,26 +1588,22 @@ def test_staged_compositor_rebuilds_serialized_layout_after_cache_loss(monkeypat
     node = composite_nodes.UC_StagedLayeredBackgroundComposite
     node._staged_by_node.clear()
     monkeypatch.setattr(node, "hidden", types.SimpleNamespace(unique_id="restart"))
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
     background = torch.zeros(1, 20, 20, 3)
     foreground = torch.ones(1, 4, 8, 3)
-    placement = json.dumps(
-        {
-            "version": 3,
-            "layer_order": ["foreground_0"],
-            "layers": {
-                "foreground_0": {
-                    "scale": 0.35,
-                    "center_x": 0.7,
-                    "center_y": 0.3,
-                    "rotation": 90,
-                    "corners": [[-1, -1], [1, -1], [1, 1], [-1, 1]],
-                }
-            },
-        }
-    )
+    placement = json.dumps({
+        "version": 3,
+        "layer_order": ["foreground_0"],
+        "layers": {
+            "foreground_0": {
+                "scale": 0.35,
+                "center_x": 0.7,
+                "center_y": 0.3,
+                "rotation": 90,
+                "corners": [[-1, -1], [1, -1], [1, 1], [-1, 1]],
+            }
+        },
+    })
     options = {
         "border_cleanup_width": 0,
         "artifact_cleanup_radius": 0,
@@ -1708,14 +1635,13 @@ def test_staged_compositor_rebuilds_serialized_layout_after_cache_loss(monkeypat
     assert torch.equal(first.result[3], rebuilt.result[3])
 
 
-def test_internal_background_removal_loader_selects_exact_files_without_retention(
-    monkeypatch, tmp_path
-):
+def test_internal_background_removal_loader_selects_exact_files_without_retention(monkeypatch, tmp_path):
     from comfy import bg_removal_model
 
     loaded = []
 
     class DummyModel:
+
         def __init__(self):
             self.image_size = 256
             self.image_mean = [0.0, 0.0, 0.0]
@@ -1731,23 +1657,28 @@ def test_internal_background_removal_loader_selects_exact_files_without_retentio
 
     monkeypatch.setattr(
         composite_helpers,
-        "require_huggingface_model",
+        "download_huggingface_model",
         lambda category, filename, repo_id, repo_path: str(tmp_path / filename),
     )
     monkeypatch.setattr(bg_removal_model, "load", load)
+    birefnet_hr = composite_helpers._load_internal_background_removal_model("birefnet_hr")
     birefnet = composite_helpers._load_internal_background_removal_model("birefnet")
-    second_birefnet = composite_helpers._load_internal_background_removal_model(
-        "birefnet"
-    )
+    second_birefnet = composite_helpers._load_internal_background_removal_model("birefnet")
     lucida = composite_helpers._load_internal_background_removal_model("lucida")
 
     assert [pathlib.Path(path).name for path in loaded] == [
+        "birefnet_hr.safetensors",
         "birefnet.safetensors",
         "birefnet.safetensors",
         "lucida.safetensors",
     ]
     assert second_birefnet is not birefnet
-    assert birefnet.image_mean == [0.0, 0.0, 0.0]
+    assert birefnet_hr.image_size == 2048
+    assert birefnet_hr.image_mean == [0.485, 0.456, 0.406]
+    assert birefnet_hr.image_std == [0.229, 0.224, 0.225]
+    assert birefnet.image_size == 1024
+    assert birefnet.image_mean == [0.485, 0.456, 0.406]
+    assert birefnet.image_std == [0.229, 0.224, 0.225]
     assert lucida.image_size == 1024
     assert lucida.image_mean == [0.485, 0.456, 0.406]
     assert lucida.image_std == [0.229, 0.224, 0.225]
@@ -1757,14 +1688,10 @@ def test_internal_background_removal_loader_selects_exact_files_without_retentio
 def test_internal_background_removal_loader_reports_missing_model(monkeypatch):
     monkeypatch.setattr(
         composite_helpers,
-        "require_huggingface_model",
-        lambda *_args: (_ for _ in ()).throw(
-            ValueError(
-                "Required model lucida.safetensors was not found. Download it from "
-                "https://huggingface.co/Comfy-Org/BiRefNet/blob/main/"
-                "background_removal/lucida.safetensors"
-            )
-        ),
+        "download_huggingface_model",
+        lambda *_args: (_ for _ in ()).throw(ValueError("Required model lucida.safetensors was not found. Download it from "
+                                                        "https://huggingface.co/Comfy-Org/BiRefNet/blob/main/"
+                                                        "background_removal/lucida.safetensors")),
     )
 
     with pytest.raises(
@@ -1774,9 +1701,7 @@ def test_internal_background_removal_loader_reports_missing_model(monkeypatch):
         composite_helpers._load_internal_background_removal_model("lucida")
 
 
-def test_internal_face_loader_constructs_each_model_without_retention(
-    monkeypatch, tmp_path
-):
+def test_internal_face_loader_constructs_each_model_without_retention(monkeypatch, tmp_path):
     import comfy.utils
     from comfy_extras import nodes_mediapipe
 
@@ -1786,7 +1711,7 @@ def test_internal_face_loader_constructs_each_model_without_retention(
 
     monkeypatch.setattr(
         staged_face_helpers,
-        "require_huggingface_model",
+        "download_huggingface_model",
         lambda *_args: str(path),
     )
     monkeypatch.setattr(
@@ -1809,9 +1734,7 @@ def test_internal_face_loader_constructs_each_model_without_retention(
     assert constructed == [{}, {}]
 
 
-def test_required_huggingface_model_reports_url_and_registered_locations(
-    monkeypatch, tmp_path
-):
+def test_required_huggingface_model_reports_url_and_registered_locations(monkeypatch, tmp_path):
     import folder_paths
 
     first = tmp_path / "custom-removal-location"
@@ -1837,10 +1760,8 @@ def test_required_huggingface_model_reports_url_and_registered_locations(
         )
 
     message = str(raised.value)
-    assert (
-        "https://huggingface.co/Comfy-Org/BiRefNet/blob/main/"
-        "background_removal/birefnet.safetensors"
-    ) in message
+    assert ("https://huggingface.co/Comfy-Org/BiRefNet/blob/main/"
+            "background_removal/birefnet.safetensors") in message
     assert str(first / "birefnet.safetensors") in message
     assert str(second / "birefnet.safetensors") in message
 
@@ -1851,9 +1772,7 @@ def test_required_huggingface_model_returns_registered_file(monkeypatch, tmp_pat
     existing = tmp_path / "detection" / "mediapipe_face_fp32.safetensors"
     existing.parent.mkdir()
     existing.write_bytes(b"present")
-    monkeypatch.setattr(
-        folder_paths, "get_full_path_or_raise", lambda *_args: str(existing)
-    )
+    monkeypatch.setattr(folder_paths, "get_full_path_or_raise", lambda *_args: str(existing))
 
     result = model_assets.require_huggingface_model(
         "detection",
@@ -1865,30 +1784,30 @@ def test_required_huggingface_model_returns_registered_file(monkeypatch, tmp_pat
     assert result == str(existing)
 
 
-def test_staged_compositor_preserves_exact_size_non_overlapping_foregrounds(
-    monkeypatch,
-):
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+def test_staged_compositor_preserves_exact_size_non_overlapping_foregrounds(monkeypatch, ):
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
     first = torch.rand(1, 8, 8, 3)
     second = torch.rand(1, 8, 8, 3)
     staged = {
         "version": 1,
         "layers": [
-            {"socket": "foreground_0", "image": first, "mask": torch.ones(1, 8, 8)},
-            {"socket": "foreground_1", "image": second, "mask": torch.ones(1, 8, 8)},
+            {
+                "socket": "foreground_0",
+                "image": first,
+                "mask": torch.ones(1, 8, 8)
+            },
+            {
+                "socket": "foreground_1",
+                "image": second,
+                "mask": torch.ones(1, 8, 8)
+            },
         ],
     }
-    placement = (
-        '{"version":2,"workspace_padding":0,"layers":{'
-        '"foreground_0":{"scale":0.5,"center_x":0.125,"center_y":0.5},'
-        '"foreground_1":{"scale":0.5,"center_x":0.875,"center_y":0.5}}}'
-    )
+    placement = ('{"version":2,"workspace_padding":0,"layers":{'
+                 '"foreground_0":{"scale":0.5,"center_x":0.125,"center_y":0.5},'
+                 '"foreground_1":{"scale":0.5,"center_x":0.875,"center_y":0.5}}}')
 
-    image, _ = staged_compositor_helpers._composite_staged_foregrounds(
-        torch.zeros(1, 16, 32, 3), staged, placement, 0
-    ).result[:2]
+    image, _ = staged_compositor_helpers._composite_staged_foregrounds(torch.zeros(1, 16, 32, 3), staged, placement, 0).result[:2]
 
     assert torch.equal(image[:, 4:12, 0:8], first)
     assert torch.equal(image[:, 4:12, 24:32], second)
@@ -1900,12 +1819,8 @@ def test_tensor_blending_preserves_fp32_and_noop_pixels():
     source = torch.rand(1, 12, 14, 3)
     zero_mask = torch.zeros(1, 12, 14)
 
-    masked = image_nodes.UC_ImageBlendByMask.execute(
-        destination, source, "overlay", 1.0, False, zero_mask
-    ).result[0]
-    blended = image_nodes.UC_ImageBlendByMask.execute(
-        destination, source, "multiply", 0.37, False, None
-    ).result[0]
+    masked = image_nodes.UC_ImageBlendByMask.execute(destination, source, "overlay", 1.0, False, zero_mask).result[0]
+    blended = image_nodes.UC_ImageBlendByMask.execute(destination, source, "multiply", 0.37, False, None).result[0]
 
     assert torch.equal(masked, destination)
     assert ((blended * 255.0) - (blended * 255.0).round()).abs().max() > 1e-4
@@ -1915,9 +1830,7 @@ def test_property_match_zero_weight_is_bit_exact():
     original = torch.rand(1, 10, 12, 3)
     generated = torch.rand(1, 10, 12, 3)
 
-    result = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        original, generated, 0.0, 1.0, 1.0, 0.5
-    ).result[0]
+    result = image_nodes.UC_ImageMatchPropertiesNode.execute(original, generated, 0.0, 1.0, 1.0, 0.5).result[0]
 
     assert torch.equal(result, generated)
 
@@ -1927,13 +1840,23 @@ def test_image_color_restore_uses_legacy_schema_and_transfer():
     assert schema.node_id == "UC_ImageColorRestore"
     assert schema.display_name == "Image Color Restore"
     assert [value.id for value in schema.inputs] == [
-        "original_image", "generated_image", "overall_weight", "color_weight",
-        "lighting_weight", "texture_preservation", "mask",
+        "original_image",
+        "generated_image",
+        "overall_weight",
+        "color_weight",
+        "lighting_weight",
+        "texture_preservation",
+        "mask",
     ]
     source = torch.full((1, 6, 8, 3), 0.8)
     generated = torch.full((1, 10, 5, 3), 0.2)
     restored = image_nodes.UC_ImageColorRestore.execute(
-        source, generated, 1.0, 1.0, 1.0, 0.5,
+        source,
+        generated,
+        1.0,
+        1.0,
+        1.0,
+        0.5,
     ).result[0]
     assert restored.shape == generated.shape
     assert restored.mean() > generated.mean()
@@ -1945,12 +1868,8 @@ def test_property_match_uses_global_statistics_without_spatial_correspondence():
     permutation = torch.randperm(target.shape[1] * target.shape[2])
     shuffled = target.reshape(1, -1, 3)[:, permutation].reshape_as(target)
 
-    matched = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, target, 1.0, 1.0, 1.0, 0.0
-    ).result[0]
-    shuffled_matched = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, shuffled, 1.0, 1.0, 1.0, 0.0
-    ).result[0]
+    matched = image_nodes.UC_ImageMatchPropertiesNode.execute(source, target, 1.0, 1.0, 1.0, 0.0).result[0]
+    shuffled_matched = image_nodes.UC_ImageMatchPropertiesNode.execute(source, shuffled, 1.0, 1.0, 1.0, 0.0).result[0]
     inverse = torch.argsort(permutation)
     restored = shuffled_matched.reshape(1, -1, 3)[:, inverse].reshape_as(target)
 
@@ -1963,8 +1882,14 @@ def test_property_match_transfers_global_lighting_between_different_sizes():
     target = torch.full((1, 11, 6, 3), 0.2)
 
     result = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, target, 1.0, 0.0, 1.0, 1.0,
-        saturation_weight=0.0, contrast_weight=0.0,
+        source,
+        target,
+        1.0,
+        0.0,
+        1.0,
+        1.0,
+        saturation_weight=0.0,
+        contrast_weight=0.0,
     ).result[0]
 
     assert result.shape == target.shape
@@ -1976,12 +1901,24 @@ def test_property_match_allows_lighting_strength_above_measured_match():
     target = torch.full((1, 11, 6, 3), 0.3)
 
     measured = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, target, 1.0, 0.0, 1.0, 1.0,
-        saturation_weight=0.0, contrast_weight=0.0,
+        source,
+        target,
+        1.0,
+        0.0,
+        1.0,
+        1.0,
+        saturation_weight=0.0,
+        contrast_weight=0.0,
     ).result[0]
     stronger = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, target, 1.0, 0.0, 2.0, 1.0,
-        saturation_weight=0.0, contrast_weight=0.0,
+        source,
+        target,
+        1.0,
+        0.0,
+        2.0,
+        1.0,
+        saturation_weight=0.0,
+        contrast_weight=0.0,
     ).result[0]
 
     assert stronger.mean() > measured.mean()
@@ -1992,7 +1929,12 @@ def test_property_match_constant_images_remain_finite():
     target = torch.full((1, 7, 5, 3), 0.35)
 
     result = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, target, 1.0, 1.0, 1.0, 0.5,
+        source,
+        target,
+        1.0,
+        1.0,
+        1.0,
+        0.5,
     ).result[0]
 
     assert torch.isfinite(result).all()
@@ -2004,7 +1946,12 @@ def test_property_match_ignores_removed_analysis_mask_inputs():
     stale_mask = torch.ones(1, 4, 4)
 
     result = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, target, 1.0, 1.0, 1.0, 0.5,
+        source,
+        target,
+        1.0,
+        1.0,
+        1.0,
+        0.5,
         source_analysis_mask=stale_mask,
         target_analysis_mask=stale_mask,
     ).result[0]
@@ -2035,9 +1982,7 @@ def test_property_match_finds_scaled_overlap_from_sharpened_detail():
     assert affine[0, 2] == pytest.approx(63.0, abs=5.0)
     assert affine[1, 2] == pytest.approx(47.0, abs=5.0)
 
-    result = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, target, 1.0, 1.0, 1.0, 0.5
-    ).result[0]
+    result = image_nodes.UC_ImageMatchPropertiesNode.execute(source, target, 1.0, 1.0, 1.0, 0.5).result[0]
     before = torch.mean(torch.abs(target[:, 47:172, 63:229] - scaled))
     after = torch.mean(torch.abs(result[:, 47:172, 63:229] - scaled))
     assert after < before * 0.9
@@ -2052,9 +1997,15 @@ def test_property_match_uses_generated_side_of_overlap_edge_for_brightness():
     outpaint_mask[:, 52:172, 68:218] = 0.0
 
     result = image_nodes.UC_ImageMatchPropertiesNode.execute(
-        source, target, 1.0, 0.0, 1.0, 1.0,
+        source,
+        target,
+        1.0,
+        0.0,
+        1.0,
+        1.0,
         mask=outpaint_mask,
-        saturation_weight=0.0, contrast_weight=0.0,
+        saturation_weight=0.0,
+        contrast_weight=0.0,
     ).result[0]
 
     assert result[:, :40].mean() < 0.6
@@ -2069,9 +2020,7 @@ def test_opencv_edits_preserve_unaffected_fp32_pixels():
     mask[:, 8:12, 8:12] = 1.0
 
     inward = image_nodes.UC_ImageInwardEdgeFill.execute(image, mask, 1, 0).result[0]
-    stretched = image_nodes.UC_ImageIterativeStretchFill.execute(
-        image, mask, "horizontal", 2, 0, 1, 0
-    ).result[0]
+    stretched = image_nodes.UC_ImageIterativeStretchFill.execute(image, mask, "horizontal", 2, 0, 1, 0).result[0]
 
     unaffected = mask == 0
     assert torch.equal(inward[unaffected], image[unaffected])
@@ -2114,18 +2063,14 @@ def test_target_warp_keeps_crop_border_fixed():
     source_points = np.array([[5, 5], [11, 5], [11, 11], [5, 11]], dtype=np.float32)
     target_points = source_points + np.array([2, 0], dtype=np.float32)
 
-    warped = background_replace_helpers._warp_target(
-        target, source_points, target_points, 1.0, 4
-    )
+    warped = background_replace_helpers._warp_target(target, source_points, target_points, 1.0, 4)
 
     assert torch.allclose(warped[0], target[0], atol=1e-4)
     assert torch.allclose(warped[-1], target[-1], atol=1e-4)
     assert torch.allclose(warped[:, 0], target[:, 0], atol=1e-4)
     assert torch.allclose(warped[:, -1], target[:, -1], atol=1e-4)
     assert not torch.allclose(warped[5:12, 5:12], target[5:12, 5:12])
-    for source_point, target_point in zip(
-        source_points.astype(int), target_points.astype(int)
-    ):
+    for source_point, target_point in zip(source_points.astype(int), target_points.astype(int)):
         expected = target[target_point[1], target_point[0]]
         actual = warped[source_point[1], source_point[0]]
         assert torch.allclose(actual, expected, atol=2e-3)
@@ -2136,9 +2081,7 @@ def test_similarity_transform_allows_rotation_without_source_warp():
     rotation = np.array([[0, -1], [1, 0]], dtype=np.float32)
     target = 1.5 * (source @ rotation.T) + np.array([20, 5], dtype=np.float32)
 
-    scale, solved_rotation, translation = (
-        background_replace_helpers._similarity_transform(source, target)
-    )
+    scale, solved_rotation, translation = (background_replace_helpers._similarity_transform(source, target))
     transformed = scale * (source @ solved_rotation.T) + translation
 
     assert scale == pytest.approx(1.5)
@@ -2147,10 +2090,9 @@ def test_similarity_transform_allows_rotation_without_source_warp():
 
 
 class _FaceModel:
+
     def __init__(self):
-        self.connection_sets = {
-            "face_oval": frozenset({(0, 1), (1, 2), (2, 3), (3, 0)})
-        }
+        self.connection_sets = {"face_oval": frozenset({(0, 1), (1, 2), (2, 3), (3, 0)})}
         self.calls = []
 
     def detect_batch(self, images, num_faces, score_thresh, variant):
@@ -2160,9 +2102,7 @@ class _FaceModel:
             landmarks = np.array([[4, 8], [8, 4], [12, 8], [8, 12]], dtype=np.float32)
             box = np.array([4, 4, 12, 12], dtype=np.float32)
         else:
-            landmarks = np.array(
-                [[10, 14], [16, 8], [22, 14], [16, 20]], dtype=np.float32
-            )
+            landmarks = np.array([[10, 14], [16, 8], [22, 14], [16, 20]], dtype=np.float32)
             box = np.array([10, 8, 22, 20], dtype=np.float32)
         smaller = {"bbox_xyxy": box * 0.5, "landmarks_xy": landmarks * 0.5}
         larger = {"bbox_xyxy": box, "landmarks_xy": landmarks}
@@ -2170,6 +2110,7 @@ class _FaceModel:
 
 
 class _BackgroundModel:
+
     def encode_image(self, image):
         return torch.ones(
             image.shape[0],
@@ -2193,9 +2134,7 @@ def test_face_composite_uses_full_detector_and_target_crop_coordinates():
         "warp_decay_radius": 4,
     }
 
-    output = composite_nodes.UC_MediaPipeFaceComposite.execute(
-        face_model, _BackgroundModel(), source, target, options
-    )
+    output = composite_nodes.UC_MediaPipeFaceComposite.execute(face_model, _BackgroundModel(), source, target, options)
     image, crop = output.result
 
     assert [call[3] for call in face_model.calls] == ["full", "full"]
@@ -2237,16 +2176,12 @@ def test_face_composite_rejects_batches_and_missing_faces():
     source = torch.zeros(2, 20, 20, 3)
     target = torch.zeros(1, 30, 30, 3)
     with pytest.raises(ValueError, match="requires one source"):
-        composite_nodes.UC_MediaPipeFaceComposite.execute(
-            _FaceModel(), _BackgroundModel(), source, target
-        )
+        composite_nodes.UC_MediaPipeFaceComposite.execute(_FaceModel(), _BackgroundModel(), source, target)
 
     model = _FaceModel()
     model.detect_batch = lambda *args, **kwargs: [[]]
     with pytest.raises(ValueError, match="No face was detected"):
-        composite_nodes.UC_MediaPipeFaceComposite.execute(
-            model, _BackgroundModel(), source[:1], target
-        )
+        composite_nodes.UC_MediaPipeFaceComposite.execute(model, _BackgroundModel(), source[:1], target)
 
 
 def test_face_composite_dynamically_lowers_threshold_when_no_face_initially_found():
@@ -2287,8 +2222,10 @@ def test_face_composite_dynamically_lowers_threshold_when_no_face_initially_foun
 
     # Also verify with a high user-set threshold (e.g. 0.8) that it steps down proportionally
     thresholds_80 = []
+
     class _HighThresholdModel:
         connection_sets = base_model.connection_sets
+
         def detect_batch(self, images, num_faces, score_thresh, variant):
             thresholds_80.append(float(score_thresh))
             if float(score_thresh) <= 0.5:
@@ -2443,6 +2380,7 @@ def test_face_composite_handles_negative_and_extreme_warp_strengths():
 
 
 class _FaceModelWithInterior:
+
     def __init__(self):
         self.connection_sets = {
             "face_oval": frozenset({(0, 1), (1, 2), (2, 3), (3, 0)}),
@@ -2513,9 +2451,7 @@ def test_apply_face_mask_options_nose_distance_protection():
     nose_pt = np.array([[15.0, 50.0]])
     all_pts = np.concatenate([oval_pts, nose_pt], axis=0)
 
-    mask = background_replace_helpers._polygon_mask(
-        height, width, oval_pts, "cpu", torch.float32
-    )
+    mask = background_replace_helpers._polygon_mask(height, width, oval_pts, "cpu", torch.float32)
     foreground = torch.ones(height, width)
 
     feature_indices = list(range(len(all_pts)))
@@ -2620,9 +2556,7 @@ def test_staged_face_layers_are_stable_ordered_and_intersect_alpha():
 
 def test_staged_face_detection_failure_is_nonfatal():
     model = _FaceModel()
-    model.detect_batch = lambda *args, **kwargs: (_ for _ in ()).throw(
-        RuntimeError("detector")
-    )
+    model.detect_batch = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("detector"))
     staged = staged_face_helpers._stage_face_foregrounds(
         _BackgroundModel(),
         model,
@@ -2647,21 +2581,15 @@ def test_projective_warp_applies_identical_support_to_rgb_and_alpha():
 
 
 def test_projective_geometry_matches_frontend_parity_fixtures():
-    fixtures = json.loads(
-        (CUSTOM_NODE_ROOT / "tests/fixtures/staged_transform_geometry.json").read_text()
-    )
+    fixtures = json.loads((CUSTOM_NODE_ROOT / "tests/fixtures/staged_transform_geometry.json").read_text())
     for fixture in fixtures:
         background_width, background_height = fixture["background"]
         source_width, source_height = fixture["source"]
-        target_longest = max(
-            1, round(min(background_width, background_height) * fixture["scale"])
-        )
+        target_longest = max(1, round(min(background_width, background_height) * fixture["scale"]))
         factor = target_longest / max(source_width, source_height)
         placed_width = max(1, round(source_width * factor))
         placed_height = max(1, round(source_height * factor))
-        if staged_compositor_helpers.is_identity_projective_transform(
-            fixture["corners"], fixture["rotation"]
-        ):
+        if staged_compositor_helpers.is_identity_projective_transform(fixture["corners"], fixture["rotation"]):
             points = torch.tensor(
                 [
                     [0.0, 0.0],
@@ -2673,16 +2601,14 @@ def test_projective_geometry_matches_frontend_parity_fixtures():
             )
             output_width, output_height = placed_width, placed_height
         else:
-            points, output_width, output_height = (
-                staged_compositor_helpers.projective_geometry(
-                    placed_width,
-                    placed_height,
-                    fixture["corners"],
-                    fixture["rotation"],
-                    device=torch.device("cpu"),
-                    dtype=torch.float64,
-                )
-            )
+            points, output_width, output_height = (staged_compositor_helpers.projective_geometry(
+                placed_width,
+                placed_height,
+                fixture["corners"],
+                fixture["rotation"],
+                device=torch.device("cpu"),
+                dtype=torch.float64,
+            ))
         offset = composite_helpers._placement_offsets(
             background_width,
             background_height,
@@ -2698,15 +2624,13 @@ def test_projective_geometry_matches_frontend_parity_fixtures():
         assert [placed_width, placed_height] == fixture["expected"]["source"]
         assert [output_width, output_height] == fixture["expected"]["output"]
         assert list(offset) == fixture["expected"]["offset"]
-        assert list(
-            composite_helpers._visible_placement_slices(
-                background_width,
-                background_height,
-                output_width,
-                output_height,
-                *offset,
-            )
-        ) == fixture["expected"]["visible"]
+        assert list(composite_helpers._visible_placement_slices(
+            background_width,
+            background_height,
+            output_width,
+            output_height,
+            *offset,
+        )) == fixture["expected"]["visible"]
         assert torch.allclose(
             points,
             torch.tensor(fixture["expected"]["points"], dtype=torch.float64),
@@ -2742,30 +2666,26 @@ def test_projective_warp_rotates_non_square_layer_without_distortion():
 def test_staged_rotation_uses_expanded_bounds_and_preserves_center():
     staged = {
         "version": 1,
-        "layers": [
-            {
-                "socket": "foreground_0",
-                "image": torch.ones(1, 3, 7, 3),
-                "mask": torch.ones(1, 3, 7),
-                "uses_embedded_alpha": True,
-                "is_face": False,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0",
+            "image": torch.ones(1, 3, 7, 3),
+            "mask": torch.ones(1, 3, 7),
+            "uses_embedded_alpha": True,
+            "is_face": False,
+        }],
     }
-    placement = json.dumps(
-        {
-            "version": 3,
-            "layers": {
-                "foreground_0": {
-                    "scale": 0.35,
-                    "center_x": 0.5,
-                    "center_y": 0.5,
-                    "rotation": 90,
-                    "corners": [[-1, -1], [1, -1], [1, 1], [-1, 1]],
-                },
+    placement = json.dumps({
+        "version": 3,
+        "layers": {
+            "foreground_0": {
+                "scale": 0.35,
+                "center_x": 0.5,
+                "center_y": 0.5,
+                "rotation": 90,
+                "corners": [[-1, -1], [1, -1], [1, 1], [-1, 1]],
             },
-        }
-    )
+        },
+    })
 
     output = staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 20, 20, 3),
@@ -2774,9 +2694,7 @@ def test_staged_rotation_uses_expanded_bounds_and_preserves_center():
         0,
     )
     _, mask, bounding_boxes, layer_masks = output.result
-    individual = staged_compositor_helpers._composite_staged_individual_foregrounds(
-        torch.zeros(1, 20, 20, 3), staged, placement, 0
-    )
+    individual = staged_compositor_helpers._composite_staged_individual_foregrounds(torch.zeros(1, 20, 20, 3), staged, placement, 0)
     points = torch.nonzero(mask[0] > 0.99)
 
     assert points[:, 0].min() == 6
@@ -2806,17 +2724,23 @@ def test_staged_layer_geometry_outputs_follow_back_to_front_order():
             },
         ],
     }
-    placement = json.dumps(
-        {
-            "version": 3,
-            "workspace_padding": 0,
-            "layer_order": ["foreground_1", "foreground_0"],
-            "layers": {
-                "foreground_0": {"scale": 0.2, "center_x": 0.2, "center_y": 0.5},
-                "foreground_1": {"scale": 0.2, "center_x": 0.8, "center_y": 0.5},
+    placement = json.dumps({
+        "version": 3,
+        "workspace_padding": 0,
+        "layer_order": ["foreground_1", "foreground_0"],
+        "layers": {
+            "foreground_0": {
+                "scale": 0.2,
+                "center_x": 0.2,
+                "center_y": 0.5
             },
-        }
-    )
+            "foreground_1": {
+                "scale": 0.2,
+                "center_x": 0.8,
+                "center_y": 0.5
+            },
+        },
+    })
 
     output = staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 10, 20, 3),
@@ -2825,16 +2749,22 @@ def test_staged_layer_geometry_outputs_follow_back_to_front_order():
         0,
     )
     _, _, bounding_boxes, layer_masks = output.result
-    individual = staged_compositor_helpers._composite_staged_individual_foregrounds(
-        torch.zeros(1, 10, 20, 3), staged, placement, 0
-    )
+    individual = staged_compositor_helpers._composite_staged_individual_foregrounds(torch.zeros(1, 10, 20, 3), staged, placement, 0)
 
-    assert bounding_boxes == [
-        [
-            {"x": 15, "y": 4, "width": 2, "height": 2},
-            {"x": 3, "y": 4, "width": 2, "height": 2},
-        ]
-    ]
+    assert bounding_boxes == [[
+        {
+            "x": 15,
+            "y": 4,
+            "width": 2,
+            "height": 2
+        },
+        {
+            "x": 3,
+            "y": 4,
+            "width": 2,
+            "height": 2
+        },
+    ]]
     assert layer_masks.shape == (2, 10, 20)
     assert layer_masks[0, 4:6, 15:17].all()
     assert layer_masks[1, 4:6, 3:5].all()
@@ -2848,30 +2778,26 @@ def test_staged_layer_geometry_outputs_follow_back_to_front_order():
 def test_version_three_warp_applies_to_ordinary_foreground():
     staged = {
         "version": 1,
-        "layers": [
-            {
-                "socket": "foreground_0",
-                "image": torch.ones(1, 5, 5, 3),
-                "mask": torch.ones(1, 5, 5),
-                "uses_embedded_alpha": True,
-                "is_face": False,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0",
+            "image": torch.ones(1, 5, 5, 3),
+            "mask": torch.ones(1, 5, 5),
+            "uses_embedded_alpha": True,
+            "is_face": False,
+        }],
     }
-    placement = json.dumps(
-        {
-            "version": 3,
-            "layers": {
-                "foreground_0": {
-                    "scale": 0.5,
-                    "center_x": 0.5,
-                    "center_y": 0.5,
-                    "rotation": 0,
-                    "corners": [[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]],
-                },
+    placement = json.dumps({
+        "version": 3,
+        "layers": {
+            "foreground_0": {
+                "scale": 0.5,
+                "center_x": 0.5,
+                "center_y": 0.5,
+                "rotation": 0,
+                "corners": [[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]],
             },
-        }
-    )
+        },
+    })
     image, mask = staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 10, 10, 3),
         staged,
@@ -2885,15 +2811,13 @@ def test_version_three_warp_applies_to_ordinary_foreground():
 def test_staged_soft_blend_does_not_blend_with_background():
     staged = {
         "version": 1,
-        "layers": [
-            {
-                "socket": "foreground_0",
-                "image": torch.ones(1, 5, 5, 3),
-                "mask": torch.ones(1, 5, 5),
-                "uses_embedded_alpha": True,
-                "blend_factor": 0.5,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0",
+            "image": torch.ones(1, 5, 5, 3),
+            "mask": torch.ones(1, 5, 5),
+            "uses_embedded_alpha": True,
+            "blend_factor": 0.5,
+        }],
     }
     image, mask = staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 10, 10, 3),
@@ -2924,10 +2848,8 @@ def test_staged_soft_blend_maps_zero_to_half_over_underlying_foreground():
             },
         ],
     }
-    placement = (
-        '{"version":3,"workspace_padding":0,"layers":{'
-        '"foreground_0":{"scale":0.5},"foreground_1":{"scale":0.5}}}'
-    )
+    placement = ('{"version":3,"workspace_padding":0,"layers":{'
+                 '"foreground_0":{"scale":0.5},"foreground_1":{"scale":0.5}}}')
     image, mask = staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 10, 10, 3),
         staged,
@@ -2963,12 +2885,10 @@ def test_staged_soft_blend_uses_accumulated_coverage_past_excluded_layer():
             },
         ],
     }
-    placement = (
-        '{"version":3,"workspace_padding":0,"layers":{'
-        '"foreground_0":{"scale":0.5},'
-        '"foreground_1":{"scale":0.5,"included":false},'
-        '"foreground_2":{"scale":0.5}}}'
-    )
+    placement = ('{"version":3,"workspace_padding":0,"layers":{'
+                 '"foreground_0":{"scale":0.5},'
+                 '"foreground_1":{"scale":0.5,"included":false},'
+                 '"foreground_2":{"scale":0.5}}}')
     image, mask = staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 10, 10, 3),
         staged,
@@ -2983,43 +2903,42 @@ def test_staged_blend_options_apply_separate_ordinary_and_face_factors():
     staged = {
         "version": 1,
         "layers": [
-            {"socket": "foreground_0"},
-            {"socket": "foreground_0_face_0", "is_face": True},
+            {
+                "socket": "foreground_0"
+            },
+            {
+                "socket": "foreground_0_face_0",
+                "is_face": True
+            },
         ],
     }
-    blended = staged_compositor_helpers._apply_staged_layer_options(
-        staged, 0.2, 0.8, 12
-    )
-    assert [layer["blend_factor"] for layer in blended["layers"]] == pytest.approx(
-        [0.6, 0.9]
-    )
+    blended = staged_compositor_helpers._apply_staged_layer_options(staged, 0.2, 0.8, 12)
+    assert [layer["blend_factor"] for layer in blended["layers"]] == pytest.approx([0.6, 0.9])
     assert blended["layers"][1]["feather_radius"] == 12
     assert "blend_factor" not in staged["layers"][0]
-    diagnostic = staged_compositor_helpers._apply_staged_layer_options(
-        staged, 1.0, -1.0, 4
-    )
+    diagnostic = staged_compositor_helpers._apply_staged_layer_options(staged, 1.0, -1.0, 4)
     assert diagnostic["layers"][1]["blend_factor"] == 0
 
 
 def test_version_three_exclusion_applies_to_ordinary_foreground():
     staged = {
         "version": 1,
-        "layers": [
-            {
-                "socket": "foreground_0",
-                "image": torch.ones(1, 5, 5, 3),
-                "mask": torch.ones(1, 5, 5),
-                "uses_embedded_alpha": True,
-                "is_face": False,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0",
+            "image": torch.ones(1, 5, 5, 3),
+            "mask": torch.ones(1, 5, 5),
+            "uses_embedded_alpha": True,
+            "is_face": False,
+        }],
     }
-    placement = json.dumps(
-        {
-            "version": 3,
-            "layers": {"foreground_0": {"included": False}},
-        }
-    )
+    placement = json.dumps({
+        "version": 3,
+        "layers": {
+            "foreground_0": {
+                "included": False
+            }
+        },
+    })
     image, mask = staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 10, 10, 3),
         staged,
@@ -3033,16 +2952,14 @@ def test_version_three_exclusion_applies_to_ordinary_foreground():
 def test_face_feather_is_applied_to_final_composite_alpha():
     staged = {
         "version": 1,
-        "layers": [
-            {
-                "socket": "foreground_0_face_0",
-                "image": torch.ones(1, 9, 9, 3),
-                "mask": torch.ones(1, 9, 9),
-                "uses_embedded_alpha": True,
-                "is_face": True,
-                "feather_radius": 4,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0_face_0",
+            "image": torch.ones(1, 9, 9, 3),
+            "mask": torch.ones(1, 9, 9),
+            "uses_embedded_alpha": True,
+            "is_face": True,
+            "feather_radius": 4,
+        }],
     }
     image, mask = staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 18, 18, 3),
@@ -3066,16 +2983,14 @@ def test_final_face_feather_scales_with_placed_face(monkeypatch):
     monkeypatch.setattr(staged_compositor_helpers, "_feather_mask", capture)
     staged = {
         "version": 1,
-        "layers": [
-            {
-                "socket": "foreground_0_face_0",
-                "image": torch.ones(1, 9, 9, 3),
-                "mask": torch.ones(1, 9, 9),
-                "uses_embedded_alpha": True,
-                "is_face": True,
-                "feather_radius": 4,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0_face_0",
+            "image": torch.ones(1, 9, 9, 3),
+            "mask": torch.ones(1, 9, 9),
+            "uses_embedded_alpha": True,
+            "is_face": True,
+            "feather_radius": 4,
+        }],
     }
     staged_compositor_helpers._composite_staged_foregrounds(
         torch.zeros(1, 36, 36, 3),
@@ -3087,15 +3002,15 @@ def test_final_face_feather_scales_with_placed_face(monkeypatch):
 
 
 def test_staged_face_reuses_first_raw_background_alpha():
+
     class CountingBackground:
+
         def __init__(self):
             self.calls = 0
 
         def encode_image(self, image):
             self.calls += 1
-            return torch.full(
-                image.shape[:3], 0.75, device=image.device, dtype=image.dtype
-            )
+            return torch.full(image.shape[:3], 0.75, device=image.device, dtype=image.dtype)
 
     background_model = CountingBackground()
     staged = staged_face_helpers._stage_face_foregrounds(
@@ -3112,7 +3027,9 @@ def test_staged_face_reuses_first_raw_background_alpha():
 
 
 def test_staged_face_detection_batches_foregrounds():
+
     class BatchedFaceModel(_FaceModel):
+
         def detect_batch(self, images, num_faces, score_thresh, variant):
             self.calls.append((len(images), num_faces, score_thresh, variant))
             results = []
@@ -3127,24 +3044,20 @@ def test_staged_face_detection_batches_foregrounds():
                     ],
                     dtype=np.float32,
                 )
-                results.append(
-                    [
-                        {
-                            "bbox_xyxy": np.array(
-                                [
-                                    width * 0.25,
-                                    height * 0.25,
-                                    width * 0.75,
-                                    height * 0.75,
-                                ],
-                                dtype=np.float32,
-                            ),
-                            "landmarks_xy": landmarks,
-                            "score": 0.9,
-                            "presence": 1.0,
-                        }
-                    ]
-                )
+                results.append([{
+                    "bbox_xyxy": np.array(
+                        [
+                            width * 0.25,
+                            height * 0.25,
+                            width * 0.75,
+                            height * 0.75,
+                        ],
+                        dtype=np.float32,
+                    ),
+                    "landmarks_xy": landmarks,
+                    "score": 0.9,
+                    "presence": 1.0,
+                }])
             return results
 
     model = BatchedFaceModel()
@@ -3170,35 +3083,27 @@ def test_staged_face_detection_batches_foregrounds():
 
 
 def test_staged_face_detection_retries_only_batch_misses():
+
     class RetryFaceModel(_FaceModel):
+
         def detect_batch(self, images, num_faces, score_thresh, variant):
             self.calls.append((len(images), score_thresh))
             if len(self.calls) == 1:
                 return [
-                    [
-                        {
-                            "bbox_xyxy": np.array([4, 4, 12, 12], dtype=np.float32),
-                            "landmarks_xy": np.array(
-                                [[4, 8], [8, 4], [12, 8], [8, 12]], dtype=np.float32
-                            ),
-                            "score": 0.9,
-                            "presence": 1.0,
-                        }
-                    ],
+                    [{
+                        "bbox_xyxy": np.array([4, 4, 12, 12], dtype=np.float32),
+                        "landmarks_xy": np.array([[4, 8], [8, 4], [12, 8], [8, 12]], dtype=np.float32),
+                        "score": 0.9,
+                        "presence": 1.0,
+                    }],
                     [],
                 ]
-            return [
-                [
-                    {
-                        "bbox_xyxy": np.array([4, 4, 12, 12], dtype=np.float32),
-                        "landmarks_xy": np.array(
-                            [[4, 8], [8, 4], [12, 8], [8, 12]], dtype=np.float32
-                        ),
-                        "score": 0.6,
-                        "presence": 1.0,
-                    }
-                ]
-            ]
+            return [[{
+                "bbox_xyxy": np.array([4, 4, 12, 12], dtype=np.float32),
+                "landmarks_xy": np.array([[4, 8], [8, 4], [12, 8], [8, 12]], dtype=np.float32),
+                "score": 0.6,
+                "presence": 1.0,
+            }]]
 
     model = RetryFaceModel()
     staged_face_helpers._stage_face_foregrounds(
@@ -3237,6 +3142,7 @@ def test_staged_face_rasterizes_crop_local_masks(monkeypatch):
 
 
 def test_identity_projective_transform_skips_grid_sample(monkeypatch):
+
     def fail(*args, **kwargs):
         raise AssertionError("identity transform sampled a grid")
 
@@ -3274,12 +3180,8 @@ def test_projective_transform_samples_rgb_and_alpha_once(monkeypatch):
 
 
 def test_staged_fingerprint_tracks_only_stage_build_inputs():
-    foregrounds = {
-        "foreground_0": torch.arange(48, dtype=torch.float32).reshape(1, 4, 4, 3)
-    }
-    background_options = (
-        composite_nodes.UC_StagedLayeredBackgroundCompositeOptions.DEFAULTS.copy()
-    )
+    foregrounds = {"foreground_0": torch.arange(48, dtype=torch.float32).reshape(1, 4, 4, 3)}
+    background_options = (composite_nodes.UC_StagedLayeredBackgroundCompositeOptions.DEFAULTS.copy())
     face_options = composite_nodes.UC_StagedMediaPipeFaceOptions.DEFAULTS.copy()
 
     original = staged_compositor_helpers.staged_foreground_fingerprint(
@@ -3291,8 +3193,14 @@ def test_staged_fingerprint_tracks_only_stage_build_inputs():
     composition_only = staged_compositor_helpers.staged_foreground_fingerprint(
         foregrounds,
         ("internal", "birefnet"),
-        background_options | {"feather_radius": 19, "foreground_blend": 0.25},
-        face_options | {"face_feather_radius": 31, "face_blend": 0.5},
+        background_options | {
+            "feather_radius": 19,
+            "foreground_blend": 0.25
+        },
+        face_options | {
+            "face_feather_radius": 31,
+            "face_blend": 0.5
+        },
     )
     changed_foregrounds = {"foreground_0": foregrounds["foreground_0"].clone()}
     changed_foregrounds["foreground_0"][0, 0, 0, 0] = 999.0
@@ -3329,13 +3237,11 @@ def test_retained_stage_cache_copies_crops_and_evicts_lru():
     def stage(index):
         return {
             "version": 1,
-            "layers": [
-                {
-                    "socket": f"foreground_{index}",
-                    "image": source[:, 2:8, 3:9],
-                    "mask": source_mask[:, 2:8, 3:9],
-                }
-            ],
+            "layers": [{
+                "socket": f"foreground_{index}",
+                "image": source[:, 2:8, 3:9],
+                "mask": source_mask[:, 2:8, 3:9],
+            }],
         }
 
     cache["stage-0"] = stage(0)
@@ -3343,18 +3249,9 @@ def test_retained_stage_cache_copies_crops_and_evicts_lru():
     stored = cache["stage-0"]["layers"][0]
     assert stored["image"].is_contiguous()
     assert stored["mask"].is_contiguous()
-    assert (
-        stored["image"].untyped_storage().data_ptr()
-        != source.untyped_storage().data_ptr()
-    )
-    assert (
-        stored["mask"].untyped_storage().data_ptr()
-        != source_mask.untyped_storage().data_ptr()
-    )
-    assert (
-        stored["image"].untyped_storage().nbytes()
-        == stored["image"].numel() * stored["image"].element_size()
-    )
+    assert (stored["image"].untyped_storage().data_ptr() != source.untyped_storage().data_ptr())
+    assert (stored["mask"].untyped_storage().data_ptr() != source_mask.untyped_storage().data_ptr())
+    assert (stored["image"].untyped_storage().nbytes() == stored["image"].numel() * stored["image"].element_size())
 
     for index in range(2, 9):
         cache[f"stage-{index}"] = stage(index)
@@ -3373,38 +3270,32 @@ def test_staged_preview_reuses_files_until_feather_changes(monkeypatch):
     staged = {
         "version": 1,
         "_preview_cache": {},
-        "layers": [
-            {
-                "socket": "foreground_0_face_0",
-                "image": torch.ones(1, 9, 9, 3),
-                "mask": torch.ones(1, 9, 9),
-                "is_face": True,
-                "uses_embedded_alpha": True,
-                "feather_radius": 2,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0_face_0",
+            "image": torch.ones(1, 9, 9, 3),
+            "mask": torch.ones(1, 9, 9),
+            "is_face": True,
+            "uses_embedded_alpha": True,
+            "feather_radius": 2,
+        }],
     }
     background = torch.zeros(1, 16, 16, 3)
 
     first = staged_compositor_helpers._preview_staged_foregrounds(background, staged, 0)
-    second = staged_compositor_helpers._preview_staged_foregrounds(
-        background, staged, 0
-    )
+    second = staged_compositor_helpers._preview_staged_foregrounds(background, staged, 0)
     changed = staged_compositor_helpers._preview_staged_foregrounds(
         background,
-        {**staged, "layers": [{**staged["layers"][0], "feather_radius": 3}]},
+        {
+            **staged, "layers": [{
+                **staged["layers"][0], "feather_radius": 3
+            }]
+        },
         0,
     )
 
     assert len(saved) == 2
-    assert (
-        first.ui["uc_layered_scene_editor"][0]["layers"][0]["preview"]
-        == (second.ui["uc_layered_scene_editor"][0]["layers"][0]["preview"])
-    )
-    assert (
-        changed.ui["uc_layered_scene_editor"][0]["layers"][0]["preview"]
-        != (first.ui["uc_layered_scene_editor"][0]["layers"][0]["preview"])
-    )
+    assert (first.ui["uc_layered_scene_editor"][0]["layers"][0]["preview"] == (second.ui["uc_layered_scene_editor"][0]["layers"][0]["preview"]))
+    assert (changed.ui["uc_layered_scene_editor"][0]["layers"][0]["preview"] != (first.ui["uc_layered_scene_editor"][0]["layers"][0]["preview"]))
 
 
 def test_staged_face_compositor_display_name_includes_staged():
@@ -3440,9 +3331,7 @@ def test_purpose_specific_background_node_schemas():
 def test_background_removal_preserve_alpha_uses_soft_model_mask():
     image = torch.rand(2, 6, 8, 3)
     mask = torch.linspace(0, 1, 24).reshape(2, 3, 4)
-    rgba, alpha = composite_helpers.background_removal_with_alpha(
-        image, _QueuedBackgroundModel([mask])
-    )
+    rgba, alpha = composite_helpers.background_removal_with_alpha(image, _QueuedBackgroundModel([mask]))
 
     assert rgba.shape == (2, 6, 8, 4)
     assert alpha.shape == (2, 6, 8)
@@ -3488,7 +3377,9 @@ def test_face_removal_preserves_expanded_crops_and_matching_alpha(monkeypatch):
     monkeypatch.setattr(
         staged_face_helpers,
         "detect_many_or_warn",
-        lambda *_args, **_kwargs: ({"0": faces}, set()),
+        lambda *_args, **_kwargs: ({
+            "0": faces
+        }, set()),
     )
     monkeypatch.setattr(
         staged_face_helpers,
@@ -3507,9 +3398,7 @@ def test_face_removal_preserves_expanded_crops_and_matching_alpha(monkeypatch):
         "face_feather_radius": 0,
     }
 
-    rgba, alpha = staged_face_helpers.face_removal_with_alpha(
-        image, None, face_model, background_options, face_options
-    )
+    rgba, alpha = staged_face_helpers.face_removal_with_alpha(image, None, face_model, background_options, face_options)
 
     assert rgba.shape == (2, 3, 4, 4)
     assert alpha.shape == (2, 3, 4)
@@ -3554,9 +3443,7 @@ def test_background_removal_options_control_processing_and_refinement(monkeypatc
         captured["refine"] = (threshold, border, artifact, gap)
         return original_refine(mask, threshold, border, artifact, gap)
 
-    monkeypatch.setattr(
-        composite_helpers, "_refine_foreground_mask", capture_refine
-    )
+    monkeypatch.setattr(composite_helpers, "_refine_foreground_mask", capture_refine)
 
     rgba, alpha = composite_helpers.background_removal_with_alpha(
         image,
@@ -3614,13 +3501,9 @@ def test_staged_mask_output_is_preallocated_without_stack(monkeypatch):
         "stack",
         lambda *args, **kwargs: pytest.fail("layer masks must not be stacked"),
     )
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
 
-    output = staged_compositor_helpers._composite_staged_foregrounds(
-        torch.zeros(1, 8, 8, 3), _paint_test_stage(), '{"version":3,"layers":{}}', 0
-    )
+    output = staged_compositor_helpers._composite_staged_foregrounds(torch.zeros(1, 8, 8, 3), _paint_test_stage(), '{"version":3,"layers":{}}', 0)
 
     assert output.result[3].shape == (1, 8, 8)
 
@@ -3631,13 +3514,9 @@ def test_individual_renderer_does_not_enter_accumulated_renderer(monkeypatch):
         "_composite_staged_foregrounds",
         lambda *args, **kwargs: pytest.fail("accumulated renderer was called"),
     )
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
 
-    output = staged_compositor_helpers._composite_staged_individual_foregrounds(
-        torch.zeros(1, 8, 8, 3), _paint_test_stage(), '{"version":3,"layers":{}}', 0
-    )
+    output = staged_compositor_helpers._composite_staged_individual_foregrounds(torch.zeros(1, 8, 8, 3), _paint_test_stage(), '{"version":3,"layers":{}}', 0)
 
     assert output.result[0].shape == (1, 8, 8, 3)
     assert output.result[1].shape == (1, 8, 8)
@@ -3662,12 +3541,8 @@ def test_staged_individual_node_owns_staging_and_outputs_aligned_results(monkeyp
     node = composite_nodes.UC_StagedIndividualComposites
     node._staged_by_node.clear()
     monkeypatch.setattr(node, "hidden", types.SimpleNamespace(unique_id="individual"))
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
-    model = _QueuedBackgroundModel(
-        [torch.ones(1, 2, 2), torch.ones(1, 2, 2)]
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
+    model = _QueuedBackgroundModel([torch.ones(1, 2, 2), torch.ones(1, 2, 2)])
 
     foregrounds = {
         "foreground_0": torch.ones(1, 2, 2, 3),
@@ -3677,13 +3552,11 @@ def test_staged_individual_node_owns_staging_and_outputs_aligned_results(monkeyp
         background=torch.zeros(1, 10, 10, 3),
         foreground_images=foregrounds,
         execution_mode="full_run",
-        placement_data=json.dumps(
-            {
-                "version": 3,
-                "layer_order": ["foreground_1", "foreground_0"],
-                "layers": {},
-            }
-        ),
+        placement_data=json.dumps({
+            "version": 3,
+            "layer_order": ["foreground_1", "foreground_0"],
+            "layers": {},
+        }),
         background_removal_model=model,
         background_options={
             "border_cleanup_width": 0,
@@ -3716,9 +3589,7 @@ def test_staged_individual_node_owns_staging_and_outputs_aligned_results(monkeyp
 def test_face_run_staged_loads_no_models(monkeypatch):
     node = composite_nodes.UC_StagedMediaPipeFaceBackgroundComposite
     node._staged_by_node.clear()
-    monkeypatch.setattr(
-        node, "hidden", types.SimpleNamespace(unique_id="retained-face")
-    )
+    monkeypatch.setattr(node, "hidden", types.SimpleNamespace(unique_id="retained-face"))
     monkeypatch.setattr(
         composite_nodes,
         "_load_internal_background_removal_model",
@@ -3729,31 +3600,25 @@ def test_face_run_staged_loads_no_models(monkeypatch):
         "load_face_model",
         lambda *args: (_ for _ in ()).throw(AssertionError("loaded face model")),
     )
-    monkeypatch.setattr(
-        staged_compositor_helpers, "_save_editor_preview", lambda *args: None
-    )
+    monkeypatch.setattr(staged_compositor_helpers, "_save_editor_preview", lambda *args: None)
     foregrounds = {"foreground_0": torch.ones(1, 4, 4, 3)}
-    background_options = (
-        composite_nodes.UC_StagedLayeredBackgroundCompositeOptions.DEFAULTS
-    )
+    background_options = (composite_nodes.UC_StagedLayeredBackgroundCompositeOptions.DEFAULTS)
     face_options = composite_nodes.UC_StagedMediaPipeFaceOptions.DEFAULTS
     fingerprint = staged_compositor_helpers.staged_foreground_fingerprint(
         foregrounds,
-        ("internal", "birefnet", "mediapipe_face_fp32"),
+        ("internal", "birefnet_hr", "mediapipe_face_fp32"),
         background_options,
         face_options,
     )
     node._staged_by_node["retained-face"] = {
         "version": 1,
         "_stage_fingerprint": fingerprint,
-        "layers": [
-            {
-                "socket": "foreground_0",
-                "image": torch.ones(1, 4, 4, 3),
-                "mask": torch.ones(1, 4, 4),
-                "uses_embedded_alpha": True,
-            }
-        ],
+        "layers": [{
+            "socket": "foreground_0",
+            "image": torch.ones(1, 4, 4, 3),
+            "mask": torch.ones(1, 4, 4),
+            "uses_embedded_alpha": True,
+        }],
     }
 
     output = node.execute(
@@ -3766,9 +3631,7 @@ def test_face_run_staged_loads_no_models(monkeypatch):
 
 
 def test_create_bounding_boxes_nodes1_elements_and_flux3_layout_compatibility(monkeypatch):
-    monkeypatch.setattr(
-        composite_helpers, "_save_editor_preview", lambda *args: {"filename": "bg.png"}
-    )
+    monkeypatch.setattr(composite_helpers, "_save_editor_preview", lambda *args: {"filename": "bg.png"})
     node = composite_nodes.UC_CreateBoundingBoxes
     schema = node.define_schema()
     assert schema.node_id == "UC_CreateBoundingBoxes"
@@ -3836,8 +3699,18 @@ def test_create_bounding_boxes_nodes1_elements_and_flux3_layout_compatibility(mo
     assert preview.shape == (1, 500, 1000, 3)
     assert '"bbox":[-150,-400,0,0]' in moss_prompt
     assert bboxes == [[
-        {"x": 100, "y": 100, "width": 400, "height": 150},
-        {"x": 500, "y": 300, "width": 250, "height": 100},
+        {
+            "x": 100,
+            "y": 100,
+            "width": 400,
+            "height": 150
+        },
+        {
+            "x": 500,
+            "y": 300,
+            "width": 250,
+            "height": 100
+        },
     ]]
     assert elements == [
         {
@@ -3888,7 +3761,9 @@ def test_create_bounding_boxes_nodes1_elements_and_flux3_layout_compatibility(mo
     assert coerced_moss_prompt == moss_json
 
     gemini_native_json = json.dumps({
-        "summary": {"caption": "A nighttime street scene."},
+        "summary": {
+            "caption": "A nighttime street scene."
+        },
         "items": [
             {
                 "label": "character",
@@ -3915,7 +3790,9 @@ def test_create_bounding_boxes_nodes1_elements_and_flux3_layout_compatibility(mo
     assert converted_moss_json == moss_json
 
     qwen_native_json = json.dumps({
-        "summary": {"caption": "A nighttime street scene."},
+        "summary": {
+            "caption": "A nighttime street scene."
+        },
         "items": [
             {
                 "label": "character",

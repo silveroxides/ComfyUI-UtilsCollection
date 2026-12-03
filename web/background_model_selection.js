@@ -1,24 +1,36 @@
-export const DEFAULT_BACKGROUND_MODEL = "birefnet";
+export const DEFAULT_BACKGROUND_MODEL = "birefnet_hr";
+
+const BACKGROUND_MODEL_ORDER = ["birefnet_hr", "birefnet", "lucida"];
 
 export function normalizeBackgroundModel(value) {
-  return value === "lucida" ? "lucida" : DEFAULT_BACKGROUND_MODEL;
+  return BACKGROUND_MODEL_ORDER.includes(value) ? value : DEFAULT_BACKGROUND_MODEL;
 }
 
 export function toggleBackgroundModel(value) {
-  return normalizeBackgroundModel(value) === "birefnet" ? "lucida" : "birefnet";
+  const current = normalizeBackgroundModel(value);
+  const index = BACKGROUND_MODEL_ORDER.indexOf(current);
+  return BACKGROUND_MODEL_ORDER[(index + 1) % BACKGROUND_MODEL_ORDER.length];
 }
 
 export function backgroundModelAppearance(value) {
-  if (normalizeBackgroundModel(value) === "lucida") {
+  const normalized = normalizeBackgroundModel(value);
+  if (normalized === "lucida") {
     return {
       text: "Lucida",
       border: "rgba(255,120,205,.85)",
       background: "rgba(158,38,119,.90)",
     };
   }
+  if (normalized === "birefnet") {
+    return {
+      text: "BiRefNet",
+      border: "rgba(101,201,255,.8)",
+      background: "rgba(25,105,145,.88)",
+    };
+  }
   return {
-    text: "BiRefNet",
-    border: "rgba(101,201,255,.8)",
-    background: "rgba(25,105,145,.88)",
+    text: "BiRefNet HR",
+    border: "rgba(115,245,195,.85)",
+    background: "rgba(20,128,96,.90)",
   };
 }

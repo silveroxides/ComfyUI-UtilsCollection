@@ -1704,18 +1704,18 @@ class UC_CompositeNodesGuide(io.ComfyNode):
                              "- `UC_MOSSImageBBoxConvert`: passthrough converter that maps Gemini (`gemini_0_to_1000`) or Qwen3-VL / Qwen3.5 (`qwen_0_to_1000`) 0 to 1000 layout JSON (or `Create Bounding Boxes` elements) into a ready-to-encode `MOSS-Image` centered-pixel layout JSON prompt."),
             "model_inputs": ("## Model inputs and defaults\n\n"
                              "Optional model sockets keep their backend IDs and display `_opt` in the node UI.\n\n"
-                             "- A disconnected `background_removal_model_opt` loads the internal `birefnet.safetensors` checkpoint.\n"
-                             "- A connected Core BACKGROUND_REMOVAL model overrides the internal default. This permits a connected Lucida model.\n"
-                             "- A disconnected `face_detection_model_opt` on `UC_MediaPipeFaceComposite` loads `mediapipe_face_fp32.safetensors` from the detection model directory.\n"
+                             "- A disconnected `background_removal_model_opt` loads the internal `birefnet_hr.safetensors` (2048) checkpoint by default and auto-downloads missing checkpoints from Hugging Face.\n"
+                             "- A connected Core BACKGROUND_REMOVAL model overrides the internal default. This permits a connected Lucida or custom model.\n"
+                             "- A disconnected `face_detection_model_opt` on `UC_MediaPipeFaceComposite` loads `mediapipe_face_fp32.safetensors` from the detection model directory (auto-downloaded on first use).\n"
                              "- A connected FACE_DETECTION_MODEL overrides that internal face model.\n"
                              "- The staged face compositor loads its MediaPipe face model internally.\n"
-                             "- The staged model selectors accept `birefnet` and `lucida`. Missing or invalid internal checkpoint files produce an error containing the expected model location and source URL."),
+                             "- The staged model selectors accept `birefnet_hr` (2048), `birefnet` (1024), and `lucida` (1024), auto-downloading from Hugging Face if missing."),
             "mask_cleanup_and_resize": ("## Background-removal mask controls\n\n"
                                         "- `mask_threshold`: minimum mask value retained before cleanup. Staged default is `0.5`.\n"
                                         "- `border_cleanup_width`: source-edge strip width where weak predictions are removed. Default `2`; `0` disables it.\n"
                                         "- `artifact_cleanup_radius`: morphological opening radius. Default `2`; `0` disables it.\n"
                                         "- `gap_fill_radius`: morphological closing radius. Default `2`; `0` disables it.\n"
-                                        "- `mask_processing_resolution`: longest edge used for removal-mask refinement, face detection, and editor cutout previews. `0` uses the removal model's declared native size (1024 for the installed BiRefNet and Lucida configurations). Original-resolution RGB is cropped only after mask bounds are mapped back.\n"
+                                        "- `mask_processing_resolution`: longest edge used for removal-mask refinement, face detection, and editor cutout previews. `0` uses the removal model's declared native size (`2048` for BiRefNet HR; `1024` for BiRefNet and Lucida). Original-resolution RGB is cropped only after mask bounds are mapped back.\n"
                                         "- `feather_radius`: inward mask-edge softness. Staged default `2`; `0` keeps the resized edge unchanged.\n\n"
                                         "Resize methods are `auto`, `nearest-exact`, `bilinear`, `area`, `bicubic`, and `lanczos`. For images, `auto` uses FP32 area reduction when shrinking and bicubic when enlarging. For masks, `auto` uses area when shrinking and bilinear when enlarging. `nearest-exact` produces a hard resized edge."),
             "background_removal_alpha": ("## Background Removal (Preserve Alpha)\n\n"

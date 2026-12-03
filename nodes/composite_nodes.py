@@ -3,10 +3,11 @@ import math
 
 import numpy as np
 import torch
-
 from comfy_api.latest import io
+
 from nodes import MAX_RESOLUTION
-from ..helpers.staged_face_helpers import _stage_face_foregrounds, face_removal_with_alpha, load_face_model
+
+from ..helpers.background_replace_helpers import _apply_face_mask_options, _detect_largest_face_adaptive, _expanded_box, _ordered_ring, _polygon_mask, _similarity_transform, _transform_source, _warp_source, _warp_target
 from ..helpers.composite_helpers import (
     _COMPOSITE_RESIZE_METHODS,
     _DEFAULT_LAYER_PLACEMENT,
@@ -16,7 +17,6 @@ from ..helpers.composite_helpers import (
     _blur_mask,
     _broadcast_batch,
     _crop_bounds,
-    _expand_mask,
     _feather_mask,
     _flatten_autogrow_images,
     _load_internal_background_removal_model,
@@ -26,7 +26,6 @@ from ..helpers.composite_helpers import (
     _parse_layer_placements,
     _placement_offsets,
     _refine_foreground_mask,
-    resolve_background_removal_model,
     _resize_composite_image,
     _resize_composite_mask,
     _resize_image,
@@ -37,10 +36,10 @@ from ..helpers.composite_helpers import (
     build_moss_image_layout_prompt,
     crop_staged_layers_by_indices,
     execute_create_bounding_boxes,
+    resolve_background_removal_model,
 )
-from ..helpers.background_replace_helpers import _apply_face_mask_options, _detect_largest_face_adaptive, _expanded_box, _largest_face, _ordered_ring, _polygon_mask, _similarity_transform, _transform_source, _warp_target, _warp_source
-from ..helpers.staged_compositor_helpers import RetainedStageCache, _apply_staged_layer_options, _composite_staged_individual_foregrounds, _composite_staged_foregrounds, _preview_staged_foregrounds, _stage_layered_foregrounds, resolve_retained_stage, staged_foreground_fingerprint
-
+from ..helpers.staged_compositor_helpers import RetainedStageCache, _apply_staged_layer_options, _composite_staged_foregrounds, _composite_staged_individual_foregrounds, _preview_staged_foregrounds, _stage_layered_foregrounds, resolve_retained_stage, staged_foreground_fingerprint
+from ..helpers.staged_face_helpers import _stage_face_foregrounds, face_removal_with_alpha, load_face_model
 
 FaceDetectionType = io.Custom("FACE_DETECTION_MODEL")
 FaceCompositeOptionsType = io.Custom("UC_FACE_COMPOSITE_OPTIONS")
@@ -58,6 +57,7 @@ _MISSING = object()
 
 
 class UC_CropByMask(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -79,10 +79,11 @@ class UC_CropByMask(io.ComfyNode):
             mask = _resize_mask(mask, image.shape[2], image.shape[1], "nearest-exact")
         mask = _broadcast_batch(mask, image.shape[0], "Mask")
         x, y, width, height = _crop_bounds(mask, int(padding), int(multiple))
-        return io.NodeOutput(image[:, y : y + height, x : x + width], mask[:, y : y + height, x : x + width], x, y, width, height)
+        return io.NodeOutput(image[:, y:y + height, x:x + width], mask[:, y:y + height, x:x + width], x, y, width, height)
 
 
 class UC_StagedLayerCrops(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -103,6 +104,7 @@ class UC_StagedLayerCrops(io.ComfyNode):
 
 
 class UC_ImageCropMerge(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -133,18 +135,19 @@ class UC_ImageCropMerge(io.ComfyNode):
         y2 = min(result.shape[1], int(crop_y) + int(crop_height))
         if x2 <= x1 or y2 <= y1:
             raise ValueError("Crop coordinates do not overlap the original image.")
-        source = source[:, y1 - int(crop_y) : y2 - int(crop_y), x1 - int(crop_x) : x2 - int(crop_x)]
+        source = source[:, y1 - int(crop_y):y2 - int(crop_y), x1 - int(crop_x):x2 - int(crop_x)]
         if mask is None:
             result[:, y1:y2, x1:x2] = source
         else:
             mask = _resize_mask(mask, int(crop_width), int(crop_height), "bilinear").to(result)
             mask = _broadcast_batch(mask, result.shape[0], "Mask")
-            mask = mask[:, y1 - int(crop_y) : y2 - int(crop_y), x1 - int(crop_x) : x2 - int(crop_x)].clamp(0.0, 1.0).unsqueeze(-1)
+            mask = mask[:, y1 - int(crop_y):y2 - int(crop_y), x1 - int(crop_x):x2 - int(crop_x)].clamp(0.0, 1.0).unsqueeze(-1)
             result[:, y1:y2, x1:x2] = result[:, y1:y2, x1:x2] * (1.0 - mask) + source * mask
         return io.NodeOutput(result)
 
 
 class UC_ImageAndMaskResize(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -177,6 +180,7 @@ class UC_ImageAndMaskResize(io.ComfyNode):
 
 
 class UC_ResizeMask(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -208,6 +212,7 @@ class UC_ResizeMask(io.ComfyNode):
 
 
 class UC_BackgroundRemovalPreserveAlpha(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -218,10 +223,8 @@ class UC_BackgroundRemovalPreserveAlpha(io.ComfyNode):
             inputs=[
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional Core background-removal model. When connected it overrides the internal BiRefNet/Lucida selector.")),
                 io.Image.Input("image"),
-                io.Combo.Input("background_removal_model_name", options=["birefnet", "lucida"], default="birefnet", tooltip=("Internal model used when background_removal_model_opt is disconnected.")),
-                StagedBackgroundOptionsType.Input(
-                    "background_options", display_name="Background Options", optional=True, tooltip=("Optional staged-compositor mask settings. Applies threshold, processing resolution, border cleanup, artifact cleanup, gap fill, feather, and mask resizing. RGBA inputs still preserve their embedded alpha exactly.")
-                ),
+                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
+                StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True, tooltip=("Optional staged-compositor mask settings. Applies threshold, processing resolution, border cleanup, artifact cleanup, gap fill, feather, and mask resizing. RGBA inputs still preserve their embedded alpha exactly.")),
             ],
             outputs=[io.Image.Output("image", display_name="RGBA Image"), io.Mask.Output("mask", display_name="Alpha Mask")],
         )
@@ -235,7 +238,7 @@ class UC_BackgroundRemovalPreserveAlpha(io.ComfyNode):
         return []
 
     @classmethod
-    def execute(cls, image, background_removal_model_name="birefnet", background_removal_model=None, background_options=None):
+    def execute(cls, image, background_removal_model_name="birefnet_hr", background_removal_model=None, background_options=None):
         if not torch.is_tensor(image) or image.ndim != 4:
             raise ValueError("Background Removal (Preserve Alpha) requires a batched IMAGE.")
         if image.shape[-1] < 4:
@@ -244,6 +247,7 @@ class UC_BackgroundRemovalPreserveAlpha(io.ComfyNode):
 
 
 class UC_FaceRemovalPreserveAlpha(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -254,7 +258,7 @@ class UC_FaceRemovalPreserveAlpha(io.ComfyNode):
             inputs=[
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional Core background-removal model. When connected it overrides the internal BiRefNet/Lucida selector.")),
                 io.Image.Input("image"),
-                io.Combo.Input("background_removal_model_name", options=["birefnet", "lucida"], default="birefnet", tooltip=("Internal model used when background_removal_model_opt is disconnected.")),
+                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
                 StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True),
                 StagedFaceOptionsType.Input("face_options", display_name="Face Options", optional=True),
             ],
@@ -270,7 +274,7 @@ class UC_FaceRemovalPreserveAlpha(io.ComfyNode):
         return []
 
     @classmethod
-    def execute(cls, image, background_removal_model_name="birefnet", background_removal_model=None, background_options=None, face_options=None):
+    def execute(cls, image, background_removal_model_name="birefnet_hr", background_removal_model=None, background_options=None, face_options=None):
         if not torch.is_tensor(image) or image.ndim != 4:
             raise ValueError("Face Removal (Preserve Alpha) requires a batched IMAGE.")
         if image.shape[-1] < 4:
@@ -281,6 +285,7 @@ class UC_FaceRemovalPreserveAlpha(io.ComfyNode):
 
 
 class UC_UnifiedBackgroundReplace(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         foreground_template = io.Autogrow.TemplatePrefix(io.Image.Input("foreground"), prefix="foreground_", min=1, max=50)
@@ -471,7 +476,7 @@ class UC_StagedMediaPipeFaceBackgroundComposite(io.ComfyNode):
                 StagedFaceOptionsType.Input("face_options", display_name="Face Options", optional=True),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Frontend-managed staging request; ordinary composition validates and reuses retained cutouts automatically."),
                 io.String.Input("placement_data", default='{"version":3,"workspace_padding":0.5,"layers":{}}', advanced=True),
-                io.Combo.Input("background_removal_model_name", options=["birefnet", "lucida"], default="birefnet"),
+                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr"),
                 io.Autogrow.Input("foreground_images", template=foreground_template),
             ],
             outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="Boxes"), io.Mask.Output("layer_masks", display_name="Layer Masks")],
@@ -488,7 +493,7 @@ class UC_StagedMediaPipeFaceBackgroundComposite(io.ComfyNode):
         return required
 
     @classmethod
-    def execute(cls, background, foreground_images, execution_mode, placement_data, background_removal_model_name="birefnet", background_options=None, face_options=None):
+    def execute(cls, background, foreground_images, execution_mode, placement_data, background_removal_model_name="birefnet_hr", background_options=None, face_options=None):
         node_id = str(cls.hidden.unique_id or "")
         background_options = UC_StagedLayeredBackgroundCompositeOptions.DEFAULTS | (background_options or {})
         face_options = UC_StagedMediaPipeFaceOptions.DEFAULTS | (face_options or {})
@@ -496,7 +501,7 @@ class UC_StagedMediaPipeFaceBackgroundComposite(io.ComfyNode):
             execution_mode = "run_staged" if execution_mode else "run_staging"
         if execution_mode not in ("run_staging", "run_staged", "full_run"):
             raise ValueError(f"Unsupported staged compositor execution mode: {execution_mode!r}.")
-        fingerprint = staged_foreground_fingerprint(foreground_images, ("internal", str(background_removal_model_name or "birefnet").lower(), "mediapipe_face_fp32"), background_options, face_options)
+        fingerprint = staged_foreground_fingerprint(foreground_images, ("internal", str(background_removal_model_name or "birefnet_hr").lower(), "mediapipe_face_fp32"), background_options, face_options)
 
         def build_stage():
             removal_model = _load_internal_background_removal_model(background_removal_model_name)
@@ -531,7 +536,7 @@ class UC_StagedLayeredBackgroundComposite(io.ComfyNode):
                 StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True, tooltip=("Optional Staged Composite Options. Uses the option node defaults when disconnected.")),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip=("Frontend-managed staging request. Ordinary composition fingerprints foregrounds and reuses valid cutouts; the editor's Run Staging action forces a preview refresh.")),
                 io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True, tooltip="Versioned per-layer placement data managed by the LiteGraph scene editor."),
-                io.Combo.Input("background_removal_model_name", options=["birefnet", "lucida"], default="birefnet", tooltip=("Internal model used when background_removal_model_opt is disconnected. Requires the exact checkpoint filename under models/background_removal.")),
+                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
                 io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="Foregrounds staged and composited from foreground_0 at the back to the highest socket at the front."),
             ],
             outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="Boxes"), io.Mask.Output("layer_masks", display_name="Layer Masks")],
@@ -554,7 +559,7 @@ class UC_StagedLayeredBackgroundComposite(io.ComfyNode):
         return required
 
     @classmethod
-    def execute(cls, background, foreground_images, execution_mode, placement_data, background_removal_model_name="birefnet", background_removal_model=None, background_options=None):
+    def execute(cls, background, foreground_images, execution_mode, placement_data, background_removal_model_name="birefnet_hr", background_removal_model=None, background_options=None):
         node_id = str(cls.hidden.unique_id or "")
         background_options = UC_StagedLayeredBackgroundCompositeOptions.DEFAULTS | (background_options or {})
         if isinstance(execution_mode, bool):
@@ -562,7 +567,7 @@ class UC_StagedLayeredBackgroundComposite(io.ComfyNode):
         if execution_mode not in ("run_staging", "run_staged", "full_run"):
             raise ValueError(f"Unsupported staged compositor execution mode: {execution_mode!r}.")
         if background_removal_model is None:
-            model_identity = ("internal", str(background_removal_model_name or "birefnet").lower())
+            model_identity = ("internal", str(background_removal_model_name or "birefnet_hr").lower())
         else:
             model_identity = ("external", id(background_removal_model))
         fingerprint = staged_foreground_fingerprint(foreground_images, model_identity, background_options)
@@ -570,7 +575,7 @@ class UC_StagedLayeredBackgroundComposite(io.ComfyNode):
         def build_stage():
             if background_removal_model is None:
                 removal_model = _load_internal_background_removal_model(background_removal_model_name)
-                effective_model_name = str(background_removal_model_name or "birefnet").lower()
+                effective_model_name = str(background_removal_model_name or "birefnet_hr").lower()
             else:
                 removal_model = background_removal_model
                 effective_model_name = "external"
@@ -614,7 +619,7 @@ class UC_StagedIndividualComposites(io.ComfyNode):
                 StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True, tooltip="foreground_blend is ignored because each result contains one foreground."),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Frontend-managed staging request; retained cutouts are validated automatically."),
                 io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True),
-                io.Combo.Input("background_removal_model_name", options=["birefnet", "lucida"], default="birefnet"),
+                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr"),
                 io.Autogrow.Input("foreground_images", template=foreground_template),
             ],
             outputs=[io.Image.Output("individual_composites", display_name="Individual Composites"), io.Mask.Output("masks", display_name="Individual Masks"), io.BoundingBox.Output("bounding_boxes", display_name="Boxes")],
@@ -627,7 +632,7 @@ class UC_StagedIndividualComposites(io.ComfyNode):
         return UC_StagedLayeredBackgroundComposite.check_lazy_status(execution_mode, background_removal_model, foreground_images)
 
     @classmethod
-    def execute(cls, background, foreground_images, execution_mode, placement_data, background_removal_model_name="birefnet", background_removal_model=None, background_options=None):
+    def execute(cls, background, foreground_images, execution_mode, placement_data, background_removal_model_name="birefnet_hr", background_removal_model=None, background_options=None):
         node_id = str(cls.hidden.unique_id or "")
         background_options = UC_StagedLayeredBackgroundCompositeOptions.DEFAULTS | (background_options or {})
         if isinstance(execution_mode, bool):
@@ -635,7 +640,7 @@ class UC_StagedIndividualComposites(io.ComfyNode):
         if execution_mode not in ("run_staging", "run_staged", "full_run"):
             raise ValueError(f"Unsupported staged compositor execution mode: {execution_mode!r}.")
         if background_removal_model is None:
-            model_identity = ("internal", str(background_removal_model_name or "birefnet").lower())
+            model_identity = ("internal", str(background_removal_model_name or "birefnet_hr").lower())
         else:
             model_identity = ("external", id(background_removal_model))
         fingerprint = staged_foreground_fingerprint(foreground_images, model_identity, background_options)
@@ -643,7 +648,7 @@ class UC_StagedIndividualComposites(io.ComfyNode):
         def build_stage():
             if background_removal_model is None:
                 removal_model = _load_internal_background_removal_model(background_removal_model_name)
-                effective_model_name = str(background_removal_model_name or "birefnet").lower()
+                effective_model_name = str(background_removal_model_name or "birefnet_hr").lower()
             else:
                 removal_model = background_removal_model
                 effective_model_name = "external"
@@ -670,6 +675,7 @@ class UC_StagedIndividualComposites(io.ComfyNode):
 
 
 class UC_LayeredBackgroundComposite(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         foreground_template = io.Autogrow.TemplatePrefix(io.Image.Input("foreground", tooltip="Foreground image to isolate and add as a placeable layer."), prefix="foreground_", min=1, max=50)
@@ -694,9 +700,7 @@ class UC_LayeredBackgroundComposite(io.ComfyNode):
         )
 
     @classmethod
-    def execute(
-        cls, background_removal_model=None, background=None, foreground_images=None, placement_data='{"version":2,"workspace_padding":0.5,"layers":{}}', mask_threshold=0.5, border_cleanup_width=2, artifact_cleanup_radius=2, gap_fill_radius=2, feather_radius=2, image_resize_method="auto", mask_resize_method="auto"
-    ):
+    def execute(cls, background_removal_model=None, background=None, foreground_images=None, placement_data='{"version":2,"workspace_padding":0.5,"layers":{}}', mask_threshold=0.5, border_cleanup_width=2, artifact_cleanup_radius=2, gap_fill_radius=2, feather_radius=2, image_resize_method="auto", mask_resize_method="auto"):
         if not torch.is_tensor(background) or background.ndim != 4 or background.shape[0] != 1:
             raise ValueError("Layered Background Composite requires exactly one background image.")
         if background.shape[-1] < 3:
@@ -747,11 +751,11 @@ class UC_LayeredBackgroundComposite(io.ComfyNode):
             desired_flip = bool(placement.get("flip_horizontal", False))
             desired_flip_vertical = bool(placement.get("flip_vertical", False))
             if desired_flip:
-                crop = torch.flip(crop, dims=(2,))
-                crop_mask = torch.flip(crop_mask, dims=(2,))
+                crop = torch.flip(crop, dims=(2, ))
+                crop_mask = torch.flip(crop_mask, dims=(2, ))
             if desired_flip_vertical:
-                crop = torch.flip(crop, dims=(1,))
-                crop_mask = torch.flip(crop_mask, dims=(1,))
+                crop = torch.flip(crop, dims=(1, ))
+                crop_mask = torch.flip(crop_mask, dims=(1, ))
             target_longest = max(1, round(min(background_height, background_width) * placement["scale"]))
             scale = target_longest / max(crop_height, crop_width)
             placed_height = max(1, round(crop_height * scale))
@@ -791,6 +795,7 @@ class UC_LayeredBackgroundComposite(io.ComfyNode):
 
 
 class UC_MediaPipeFaceCompositeOptions(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -811,9 +816,7 @@ class UC_MediaPipeFaceCompositeOptions(io.ComfyNode):
 
     @classmethod
     def execute(cls, bbox_expansion, mask_expansion, feather_radius, source_warp_strength=1.0, target_warp_strength=0.0, warp_decay_radius=64, score_thresh=0.25):
-        return io.NodeOutput(
-            {"bbox_expansion": int(bbox_expansion), "mask_expansion": int(mask_expansion), "feather_radius": int(feather_radius), "source_warp_strength": float(source_warp_strength), "target_warp_strength": float(target_warp_strength), "warp_decay_radius": int(warp_decay_radius), "score_thresh": float(score_thresh)}
-        )
+        return io.NodeOutput({"bbox_expansion": int(bbox_expansion), "mask_expansion": int(mask_expansion), "feather_radius": int(feather_radius), "source_warp_strength": float(source_warp_strength), "target_warp_strength": float(target_warp_strength), "warp_decay_radius": int(warp_decay_radius), "score_thresh": float(score_thresh)})
 
 
 class UC_MediaPipeFaceComposite(io.ComfyNode):
@@ -921,6 +924,7 @@ class UC_MediaPipeFaceComposite(io.ComfyNode):
 
 
 class UC_CreateBoundingBoxes(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -930,21 +934,17 @@ class UC_CreateBoundingBoxes(io.ComfyNode):
             description=("Draw, move, resize, and label bounding boxes directly on an interactive Nodes 1.0 canvas. Outputs layout prompt elements for FLUX.3 Layout Prompt and Ideogram JSON prompts, pixel-space bounding boxes, and a rendered preview image."),
             inputs=[
                 io.Image.Input("background", optional=True, tooltip=("Optional reference image displayed behind the bounding-box canvas and dimmed in the rendered preview output.")),
-                io.MultiType.Input(
-                    "bboxes", [io.BoundingBox, io.Array, io.String], optional=True, tooltip=("Optional upstream bounding boxes, prompt layout elements, or JSON string to seed the canvas. When the upstream value changes, it initializes the canvas; manual canvas edits stay active until a new upstream value arrives.")
-                ),
+                io.MultiType.Input("bboxes", [io.BoundingBox, io.Array, io.String], optional=True, tooltip=("Optional upstream bounding boxes, prompt layout elements, or JSON string to seed the canvas. When the upstream value changes, it initializes the canvas; manual canvas edits stay active until a new upstream value arrives.")),
                 io.Int.Input("width", default=0, min=0, max=16384, step=16, tooltip=("Width of the canvas and pixel grid. Leave at 0 to match the connected background image width (or 1024 when no background is connected).")),
                 io.Int.Input("height", default=0, min=0, max=16384, step=16, tooltip=("Height of the canvas and pixel grid. Leave at 0 to match the connected background image height (or 1024 when no background is connected).")),
                 io.Combo.Input(
                     "input_coord_space",
                     options=["gemini_0_to_1000", "qwen_0_to_1000", "moss_centered_pixels"],
                     default="gemini_0_to_1000",
-                    tooltip=(
-                        "Format of incoming JSON bounding boxes connected to bboxes. Use gemini_0_to_1000 for Gemini "
-                        "layout JSON outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local "
-                        "Qwen3-VL / Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or "
-                        "moss_centered_pixels when feeding an already-converted MOSS-Image layout prompt."
-                    ),
+                    tooltip=("Format of incoming JSON bounding boxes connected to bboxes. Use gemini_0_to_1000 for Gemini "
+                             "layout JSON outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local "
+                             "Qwen3-VL / Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or "
+                             "moss_centered_pixels when feeding an already-converted MOSS-Image layout prompt."),
                 ),
                 io.String.Input("box_data", default='{"version":1,"boxes":[],"last_incoming":null}', advanced=True, tooltip=("Serialized bounding-box list and metadata managed by the Nodes 1.0 interactive canvas editor.")),
             ],
@@ -966,6 +966,7 @@ CreateBoundingBoxesNodes1 = UC_CreateBoundingBoxes
 
 
 class UC_MOSSImageBBoxConvert(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -983,12 +984,10 @@ class UC_MOSSImageBBoxConvert(io.ComfyNode):
                     "input_coord_space",
                     options=["gemini_0_to_1000", "qwen_0_to_1000", "moss_centered_pixels"],
                     default="gemini_0_to_1000",
-                    tooltip=(
-                        "Format of the incoming JSON boxes in prompt. Use gemini_0_to_1000 for Gemini layout JSON "
-                        "outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local Qwen3-VL / "
-                        "Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or moss_centered_pixels "
-                        "when feeding an already-converted MOSS-Image layout prompt."
-                    ),
+                    tooltip=("Format of the incoming JSON boxes in prompt. Use gemini_0_to_1000 for Gemini layout JSON "
+                             "outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local Qwen3-VL / "
+                             "Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or moss_centered_pixels "
+                             "when feeding an already-converted MOSS-Image layout prompt."),
                 ),
                 io.String.Input("character_boxes", default="", optional=True, tooltip=("Optional 1-based box numbers (such as '1, 3') to mark as character boxes when boxes come from Create Bounding Boxes elements or Ideogram JSON. Leave empty when feeding Gemini MOSS JSON.")),
             ],

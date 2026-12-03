@@ -4,16 +4,10 @@ import os
 import numpy as np
 import torch
 
-from ..model_assets import require_huggingface_model
+from ..model_assets import download_huggingface_model
 from .background_replace_helpers import _expanded_box, _ordered_ring, _polygon_mask
-from .composite_helpers import (
-    _expand_mask,
-    _feather_mask,
-    _ordered_single_foregrounds,
-    _resize_composite_mask,
-    background_removal_with_alpha,
-)
-from .staged_compositor_helpers import bounded_editor_preview, _stage_layered_foregrounds
+from .composite_helpers import _expand_mask, _feather_mask, _ordered_single_foregrounds, _resize_composite_mask, background_removal_with_alpha
+from .staged_compositor_helpers import _stage_layered_foregrounds, bounded_editor_preview
 
 
 def load_face_model():
@@ -21,7 +15,7 @@ def load_face_model():
     from comfy_extras.nodes_mediapipe import FaceLandmarkerModel
 
     filename = "mediapipe_face_fp32.safetensors"
-    path = require_huggingface_model(
+    path = download_huggingface_model(
         "detection",
         filename,
         "Comfy-Org/mediapipe",
@@ -50,28 +44,18 @@ def _same_face(a, b):
     boxes = [np.asarray(face["bbox_xyxy"], dtype=np.float32) for face in (a, b)]
     centers = [(box[:2] + box[2:]) * 0.5 for box in boxes]
     scales = [max(box[2] - box[0], box[3] - box[1], 1.0) for box in boxes]
-    return np.linalg.norm(centers[0] - centers[1]) <= 0.35 * max(scales) and (
-        min(scales) / max(scales) >= 0.45
-    )
+    return np.linalg.norm(centers[0] - centers[1]) <= 0.35 * max(scales) and (min(scales) / max(scales) >= 0.45)
 
 
 def _merge_cluster(cluster):
-    weights = np.asarray([
-        max(float(face.get("score", 0.0)), 1e-4)
-        * max(float(face.get("presence", 1.0)), 1e-4)
-        for face in cluster
-    ], dtype=np.float32)
+    weights = np.asarray([max(float(face.get("score", 0.0)), 1e-4) * max(float(face.get("presence", 1.0)), 1e-4) for face in cluster], dtype=np.float32)
     weights /= weights.sum()
     boxes = np.stack([np.asarray(face["bbox_xyxy"], dtype=np.float32) for face in cluster])
     # Use the union for extraction so a partial high-confidence observation cannot
     # cut away regions supported by another threshold pass.
     merged = dict(max(cluster, key=lambda face: float(face.get("score", 0.0))))
-    merged["bbox_xyxy"] = np.array([
-        boxes[:, 0].min(), boxes[:, 1].min(), boxes[:, 2].max(), boxes[:, 3].max()
-    ], dtype=np.float32)
-    merged["center_xy"] = np.sum(
-        ((boxes[:, :2] + boxes[:, 2:]) * 0.5) * weights[:, None], axis=0
-    )
+    merged["bbox_xyxy"] = np.array([boxes[:, 0].min(), boxes[:, 1].min(), boxes[:, 2].max(), boxes[:, 3].max()], dtype=np.float32)
+    merged["center_xy"] = np.sum(((boxes[:, :2] + boxes[:, 2:]) * 0.5) * weights[:, None], axis=0)
     merged["score"] = float(max(float(face.get("score", 0.0)) for face in cluster))
     merged["observations"] = len(cluster)
     return merged
@@ -79,8 +63,10 @@ def _merge_cluster(cluster):
 
 def _run_detection_batch(model, images_uint8, maximum_faces, threshold):
     return model.detect_batch(
-        images_uint8, num_faces=max(1, int(maximum_faces)) * 3,
-        score_thresh=threshold, variant="full",
+        images_uint8,
+        num_faces=max(1, int(maximum_faces)) * 3,
+        score_thresh=threshold,
+        variant="full",
     )
 
 
@@ -98,9 +84,7 @@ def _merged_faces(candidates, maximum_faces):
 
 
 def detect_faces_adaptive(model, image_uint8, maximum_faces, threshold):
-    results, failed = detect_many_or_warn(
-        model, [("", image_uint8)], maximum_faces, threshold
-    )
+    results, failed = detect_many_or_warn(model, [("", image_uint8)], maximum_faces, threshold)
     if failed:
         raise RuntimeError("MediaPipe face detection failed.")
     return results[""]
@@ -120,23 +104,20 @@ def detect_many_or_warn(model, images, maximum_faces, threshold):
         if not pending:
             break
         try:
-            batches = _run_detection_batch(
-                model, [image for _, image in pending], maximum_faces, pass_threshold
-            )
+            batches = _run_detection_batch(model, [image for _, image in pending], maximum_faces, pass_threshold)
             pass_results = list(zip(pending, batches))
         except Exception:
             pass_results = []
             for item in pending:
                 try:
-                    batches = _run_detection_batch(
-                        model, [item[1]], maximum_faces, pass_threshold
-                    )
+                    batches = _run_detection_batch(model, [item[1]], maximum_faces, pass_threshold)
                     pass_results.append((item, batches[0]))
                 except Exception:
                     failed.add(item[0])
                     logging.warning(
                         "MediaPipe face detection failed for %s; retaining ordinary foreground only.",
-                        item[0], exc_info=True,
+                        item[0],
+                        exc_info=True,
                     )
 
         next_pending = []
@@ -152,9 +133,7 @@ def detect_many_or_warn(model, images, maximum_faces, threshold):
 
 
 def detect_or_warn(model, image_uint8, maximum_faces, threshold, socket):
-    results, failed = detect_many_or_warn(
-        model, [(socket, image_uint8)], maximum_faces, threshold
-    )
+    results, failed = detect_many_or_warn(model, [(socket, image_uint8)], maximum_faces, threshold)
     return results[socket], socket in failed
 
 
@@ -166,31 +145,18 @@ def face_removal_with_alpha(
     face_options,
 ):
     """Return padded straight-RGBA face crops and their exact alpha masks."""
-    rgba, foreground_alpha = background_removal_with_alpha(
-        image, background_removal_model, background_options
-    )
+    rgba, foreground_alpha = background_removal_with_alpha(image, background_removal_model, background_options)
     rgb = rgba[..., :3]
-    processing_resolution = max(
-        0, int(background_options.get("mask_processing_resolution", 0) or 0)
-    )
+    processing_resolution = max(0, int(background_options.get("mask_processing_resolution", 0) or 0))
     detection_inputs = []
     detection_shapes = []
     for image_index, source in enumerate(rgb):
-        detection_rgb = bounded_editor_preview(
-            source.unsqueeze(0), processing_resolution
-        )
+        detection_rgb = bounded_editor_preview(source.unsqueeze(0), processing_resolution)
         detection_shapes.append(detection_rgb.shape[1:3])
-        detection_inputs.append(
-            (
-                str(image_index),
-                detection_rgb.mul(255)
-                .add(0.5)
-                .clamp(0, 255)
-                .to(torch.uint8)
-                .cpu()
-                .numpy()[0],
-            )
-        )
+        detection_inputs.append((
+            str(image_index),
+            detection_rgb.mul(255).add(0.5).clamp(0, 255).to(torch.uint8).cpu().numpy()[0],
+        ))
     detected_by_image, failed_images = detect_many_or_warn(
         face_detection_model,
         detection_inputs,
@@ -209,28 +175,18 @@ def face_removal_with_alpha(
         scale_x = source_width / detection_width
         scale_y = source_height / detection_height
         for face in detected_by_image[key]:
-            scaled_box = np.asarray(face["bbox_xyxy"], dtype=np.float32) * np.asarray(
-                [scale_x, scale_y, scale_x, scale_y], dtype=np.float32
-            )
+            scaled_box = np.asarray(face["bbox_xyxy"], dtype=np.float32) * np.asarray([scale_x, scale_y, scale_x, scale_y], dtype=np.float32)
             x1, y1, x2, y2 = _expanded_box(
                 scaled_box,
                 face_options["bbox_expansion"],
                 source_width,
                 source_height,
             )
-            landmarks = face["landmarks_xy"] * np.asarray(
-                [scale_x, scale_y], dtype=np.float32
-            )
+            landmarks = face["landmarks_xy"] * np.asarray([scale_x, scale_y], dtype=np.float32)
             points = landmarks[ring] - np.asarray([x1, y1], dtype=np.float32)
-            face_alpha = _polygon_mask(
-                y2 - y1, x2 - x1, points, source.device, source.dtype
-            )
-            face_alpha = face_alpha * foreground_alpha[
-                image_index, y1:y2, x1:x2
-            ].to(face_alpha)
-            face_alpha = _expand_mask(
-                face_alpha, face_options["mask_expansion"]
-            ).clamp(0, 1)
+            face_alpha = _polygon_mask(y2 - y1, x2 - x1, points, source.device, source.dtype)
+            face_alpha = face_alpha * foreground_alpha[image_index, y1:y2, x1:x2].to(face_alpha)
+            face_alpha = _expand_mask(face_alpha, face_options["mask_expansion"]).clamp(0, 1)
             feather_radius = max(0, int(face_options["face_feather_radius"]))
             if feather_radius:
                 face_alpha = _feather_mask(face_alpha, -feather_radius)
@@ -250,8 +206,8 @@ def face_removal_with_alpha(
         left = (output_width - width) // 2
         padded_rgb = crop.new_zeros((output_height, output_width, 3))
         padded_alpha = alpha.new_zeros((output_height, output_width))
-        padded_rgb[top : top + height, left : left + width] = crop
-        padded_alpha[top : top + height, left : left + width] = alpha
+        padded_rgb[top:top + height, left:left + width] = crop
+        padded_alpha[top:top + height, left:left + width] = alpha
         output_rgba.append(torch.cat((padded_rgb, padded_alpha.unsqueeze(-1)), -1))
         output_masks.append(padded_alpha)
     return torch.stack(output_rgba), torch.stack(output_masks)
@@ -275,9 +231,7 @@ def _stage_face_foregrounds(
         background_options["mask_resize_method"],
         placement_data,
         retain_full_alpha=True,
-        mask_processing_resolution=background_options[
-            "mask_processing_resolution"
-        ],
+        mask_processing_resolution=background_options["mask_processing_resolution"],
     )
     ordinary = {layer["socket"]: layer for layer in staged["layers"]}
     result, warning_count = [], 0
@@ -285,19 +239,15 @@ def _stage_face_foregrounds(
     foregrounds = _ordered_single_foregrounds(foreground_images)
     detection_inputs = []
     detection_shapes = {}
-    processing_resolution = int(
-        staged.get("mask_processing_resolution", 0) or 0
-    )
+    processing_resolution = int(staged.get("mask_processing_resolution", 0) or 0)
     for key, original in foregrounds:
         rgb = original[..., :3]
         detection_rgb = bounded_editor_preview(rgb, processing_resolution)
         detection_shapes[key] = detection_rgb.shape[1:3]
-        detection_inputs.append(
-            (
-                key,
-                detection_rgb.mul(255).add(0.5).clamp(0, 255).to(torch.uint8).cpu().numpy()[0],
-            )
-        )
+        detection_inputs.append((
+            key,
+            detection_rgb.mul(255).add(0.5).clamp(0, 255).to(torch.uint8).cpu().numpy()[0],
+        ))
     detected_by_socket, failed_sockets = detect_many_or_warn(
         face_detection_model,
         detection_inputs,
@@ -318,18 +268,14 @@ def _stage_face_foregrounds(
         scale_y = rgb.shape[1] / detection_height
         faces = detected_by_socket[key]
         for face_index, face in enumerate(faces):
-            scaled_box = np.asarray(face["bbox_xyxy"], dtype=np.float32) * np.asarray(
-                [scale_x, scale_y, scale_x, scale_y], dtype=np.float32
-            )
+            scaled_box = np.asarray(face["bbox_xyxy"], dtype=np.float32) * np.asarray([scale_x, scale_y, scale_x, scale_y], dtype=np.float32)
             x1, y1, x2, y2 = _expanded_box(
                 scaled_box,
                 face_options["bbox_expansion"],
                 rgb.shape[2],
                 rgb.shape[1],
             )
-            landmarks = face["landmarks_xy"] * np.asarray(
-                [scale_x, scale_y], dtype=np.float32
-            )
+            landmarks = face["landmarks_xy"] * np.asarray([scale_x, scale_y], dtype=np.float32)
             points = landmarks[ring] - np.asarray([x1, y1], dtype=np.float32)
             crop_mask = _polygon_mask(y2 - y1, x2 - x1, points, rgb.device, rgb.dtype)
             alpha_height, alpha_width = full_alpha.shape
@@ -351,24 +297,20 @@ def _stage_face_foregrounds(
                 background_options["mask_resize_method"],
             )[0]
             crop_mask = crop_mask * alpha_crop.to(crop_mask)
-            crop_mask = _expand_mask(crop_mask, face_options["mask_expansion"]).clamp(
-                0, 1
-            )[None]
+            crop_mask = _expand_mask(crop_mask, face_options["mask_expansion"]).clamp(0, 1)[None]
             if not torch.any(crop_mask > 0):
                 continue
             socket = f"{key}_face_{face_index}"
-            result.append(
-                {
-                    "socket": socket,
-                    "image": rgb[:, y1:y2, x1:x2],
-                    "mask": crop_mask,
-                    "is_face": True,
-                    "parent_socket": key,
-                    "uses_embedded_alpha": True,
-                    "default_scale": face_options["initial_face_scale"],
-                    "feather_radius": face_options["face_feather_radius"],
-                }
-            )
+            result.append({
+                "socket": socket,
+                "image": rgb[:, y1:y2, x1:x2],
+                "mask": crop_mask,
+                "is_face": True,
+                "parent_socket": key,
+                "uses_embedded_alpha": True,
+                "default_scale": face_options["initial_face_scale"],
+                "feather_radius": face_options["face_feather_radius"],
+            })
     staged["layers"] = result
     staged["face_warning_count"] = warning_count
     return staged
