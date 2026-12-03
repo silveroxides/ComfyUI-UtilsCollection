@@ -54,7 +54,7 @@
       "properties": {},
       "title": "Guide: Simple Single-Wire",
       "widgets_values": [
-        "# Mode 1: Single-Wire Auto Windows (Default)\n\n### Best For\n- One long timed prompt (10s to 60s+) in a single run.\n- Simplest setup with no extra splitter nodes needed.\n\n### Setup Steps\n1. Wire `context_config` from **H3 Context Patcher** straight to the **Encoder**.\n2. Set `length` on the encoder to your full video length (must exceed `context_length`).\n3. Run sampling with **SamplerCustomAdvanced**.\n\n### Important Rule\n- Do NOT chain **Context Patcher** -> **Timeline Splitter** -> **Encoder** together.\n- The encoder already slices the prompt internally when `context_config` is wired.\n\n### Recommended Defaults\n- `context_length = 124`, `context_overlap = 5` (ideal for timed prompts and video refs).\n- Raise overlap to `22` only for loose prompts without tight timing.\n- `sequential_steps = 4`, `carry_frames = 5` (keeps characters consistent).\n- No timeline? Unplug `context_config` and turn `freenoise` off.\n"
+        "# Mode 1: Single-Wire Auto Windows (Default)\n\n### Best For\n- One long timed prompt (10s to 60s+) in a single run.\n- Simplest setup with no extra splitter nodes needed.\n\n### Setup Steps\n1. Wire `context_config` from **H3 Context Patcher** straight to the **Encoder**.\n2. Leave Encoder `length = 0` to auto-detect full video duration from the timeline prompt (or enter an explicit frame count above `context_length`).\n3. Run sampling with **SamplerCustomAdvanced**.\n\n### Important Rule\n- Do NOT chain **Context Patcher** -> **Timeline Splitter** -> **Encoder** together.\n- The encoder already slices the prompt internally when `context_config` is wired.\n\n### Recommended Defaults\n- `context_length = 124`, `context_overlap = 5` (ideal for timed prompts and video refs).\n- Raise overlap to `22` only for loose prompts without tight timing.\n- `sequential_steps = 4`, `carry_frames = 5` (keeps characters consistent).\n- No timeline? Unplug `context_config` and turn `freenoise` off.\n"
       ],
       "color": "#2a363b",
       "bgcolor": "#3f5159"
@@ -64,7 +64,7 @@
       "type": "UNETLoader",
       "pos": [
         40,
-        900
+        940
       ],
       "size": [
         330,
@@ -98,7 +98,7 @@
       "type": "CLIPLoader",
       "pos": [
         40,
-        1030
+        1070
       ],
       "size": [
         330,
@@ -133,7 +133,7 @@
       "type": "VAELoader",
       "pos": [
         40,
-        1180
+        1220
       ],
       "size": [
         330,
@@ -167,7 +167,7 @@
       "type": "VAELoader",
       "pos": [
         40,
-        1280
+        1320
       ],
       "size": [
         330,
@@ -201,7 +201,7 @@
       "type": "PrimitiveStringMultiline",
       "pos": [
         430,
-        900
+        940
       ],
       "size": [
         410,
@@ -233,8 +233,8 @@
       "id": 8,
       "type": "UC_MiniMaxH3ContextPatcher",
       "pos": [
-        960,
-        900
+        1000,
+        940
       ],
       "size": [
         340,
@@ -287,8 +287,8 @@
       "id": 9,
       "type": "UC_UnifiedAttentionPatcher",
       "pos": [
-        960,
-        1240
+        1000,
+        1280
       ],
       "size": [
         330,
@@ -325,8 +325,8 @@
       "id": 10,
       "type": "UC_MiniMaxH3Cache",
       "pos": [
-        960,
-        1375
+        1000,
+        1415
       ],
       "size": [
         330,
@@ -369,12 +369,12 @@
       "id": 11,
       "type": "UC_MiniMaxH3ClipContinuationEncoder",
       "pos": [
-        1420,
-        900
+        1500,
+        940
       ],
       "size": [
-        360,
-        560
+        400,
+        720
       ],
       "flags": {},
       "order": 10,
@@ -485,7 +485,7 @@
         "",
         1344,
         768,
-        243,
+        0,
         1.0,
         "match",
         384,
@@ -498,8 +498,8 @@
       "id": 12,
       "type": "BasicGuider",
       "pos": [
-        1900,
-        900
+        2060,
+        940
       ],
       "size": [
         240,
@@ -538,8 +538,8 @@
       "id": 13,
       "type": "RandomNoise",
       "pos": [
-        1900,
-        1010
+        2060,
+        1050
       ],
       "size": [
         240,
@@ -571,8 +571,8 @@
       "id": 14,
       "type": "KSamplerSelect",
       "pos": [
-        1900,
-        1135
+        2060,
+        1175
       ],
       "size": [
         240,
@@ -603,8 +603,8 @@
       "id": 15,
       "type": "BasicScheduler",
       "pos": [
-        1900,
-        1235
+        2060,
+        1275
       ],
       "size": [
         240,
@@ -643,8 +643,8 @@
       "id": 16,
       "type": "SamplerCustomAdvanced",
       "pos": [
-        2210,
-        990
+        2370,
+        1030
       ],
       "size": [
         260,
@@ -705,8 +705,8 @@
       "id": 17,
       "type": "VAEDecode",
       "pos": [
-        2540,
-        950
+        2700,
+        990
       ],
       "size": [
         210,
@@ -746,8 +746,8 @@
       "id": 18,
       "type": "VAEDecodeAudio",
       "pos": [
-        2540,
-        1070
+        2700,
+        1110
       ],
       "size": [
         210,
@@ -787,8 +787,8 @@
       "id": 19,
       "type": "UC_SaveVideo",
       "pos": [
-        2820,
-        950
+        2980,
+        990
       ],
       "size": [
         310,
@@ -1035,65 +1035,60 @@
   ],
   "groups": [
     {
-      "id": 1,
       "title": "Guide & Wiring: Simple Single-Wire Long Prompt",
       "bounding": [
-        4,
-        6,
-        1402,
-        780
+        0,
+        0,
+        1410,
+        790
       ],
       "color": "#2a4d69",
       "font_size": 24,
       "flags": {}
     },
     {
-      "id": 2,
       "title": "1. Loaders & Long Prompt",
       "bounding": [
-        4,
-        836,
-        872,
-        538
+        0,
+        870,
+        880,
+        548
       ],
       "color": "#3f5e7a",
       "font_size": 24,
       "flags": {}
     },
     {
-      "id": 3,
       "title": "2. Model & Patchers",
       "bounding": [
-        924,
-        836,
-        412,
-        765
+        960,
+        870,
+        420,
+        775
       ],
       "color": "#2f5d62",
       "font_size": 24,
       "flags": {}
     },
     {
-      "id": 4,
       "title": "3. Single-Wire Encoder",
       "bounding": [
-        1384,
-        836,
-        432,
-        660
+        1460,
+        870,
+        480,
+        830
       ],
       "color": "#4a5568",
       "font_size": 24,
       "flags": {}
     },
     {
-      "id": 5,
       "title": "4. Sample & Decode",
       "bounding": [
-        1864,
-        836,
-        1302,
-        541
+        2020,
+        870,
+        1310,
+        551
       ],
       "color": "#5a4b81",
       "font_size": 24,

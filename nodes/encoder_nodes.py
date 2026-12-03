@@ -2977,7 +2977,7 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                 io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Raw MiniMax H3 prompt. Picture labels are supplied by Core from the connected image roles."),
                 io.Int.Input("width", default=1344, min=32, max=nodes.MAX_RESOLUTION, step=32),
                 io.Int.Input("height", default=768, min=32, max=nodes.MAX_RESOLUTION, step=32),
-                io.Int.Input("length", default=124, min=5, max=3600, step=17, tooltip="Frame count at 24 fps, snapped upward to MiniMax H3's 17k+5 temporal grid."),
+                io.Int.Input("length", default=124, min=0, max=3600, step=1, tooltip="Frame count at 24 fps, snapped upward to MiniMax H3's 17k+5 temporal grid. Set to 0 to detect total duration automatically from a timestamped prompt timeline (falls back to 124 frames if no timeline is present)."),
                 VisualFusionConfig.Input(
                     "visual_fusion_config",
                     display_name="Fusion Config",

@@ -540,6 +540,7 @@ class UC_MiniMaxH3ContextPatcher(io.ComfyNode):
                     "fuse_method",
                     options=list(H3_CONTEXT_FUSE_METHODS),
                     default="pyramid",
+                    advanced=True,
                     tooltip="How overlapping window predictions are blended. Pyramid (default) tapers window edges smoothly; relative weights by distance from boundaries; overlap-linear ramps only the overlap zone; flat averages evenly.",
                 ),
                 io.Int.Input(
@@ -557,12 +558,13 @@ class UC_MiniMaxH3ContextPatcher(io.ComfyNode):
                     max=H3_CONTEXT_MAX_FRAMES,
                     step=17,
                     optional=True,
+                    advanced=True,
                     tooltip="Real frames at the end of the previous window held fixed during sequential steps (17n + 5 grid; values at or above context_overlap hold the full overlap). Default 5 (~0.2s) anchors the boundary while letting the rest of the overlap adapt.",
                 ),
                 io.Boolean.Input("freenoise", default=True, optional=True, advanced=True, tooltip="Shuffles initial noise across sliding windows so longer clips avoid repeating motion patterns. Leave enabled (default) for joint sampling; ignored automatically when sequential_steps is above 0."),
                 io.Boolean.Input("split_conds_to_windows", default=False, optional=True, advanced=True, tooltip="Routes combined regional conditionings (from ConditioningCombine) to matching windows in sequence. Leave disabled (default) to apply the same prompt across every window."),
                 io.Boolean.Input("slice_ref_video", default=True, optional=True, advanced=True, tooltip="Slices full-length reference videos (matching the target clip duration) and their audio per window instead of passing the entire reference clip into every window. Leave enabled (default) for video-to-video and upscaling; disable to keep full reference clips in every window."),
-                io.Boolean.Input("enabled", default=True, optional=True, tooltip="Enables sliding context window patching. Turn off to pass the model through untouched and evaluate the full clip in one pass."),
+                io.Boolean.Input("enabled", default=True, optional=True, advanced=True, tooltip="Enables sliding context window patching. Turn off to pass the model through untouched and evaluate the full clip in one pass."),
             ],
             outputs=[
                 io.Model.Output("model", display_name="model", tooltip="MiniMax H3 model configured for sliding context window sampling, ready to connect to downstream patchers, guiders, or samplers."),

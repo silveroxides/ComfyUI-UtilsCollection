@@ -811,6 +811,20 @@ def minimax_h3_frame_count(length: int) -> int:
     return frame_count
 
 
+def resolve_minimax_h3_length(length, prompt: str | None = None, default_frames: int = 124) -> int:
+    """Resolve explicit H3 length or auto-detect total frames from a timestamped prompt when length <= 0."""
+    raw = int(length or 0)
+    if raw > 0:
+        return minimax_h3_frame_count(raw)
+    if prompt:
+        from .minimax_h3_timeline_helpers import H3_FPS, parse_h3_timeline_prompt
+
+        parsed = parse_h3_timeline_prompt(prompt)
+        if parsed is not None and parsed.get("max_end_seconds", 0.0) > 0.0:
+            return minimax_h3_frame_count(max(22, int(round(parsed["max_end_seconds"] * H3_FPS))))
+    return minimax_h3_frame_count(default_frames)
+
+
 def _extract_uc_segment_meta(*sources) -> tuple[int | None, int | None]:
     ov = None
     pad = None
@@ -3495,7 +3509,8 @@ def _minimax_h3_stage1_vae(item: dict, cache) -> dict:
 
     clip = cache.prepare_clip(clip)
 
-    latent, frame_count = minimax_h3_empty_av_latent(width, height, length)
+    resolved_length = resolve_minimax_h3_length(length, prompt=item.get("prompt")) if int(length or 0) <= 0 else length
+    latent, frame_count = minimax_h3_empty_av_latent(width, height, resolved_length)
     seg_ov, seg_pad = _extract_uc_segment_meta(length, video, audio)
     if seg_ov is not None:
         latent["uc_overlap_frames"] = seg_ov
@@ -4061,6 +4076,19 @@ def execute_batch_minimax_h3_image_to_video(items: list[dict], enable_caching="a
     with H3EncoderCache(enable_caching) as cache:
         # STAGE 1: VAE across all entries sequentially (VAE loaded in VRAM once!)
         stage1_results = [_minimax_h3_stage1_vae(item, cache) for item in items]
+
+        if len(items) > 1:
+            first_ctx = items[0].get("context_config")
+            if isinstance(first_ctx, Mapping) and first_ctx.get("enabled", True):
+                ctx_len = int(first_ctx.get("context_length", 124))
+                if all(int(res["frame_count"]) <= ctx_len for res in stage1_results):
+                    logging.warning(
+                        "[UC MiniMax H3] Received a %d-item list with context_config active (context_length=%d), but every item is <= %d frames. "
+                        "Context windows will be skipped. For automatic Context Windows, connect Context Patcher directly to the Encoder without Timeline Window Splitter.",
+                        len(items),
+                        ctx_len,
+                        ctx_len,
+                    )
 
         # STAGE 2: Audio VAE across all entries sequentially (Audio VAE loaded in VRAM once!)
         for i, item in enumerate(items):

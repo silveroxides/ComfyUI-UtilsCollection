@@ -4486,7 +4486,7 @@ def patch_minimax_h3_context_windows(
     import comfy.patcher_extension
 
     w_frames = h3_snap_frame_count(max(22, parse_h3_context_frames(raw_length, 124)))
-    ov_frames = h3_snap_frame_count(max(5, parse_h3_context_frames(raw_overlap, 39)))
+    ov_frames = h3_snap_frame_count(max(5, parse_h3_context_frames(raw_overlap, 5)))
     c_frames = h3_snap_frame_count(max(5, parse_h3_context_frames(carry_frames, 5)))
 
     # Convert frames on the 17n+5 grid to DiT video latent temporal units (5n+2)
