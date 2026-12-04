@@ -105,6 +105,7 @@ def test_plan_h3_schedule_spans_and_records():
 def test_prepare_chunk_guider_isolation():
 
     class FakeGuider:
+
         def __init__(self):
             self.original_conds = {"positive": [["p0", {}]], "negative": [["n0", {}]]}
             self.model_options = {}
@@ -138,6 +139,7 @@ def test_start_sampling_loop_mock():
     cond = [[torch.zeros([1, 5, 16]), {}]]
 
     class MockGuider:
+
         def __init__(self):
             self.original_conds = {"positive": cond, "negative": None}
             self.model_options = {}
@@ -193,6 +195,7 @@ def test_h3_source_audio_is_encoded_pinned_and_returned_cleanly():
     cond = [[torch.zeros([1, 5, 16]), {}]]
 
     class MockGuider:
+
         def __init__(self):
             self.original_conds = {"positive": cond, "negative": None}
             self.model_options = {}
@@ -248,6 +251,7 @@ def test_h3_loop_sampler_execute_handles_all_input_variants():
     multi_cond = [single_cond, single_cond]
 
     class FakeModel:
+
         def __init__(self):
             self.model_options = {}
 
@@ -261,6 +265,7 @@ def test_h3_loop_sampler_execute_handles_all_input_variants():
             return torch.float16
 
     class MockGuider:
+
         def __init__(self):
             self.original_conds = {"positive": single_cond, "negative": None}
             self.model_options = {}
@@ -381,6 +386,31 @@ def test_node_schema():
     with av.open(src_buf, mode="r") as container:
         keyframe_indices = [idx for idx, packet in enumerate(container.demux(container.streams.video[0])) if packet.pts is not None and packet.is_keyframe]
     assert 0 in keyframe_indices and 10 in keyframe_indices
+
+    # Verify trim_video_list_overlap trims leading overlap frames/audio from video_list[1:] only
+    f_trim, a_trim, _, _, l_trim, v_trim, _, _, _ = split_h3_video_components_into_segments(vid_200, megapixels=0.0, overlap_frames=5, enable_whisper=False, return_trim_metadata=True, trim_video_list_overlap=True)
+    assert l_trim == [124, 90]
+    assert f_trim[0].shape[0] == 124 and f_trim[1].shape[0] == 90
+    assert a_trim[1]["waveform"].shape[-1] == ((round(90 / 24 * 32000) + 799) // 800) * 800
+    assert v_trim[0].get_components().images.shape[0] == 124
+    assert v_trim[1].get_components().images.shape[0] == 85
+    assert getattr(v_trim[1], "_uc_overlap_frames", None) == 0
+
+    # Verify scene_cut_snap snaps strictly to neighboring 17k+5 candidates within tolerance, handles dark cuts, and rejects single-frame flashes
+    frames_345 = torch.zeros(345, 32, 32, 3)
+    frames_345[:154, :, :16, 0] = 0.08
+    frames_345[:154, :, 16:, 2] = 0.05
+    frames_345[154:, :16, :, 1] = 0.09  # dark-to-dark cut at f154 -> 4 frames from f158 (175 - 17)
+    frames_345[154:, 16:, :, 0] = 0.04
+    frames_345[192] = 1.0  # single-frame white flash right on candidate f192 (must be rejected)
+    vid_345 = types.SimpleNamespace(get_components=lambda: types.SimpleNamespace(images=frames_345, frame_rate=24, audio=None))
+    _, _, _, _, l_off, _, _, _, _ = split_h3_video_components_into_segments(vid_345, megapixels=0.0, segment_count=2, overlap_frames=5, enable_whisper=False, return_trim_metadata=True, scene_cut_snap="disabled")
+    assert l_off == [175, 175]
+    _, _, _, _, l_2f, _, _, _, _ = split_h3_video_components_into_segments(vid_345, megapixels=0.0, segment_count=2, overlap_frames=5, enable_whisper=False, return_trim_metadata=True, scene_cut_snap="±2 frames (0.08s)")
+    assert l_2f == [175, 175]
+    _, _, _, _, l_4f, _, _, _, trail_4f = split_h3_video_components_into_segments(vid_345, megapixels=0.0, segment_count=2, overlap_frames=5, enable_whisper=False, return_trim_metadata=True, scene_cut_snap="±4 frames (0.17s)")
+    assert l_4f == [158, 192]
+    assert trail_4f == [0, 0]
 
 
 def test_dmad_scheduler_exact_values():
