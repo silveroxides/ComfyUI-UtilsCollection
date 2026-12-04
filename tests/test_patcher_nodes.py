@@ -33,6 +33,9 @@ def test_unified_attention_schema_keeps_mode_settings_separate():
     assert [value.id for value in options["SageAttention"].inputs] == ["sage_mode", "allow_compile", "h3_memory_optimizations"]
     assert [value.id for value in options["Sparse / Spark-Attn"].inputs] == ["keep_percent", "start_percent", "end_percent", "min_tokens", "dense_blocks", "sink_conditioning", "dense_backend", "sigmas"]
     assert options["Sparse / Spark-Attn"].inputs[-1].optional
+    spark_inputs = {value.id: value for value in options["Sparse / Spark-Attn"].inputs}
+    assert spark_inputs["min_tokens"].default == 0
+    assert spark_inputs["dense_backend"].default == "pytorch"
     assert all(value.tooltip for value in options["Sparse / Spark-Attn"].inputs)
     assert [value.id for value in options["Sparse / MiniMax H3 SLA"].inputs] == ["sparsity", "block_size", "dense_tail_steps", "protect_reference_media", "dense_backend", "minimax_h3_sla_config"]
     assert [value.id for value in options["Sparse / MiniMax H3 Sol"].inputs] == ["tau", "block_size", "start_percent", "end_percent", "sink_conditioning", "dense_backend", "sigmas"]
@@ -51,7 +54,7 @@ def test_unified_attention_schema_keeps_mode_settings_separate():
     assert len(options["SageAttention"].inputs) + 1 == 4
 
 
-def test_unified_attention_spark_attn_guard_and_routing(monkeypatch):
+def test_unified_attention_spark_attn_guard_and_routing(monkeypatch, caplog):
 
     class FakeSampling:
 
@@ -138,11 +141,14 @@ def test_unified_attention_spark_attn_guard_and_routing(monkeypatch):
     assert len(calls) == 1
     assert calls[0] == {"topk_ratio": 0.25, "sink_blocks": [0, 2], "sink_q": [0, 2], "key_order_from": 128, "token_aug": 0}
 
-    # Block in dense_blocks ("0, 2-3") and masked call both fall back to dense.
-    override(fake_dense, q, q, q, heads=1, transformer_options={"block_index": 3})
-    override(fake_dense, q, q, q, heads=1, mask=torch.ones((1, 1, 256, 256)), transformer_options={"block_index": 1})
+    # Block in dense_blocks ("0, 2-3") and masked call both fall back to dense and emit WARNING logs.
+    with caplog.at_level(logging.WARNING):
+        override(fake_dense, q, q, q, heads=1, transformer_options={"block_index": 3})
+        override(fake_dense, q, q, q, heads=1, mask=torch.ones((1, 1, 256, 256)), transformer_options={"block_index": 1})
     assert len(calls) == 1
     assert len(dense_calls) == 2
+    assert any("Spark-Attn falling back to dense" in record.message and "dense_blocks" in record.message for record in caplog.records)
+    assert any("Spark-Attn falling back to dense" in record.message and "attention mask" in record.message for record in caplog.records)
 
     # Connected manual sigmas (4 steps starting below 1.0) map start_percent/end_percent onto exact steps.
     manual_sigmas = torch.tensor([0.70, 0.50, 0.30, 0.10, 0.0], dtype=torch.float32)

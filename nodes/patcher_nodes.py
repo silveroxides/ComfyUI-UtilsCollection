@@ -150,12 +150,12 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
                     ),
                     io.Int.Input(
                         "min_tokens",
-                        default=12288,
+                        default=0,
                         min=0,
                         max=1 << 20,
                         step=512,
                         advanced=True,
-                        tooltip="Minimum size before the speedup activates. Short clips or small images stay at full quality automatically because skipping work does not save time on them. Default 12288 fits long video clips; lower it if you want the speedup to kick in on shorter clips or images.",
+                        tooltip="Minimum sequence size before Spark-Attn runs. Default 0 always runs Spark-Attn without skipping. Raise to e.g. 12288 if you want short clips or small images to use dense_backend instead (roughly 4,000 tokens for a 1024x1024 image, 30,000+ for a 5s 768p video; check the console log for your run's exact token count).",
                     ),
                     io.String.Input(
                         "dense_blocks",
@@ -173,9 +173,9 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
                     io.Combo.Input(
                         "dense_backend",
                         options=list(SLA_DENSE_BACKENDS),
-                        default="auto",
+                        default="pytorch",
                         advanced=True,
-                        tooltip="Attention engine used on full-quality steps or when Spark-Attn is skipped. auto (default) uses ComfyUI's normal attention; choose another only if you want a specific fast fallback.",
+                        tooltip="Attention engine used on full-quality steps or when Spark-Attn cannot run. pytorch (default) uses full-precision PyTorch attention so dense fallbacks never drop into quantized INT8 attention on pi-H3. Choose auto to use ComfyUI's global attention backend, or pick a faster backend explicitly.",
                     ),
                     io.Sigmas.Input(
                         "sigmas",

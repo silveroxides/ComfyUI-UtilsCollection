@@ -1567,10 +1567,10 @@ class SparkAttentionConfig:
     keep_percent: float = 20.0
     start_percent: float = 0.0
     end_percent: float = 1.0
-    min_tokens: int = 12288
+    min_tokens: int = 0
     dense_blocks: str = ""
     sink_conditioning: str = "exact_kv_and_rows"
-    dense_backend: str = "auto"
+    dense_backend: str = "pytorch"
 
     def validate(self) -> SparkAttentionConfig:
         if not math.isfinite(self.keep_percent) or not (0.5 <= self.keep_percent <= 95.0):
@@ -2652,9 +2652,7 @@ def _resolve_sigma_window(model_sampling: Any, start_percent: float, end_percent
             sigma_start = float("inf") if start_step == 0 else 0.5 * (step_sigmas[start_step - 1] + step_sigmas[start_step])
             sigma_end = 0.0 if end_step == total_steps else 0.5 * (step_sigmas[end_step - 1] + step_sigmas[end_step])
             return sigma_start, sigma_end
-    sigma_start = float("inf") if start_percent <= 0.0 else float(model_sampling.percent_to_sigma(start_percent))
-    sigma_end = 0.0 if end_percent >= 1.0 else float(model_sampling.percent_to_sigma(end_percent))
-    return sigma_start, sigma_end
+    return float(model_sampling.percent_to_sigma(start_percent)), float(model_sampling.percent_to_sigma(end_percent))
 
 
 def _patch_h3_sol_attention(model: Any, config: MiniMaxH3SolAttentionConfig, sigmas: Any = None) -> Any:
@@ -2778,13 +2776,21 @@ class _SparkAttnRuntime:
     def reset(self) -> None:
         self.pooled: dict[Any, tuple[torch.Tensor, torch.Tensor]] = {}
         self.reported_fallbacks: set[str] = set()
+        self.reported_active: set[str] = set()
         self.sparse_disabled_reason: str | None = None
 
-    def report_once(self, reason: str, level: int = logging.INFO) -> None:
+    def report_active_once(self, path: str, tokens: int) -> None:
+        key = f"{path}:{tokens}"
+        if key in self.reported_active:
+            return
+        self.reported_active.add(key)
+        logging.getLogger(__name__).info("Spark-Attn active (%s): %d tokens, keep=%.1f%%.", path, tokens, self.config.keep_percent)
+
+    def report_once(self, reason: str, level: int = logging.WARNING) -> None:
         if reason in self.reported_fallbacks:
             return
         self.reported_fallbacks.add(reason)
-        logging.getLogger(__name__).log(level, "Spark-Attn using dense attention: %s.", reason)
+        logging.getLogger(__name__).log(level, "Spark-Attn falling back to dense (%s): %s.", self.config.dense_backend, reason)
 
     def dense_reason(self, transformer_options: dict[str, Any], tokens: int, block_index: Any) -> str | None:
         if self.sparse_disabled_reason is not None:
@@ -2866,6 +2872,7 @@ def _make_spark_attn_override(runtime: _SparkAttnRuntime, ck: Any) -> Callable[.
     def run(dense, q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
         options = kwargs.get("transformer_options") or {}
         if mask is not None:
+            runtime.report_once("attention mask is present")
             return dense(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
         qt = q.peek()
         tokens = qt.shape[2] if skip_reshape else qt.shape[1]
@@ -2904,6 +2911,7 @@ def _make_spark_attn_override(runtime: _SparkAttnRuntime, ck: Any) -> Callable[.
                 token_aug=0,
                 key_order_from=sink[1] * SPARK_ATTN_BLOCK_SIZE,
             ).to(orig_dtype)
+            runtime.report_active_once("standard", tokens)
             return out.transpose(1, 2) if skip_output_reshape else out.reshape(batch, -1, heads * dim_head)
         except Exception as error:
             runtime.sparse_disabled_reason = f"Spark-Attn kernel failed with {error.__class__.__name__}: {error}"
@@ -2958,6 +2966,7 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
                 rope_eps=attn.q_norm.eps,
                 key_order_from=sink[1] * SPARK_ATTN_BLOCK_SIZE,
             )
+            runtime.report_active_once("chunked_h3", n_tokens)
             return attn.out_proj(out.view(n_tokens, heads * head_dim))
         except Exception as error:
             runtime.sparse_disabled_reason = f"Spark-Attn chunked kernel failed with {error.__class__.__name__}: {error}"
@@ -2969,9 +2978,23 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
         rope_freqs = args.get("rope_freqs")
         options = args.get("transformer_options") or {}
         attn = block.attn
-        eligible = (rope_freqs is not None and x.dtype == torch.bfloat16 and x.device.type == "cuda" and attn.head_dim == SPARK_ATTN_HEAD_DIM and runtime.dense_reason(options, x.shape[0], block_index) is None and ck.sol_attn_is_available(x.device))
-        if eligible:
+        reason = None
+        if rope_freqs is None:
+            reason = "MiniMax H3 chunked path missing rope_freqs"
+        elif x.dtype != torch.bfloat16:
+            reason = f"MiniMax H3 chunked path requires bfloat16 (got {x.dtype})"
+        elif x.device.type != "cuda":
+            reason = "attention tensors are not on CUDA"
+        elif attn.head_dim != SPARK_ATTN_HEAD_DIM:
+            reason = f"head_dim {attn.head_dim} != {SPARK_ATTN_HEAD_DIM}"
+        else:
+            reason = runtime.dense_reason(options, x.shape[0], block_index)
+            if reason is None and not ck.sol_attn_is_available(x.device):
+                reason = "no compiled comfy-kitchen Spark-Attn kernel for this GPU"
+        if reason is None:
             args = {**args, "attention": attention}
+        else:
+            runtime.report_once(reason)
         return extra["original_block"](args)
 
     return block_patch
@@ -2981,7 +3004,15 @@ def _make_spark_chunked_override(runtime: _SparkAttnRuntime, ck: Any):
 
     def override(qkv_chunks, heads, pe, q_scale, k_scale, eps, transformer_options):
         n = pe.shape[2]
-        if (runtime.dense_reason(transformer_options, n, transformer_options.get("block_index")) is not None or q_scale.shape[-1] != SPARK_ATTN_HEAD_DIM or q_scale.dtype not in (torch.bfloat16, torch.float16) or not ck.sol_attn_is_available(pe.device)):
+        reason = runtime.dense_reason(transformer_options, n, transformer_options.get("block_index"))
+        if reason is None and q_scale.shape[-1] != SPARK_ATTN_HEAD_DIM:
+            reason = f"head_dim {q_scale.shape[-1]} != {SPARK_ATTN_HEAD_DIM}"
+        elif reason is None and q_scale.dtype not in (torch.bfloat16, torch.float16):
+            reason = f"unsupported chunked dtype {q_scale.dtype}"
+        elif reason is None and not ck.sol_attn_is_available(pe.device):
+            reason = "no compiled comfy-kitchen Spark-Attn kernel for this GPU"
+        if reason is not None:
+            runtime.report_once(reason)
             return None
         key = (transformer_options.get("block_type"), transformer_options.get("block_index"), n, tuple(transformer_options.get("uuids", ())))
         try:
@@ -2997,6 +3028,7 @@ def _make_spark_chunked_override(runtime: _SparkAttnRuntime, ck: Any):
                 rope_split_half=False,
                 key_order_from=0,
             )
+            runtime.report_active_once("chunked", n)
             return out.view(1, n, heads * SPARK_ATTN_HEAD_DIM)
         except Exception as error:
             runtime.sparse_disabled_reason = f"Spark-Attn chunked kernel failed with {error.__class__.__name__}: {error}"
@@ -3075,10 +3107,10 @@ def patch_unified_attention_model(model: Any, attention_mode: dict[str, Any]) ->
             keep_percent=attention_mode.get("keep_percent", 20.0),
             start_percent=attention_mode.get("start_percent", 0.0),
             end_percent=attention_mode.get("end_percent", 1.0),
-            min_tokens=attention_mode.get("min_tokens", 12288),
+            min_tokens=attention_mode.get("min_tokens", 0),
             dense_blocks=attention_mode.get("dense_blocks", ""),
             sink_conditioning=attention_mode.get("sink_conditioning", "exact_kv_and_rows"),
-            dense_backend=attention_mode.get("dense_backend", "auto"),
+            dense_backend=attention_mode.get("dense_backend", "pytorch"),
         )
         return _patch_spark_attention(model, config, sigmas=attention_mode.get("sigmas"))
     if mode == "Sparse / MiniMax H3 Radial":
