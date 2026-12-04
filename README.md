@@ -42,6 +42,7 @@ Native inference uses ComfyUI model management and attention, UEL safetensors lo
 - `UC_MiniMaxH3ClipContinuationTrim`
 - `UC_MiniMaxH3ClipContinuationAccumulate`
 - `UC_H3RefVideoSegments`
+- `UC_UnifiedNoise`
 - `UC_MiniMaxH3BasePromptBuilder`
 - `UC_MiniMaxH3DynamicPromptBuilder`
 - `UC_MiniMaxH3JSONToPrompt`

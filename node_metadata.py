@@ -192,6 +192,7 @@ DESCRIPTIONS = {
     "UC_MiniMaxH3ClipContinuationEncoder": "Encodes MiniMax H3 prompts and reference media while pinning a saved clip's ending so motion and sound continue seamlessly across clips.",
     "UC_MiniMaxH3ClipContinuationApply": "Pins the ending frames and sound of your previous clip onto the start of the new clip so motion, characters, and music continue seamlessly across the cut without re-encoding.",
     "UC_MiniMaxH3ClipContinuationSampler": "Samples a list of MiniMax H3 video segments in a single run, automatically slicing each finished segment's latent video and audio tail into the next segment without re-encoding media.",
+    "UC_UnifiedNoise": "Generates starting noise for image, video, and joint audio-video models such as MiniMax H3 and LTX-2, supporting standard Gaussian, fractal, pyramid, Perlin, wavelet, Brownian, and contrast-shaping patterns.",
     "UC_MiniMaxH3RefVid": "Prepares video frames, audio, and matching generation dimensions for MiniMax H3 reference video workflows.",
     "UC_H3RefVideoSegments": "Prepares all sequential H3 reference segments as list outputs for multi-chunk captioning and conditioning workflows.",
     "UC_CreateListOfSame": "Creates a list containing the input item repeated a specified number of times.",
@@ -286,6 +287,7 @@ EXTRA_ALIASES = {
     "UC_HighResolutionTilingGuide": ["tiling guide", "hires guide", "minimax upscale guide", "h3 spatial tile guide", "upscale wiring"],
     "UC_SAM3Detect": ["sam3 detect", "sam3 tiled", "sam3 segment", "sam3.1 detect", "open vocabulary segment"],
     "UC_SAM3SegmentPicker": ["sam3 picker", "segment picker", "interactive segment", "click mask", "sam3 canvas"],
+    "UC_UnifiedNoise": ["advanced noise", "unified noise", "fractal noise", "pyramid noise", "perlin noise", "nested tensor noise", "minimax h3 noise", "res4lyf noise"],
 }
 
 

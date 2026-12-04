@@ -314,6 +314,7 @@ class SamplingUtils(ComfyExtension):
             UC_MiniMaxH3ClipContinuationApply,
             UC_MiniMaxH3ClipContinuationSampler,
             UC_MiniMaxH3ClipContinuationAccumulateList,
+            UC_UnifiedNoise,
             *LOGIC_MATH_NODES,
             *SCHEDULER_NODES,
         ])

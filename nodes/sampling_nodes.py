@@ -4,7 +4,7 @@ import comfy.samplers
 from comfy_api.latest import io
 
 from ..helpers.model_helpers import apply_minimax_h3_clip_continuation
-from ..helpers.sampling_helpers import H3_CHUNK_SECONDS_OPTIONS, H3_OVERLAP_SECONDS_OPTIONS, parse_h3_seconds_option, sample_dmad_renoise, sample_minimax_h3_clip_continuation_chain, start_sampling_loop
+from ..helpers.sampling_helpers import H3_CHUNK_SECONDS_OPTIONS, H3_OVERLAP_SECONDS_OPTIONS, UNIFIED_AUDIO_NOISE_MODES, build_unified_advanced_noise, parse_h3_seconds_option, sample_dmad_renoise, sample_minimax_h3_clip_continuation_chain, start_sampling_loop
 
 
 class UC_H3LoopSampler(io.ComfyNode):
@@ -310,4 +310,84 @@ class UC_MiniMaxH3ClipContinuationSampler(io.ComfyNode):
         return io.NodeOutput(segment_latents, trim_leading_frames, trim_trailing_frames, combined_latent, last_latent)
 
 
-SAMPLING_NODES = [UC_H3LoopSampler, UC_H3RefVideoSegments, UC_SamplerDMADReNoise, UC_MiniMaxH3ClipContinuationApply, UC_MiniMaxH3ClipContinuationSampler]
+class UC_UnifiedNoise(io.ComfyNode):
+    """NestedTensor-aware advanced noise generator for standard image/video latents and joint audio-video models (MiniMax H3, LTX-2)."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="UC_UnifiedNoise",
+            display_name="Unified Noise",
+            category="sampling/custom_sampling/noise",
+            description="Generates starting noise for image, video, and joint audio-video models such as MiniMax H3 and LTX-2, supporting standard Gaussian, fractal, pyramid, Perlin, wavelet, Brownian, and contrast-shaping patterns.",
+            search_aliases=["noise", "advanced noise", "fractal noise", "pyramid noise", "perlin noise", "minimax h3 noise"],
+            inputs=[
+                io.Int.Input("noise_seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, control_after_generate=True, tooltip="Seed for the starting noise pattern. Use the same seed to repeat a result, or change it for a different composition and motion."),
+                io.DynamicCombo.Input(
+                    "noise_type",
+                    options=[
+                        io.DynamicCombo.Option(
+                            key="fractal",
+                            inputs=[
+                                io.Float.Input("alpha", default=1.0, min=-4.0, max=4.0, step=0.1, tooltip="Balances broad shapes against fine texture. Default 1.0 favors smoother lighting and larger forms; raising it toward 2.0 makes lighting and shapes even broader; lowering below 0.0 emphasizes crisp fine detail; 0.0 matches standard Gaussian noise."),
+                                io.Float.Input("k", default=1.0, min=0.01, max=10.0, step=0.1, tooltip="Softens how strongly the fractal balance is applied. Lower values make the broad-versus-fine shift more noticeable; higher values pull the result closer to standard Gaussian noise."),
+                            ],
+                        ),
+                        io.DynamicCombo.Option(key="gaussian", inputs=[]),
+                        io.DynamicCombo.Option(key="gaussian_backwards", inputs=[]),
+                        io.DynamicCombo.Option(key="uniform", inputs=[]),
+                        io.DynamicCombo.Option(key="pyramid-cascade_B", inputs=[]),
+                        io.DynamicCombo.Option(key="pyramid-interpolated", inputs=[]),
+                        io.DynamicCombo.Option(key="pyramid-bilinear", inputs=[]),
+                        io.DynamicCombo.Option(key="pyramid-bicubic", inputs=[]),
+                        io.DynamicCombo.Option(key="pyramid-nearest", inputs=[]),
+                        io.DynamicCombo.Option(key="hires-pyramid-bilinear", inputs=[]),
+                        io.DynamicCombo.Option(key="hires-pyramid-bicubic", inputs=[]),
+                        io.DynamicCombo.Option(key="hires-pyramid-nearest", inputs=[]),
+                        io.DynamicCombo.Option(key="brownian", inputs=[]),
+                        io.DynamicCombo.Option(key="laplacian", inputs=[]),
+                        io.DynamicCombo.Option(
+                            key="studentt",
+                            inputs=[
+                                io.Float.Input("df", default=3.0, min=3.0, max=30.0, step=1.0, tooltip="Controls how strongly high-contrast peaks stand out. Default 3.0 gives bolder local contrast and sharper highlights; raising it pulls the result closer to standard Gaussian noise."),
+                            ],
+                        ),
+                        io.DynamicCombo.Option(key="wavelet", inputs=[]),
+                        io.DynamicCombo.Option(
+                            key="perlin",
+                            inputs=[
+                                io.Float.Input("scale", default=4.0, min=1.0, max=32.0, step=0.5, tooltip="Controls the size of smooth Perlin pattern regions. Lower values produce broader, softer light and color zones; higher values produce smaller, finer texture."),
+                                io.Int.Input("octaves", default=3, min=1, max=6, step=1, tooltip="Number of layered Perlin detail passes. Default 3 mixes broad lighting flow with fine variation; 1 looks very smooth, while higher values add finer grit."),
+                            ],
+                        ),
+                    ],
+                    tooltip="Pattern used for the starting noise. gaussian matches ComfyUI's default RandomNoise; fractal, pyramid-*, hires-pyramid-*, wavelet, and perlin adjust global lighting, composition, and texture; brownian gives smooth seed-consistent variation; uniform, laplacian, and studentt shift overall contrast.",
+                ),
+                io.Combo.Input(
+                    "audio_noise_mode",
+                    options=list(UNIFIED_AUDIO_NOISE_MODES),
+                    default="gaussian",
+                    optional=True,
+                    tooltip="Controls how the audio track is initialized on joint audio-video models like MiniMax H3 and LTX-2. gaussian (default) keeps audio clean with standard Gaussian noise while shaping only video; match_video applies the selected noise_type to audio as well.",
+                ),
+                io.Float.Input(
+                    "temporal_coherence",
+                    default=0.0,
+                    min=0.0,
+                    max=0.95,
+                    step=0.05,
+                    optional=True,
+                    tooltip="Shares noise smoothly across consecutive video frames without affecting audio. Default 0.0 uses fresh noise on every frame; small values (0.1–0.3) can reduce frame-to-frame flicker, while high values can stiffen motion.",
+                ),
+            ],
+            outputs=[
+                io.Noise.Output("noise", display_name="NOISE", tooltip="Starting noise generator ready to connect to SamplerCustomAdvanced, MiniMax H3 Clip Continuation Sampler, or any custom sampler."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, noise_seed, noise_type, audio_noise_mode="gaussian", temporal_coherence=0.0) -> io.NodeOutput:
+        return io.NodeOutput(build_unified_advanced_noise(noise_seed=noise_seed, noise_type=noise_type, audio_noise_mode=audio_noise_mode, temporal_coherence=temporal_coherence))
+
+
+SAMPLING_NODES = [UC_H3LoopSampler, UC_H3RefVideoSegments, UC_SamplerDMADReNoise, UC_MiniMaxH3ClipContinuationApply, UC_MiniMaxH3ClipContinuationSampler, UC_UnifiedNoise]

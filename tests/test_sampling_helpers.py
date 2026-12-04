@@ -32,7 +32,7 @@ from utils_collection_sampling_test.helpers.sampling_helpers import (
     strip_stale_keyframes,
 )
 from utils_collection_sampling_test.helpers.scheduler_helpers import dmad_scheduler, register_scheduler_handlers
-from utils_collection_sampling_test.nodes.sampling_nodes import UC_H3LoopSampler, UC_H3RefVideoSegments, UC_SamplerDMADReNoise
+from utils_collection_sampling_test.nodes.sampling_nodes import UC_H3LoopSampler, UC_H3RefVideoSegments, UC_SamplerDMADReNoise, UC_UnifiedNoise
 from utils_collection_sampling_test.nodes.scheduler_nodes import UC_DMADSchedule
 
 
@@ -506,3 +506,63 @@ def test_dmad_sampler_node_and_registration():
     register_scheduler_handlers()
     assert "dmad" in comfy.samplers.SCHEDULER_HANDLERS
     assert "dmad" in comfy.samplers.SCHEDULER_NAMES
+
+
+def test_unified_noise_nested_and_standard_contracts():
+    """Verify UC_UnifiedNoise schema, tooltips, determinism, unit variance, and NestedTensor + standard tensor support."""
+    schema = UC_UnifiedNoise.define_schema()
+    assert schema.node_id == "UC_UnifiedNoise"
+    assert all(inp.tooltip for inp in schema.inputs)
+    assert all(out.tooltip for out in schema.outputs)
+
+    # Standard 4D image latent across all 17 AdvancedNoise-parity options
+    img_latent = {"samples": torch.zeros(1, 16, 32, 32)}
+    noise_opt_keys = [opt.key for opt in schema.inputs[1].options]
+    assert noise_opt_keys == [
+        "fractal",
+        "gaussian",
+        "gaussian_backwards",
+        "uniform",
+        "pyramid-cascade_B",
+        "pyramid-interpolated",
+        "pyramid-bilinear",
+        "pyramid-bicubic",
+        "pyramid-nearest",
+        "hires-pyramid-bilinear",
+        "hires-pyramid-bicubic",
+        "hires-pyramid-nearest",
+        "brownian",
+        "laplacian",
+        "studentt",
+        "wavelet",
+        "perlin",
+    ]
+    for mode_key in noise_opt_keys:
+        payload = {"noise_type": mode_key}
+        if mode_key == "fractal":
+            payload.update({"alpha": 1.0, "k": 1.0})
+        elif mode_key == "studentt":
+            payload["df"] = 5.0
+        elif mode_key == "perlin":
+            payload.update({"scale": 4.0, "octaves": 3})
+        gen = UC_UnifiedNoise.execute(noise_seed=42, noise_type=payload).result[0]
+        n1 = gen.generate_noise(img_latent)
+        n2 = gen.generate_noise(img_latent)
+        assert isinstance(n1, torch.Tensor) and n1.shape == (1, 16, 32, 32)
+        assert torch.allclose(n1, n2)
+        assert abs(float(n1.mean())) < 0.15
+        assert 0.85 < float(n1.std()) < 1.15
+
+    # Joint NestedTensor (MiniMax H3 video 5D + audio 4D) with temporal coherence and audio_noise_mode
+    vid_t = torch.zeros(1, 24, 7, 16, 16)
+    aud_t = torch.zeros(1, 32, 2, 40)
+    nested_latent = {"samples": NestedTensor((vid_t, aud_t))}
+    gen_nested = UC_UnifiedNoise.execute(noise_seed=123, noise_type={"noise_type": "pyramid-bilinear"}, audio_noise_mode="gaussian", temporal_coherence=0.5).result[0]
+    out_nested = gen_nested.generate_noise(nested_latent)
+    assert isinstance(out_nested, NestedTensor)
+    n_vid, n_aud = out_nested.unbind()
+    assert n_vid.shape == vid_t.shape and n_aud.shape == aud_t.shape
+    assert 0.85 < float(n_vid.std()) < 1.15 and 0.85 < float(n_aud.std()) < 1.15
+    # Temporal coherence > 0 creates positive lag-1 frame correlation on video
+    frame_corr = float((n_vid[:, :, 0] * n_vid[:, :, 1]).mean())
+    assert frame_corr > 0.25

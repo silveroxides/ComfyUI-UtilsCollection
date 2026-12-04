@@ -2,6 +2,7 @@
 
 import copy
 import logging
+import math
 from collections.abc import Mapping
 from typing import Any, Optional, Sequence
 
@@ -891,7 +892,7 @@ def sample_dmad_renoise(model: Any, x: Any, sigmas: torch.Tensor, extra_args: Op
 
     from comfy.utils import model_trange as trange
 
-    s_in = x.new_ones([x.shape[0]]) if hasattr(x, "new_ones") else torch.ones((1,), device=getattr(x, "device", "cpu"))
+    s_in = x.new_ones([x.shape[0]]) if hasattr(x, "new_ones") else torch.ones((1, ), device=getattr(x, "device", "cpu"))
 
     for i in trange(total_steps, disable=disable):
         sigma = sigmas[i]
@@ -916,3 +917,299 @@ def sample_dmad_renoise(model: Any, x: Any, sigmas: torch.Tensor, extra_args: Op
             x = _blend_renoise(denoised, e, float(sigma_next), s_noise=s_noise)
 
     return x
+
+
+UNIFIED_NOISE_TYPES = (
+    "fractal",
+    "gaussian",
+    "gaussian_backwards",
+    "uniform",
+    "pyramid-cascade_B",
+    "pyramid-interpolated",
+    "pyramid-bilinear",
+    "pyramid-bicubic",
+    "pyramid-nearest",
+    "hires-pyramid-bilinear",
+    "hires-pyramid-bicubic",
+    "hires-pyramid-nearest",
+    "brownian",
+    "laplacian",
+    "studentt",
+    "wavelet",
+    "perlin",
+)
+UNIFIED_AUDIO_NOISE_MODES = ("gaussian", "match_video")
+
+
+def _normalize_unit_variance(tensor: torch.Tensor) -> torch.Tensor:
+    if tensor.ndim <= 1:
+        return tensor
+    dims = tuple(range(1, tensor.ndim))
+    mean = tensor.mean(dim=dims, keepdim=True)
+    std = tensor.std(dim=dims, unbiased=False, keepdim=True).clamp_min(1e-6)
+    return (tensor - mean) / std
+
+
+def _fractal_noise_2d(shape: tuple[int, ...], generator: torch.Generator, alpha: float = 1.0, k: float = 1.0) -> torch.Tensor:
+    if len(shape) < 4 or shape[-2] < 2 or shape[-1] < 2:
+        return torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator)
+    h, w = shape[-2], shape[-1]
+    lead = math.prod(shape[:-2])
+    white = torch.randn((lead, h, w), dtype=torch.float32, device="cpu", generator=generator)
+    spec = torch.fft.rfft2(white)
+    fy = torch.fft.fftfreq(h, device="cpu").view(h, 1)
+    fx = torch.fft.rfftfreq(w, device="cpu").view(1, -1)
+    freq = torch.sqrt(fy.square() + fx.square())
+    k_eff = max(1e-4, abs(float(k)))
+    scale = (k_eff + freq).pow(-0.5 * float(alpha))
+    if float(alpha) > 0.0:
+        scale[0, 0] = 0.0
+    shaped = torch.fft.irfft2(spec * scale.unsqueeze(0), s=(h, w))
+    return _normalize_unit_variance(shaped.reshape(shape))
+
+
+def _pyramid_noise_2d(shape: tuple[int, ...], generator: torch.Generator, discount: float = 0.8, mode: str = "bilinear") -> torch.Tensor:
+    if len(shape) < 4 or shape[-2] < 2 or shape[-1] < 2:
+        return torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator)
+    h, w = shape[-2], shape[-1]
+    lead = math.prod(shape[:-2])
+    interp_mode = mode if mode in ("bilinear", "bicubic", "nearest", "nearest-exact") else "bilinear"
+    align = False if interp_mode in ("bilinear", "bicubic") else None
+    acc = torch.randn((lead, 1, h, w), dtype=torch.float32, device="cpu", generator=generator)
+    weight = float(discount)
+    cur_h, cur_w = h, w
+    for _ in range(8):
+        cur_h = cur_h // 2
+        cur_w = cur_w // 2
+        if cur_h < 2 or cur_w < 2 or abs(weight) < 1e-4:
+            break
+        octave = torch.randn((lead, 1, cur_h, cur_w), dtype=torch.float32, device="cpu", generator=generator)
+        up = F.interpolate(octave, size=(h, w), mode=interp_mode, **({"align_corners": align} if align is not None else {}))
+        acc = acc + weight * up
+        weight *= float(discount)
+    return _normalize_unit_variance(acc.reshape(shape))
+
+
+def _cascade_b_pyramid_noise_2d(shape: tuple[int, ...], generator: torch.Generator, levels: int = 10, mode: str = "nearest") -> torch.Tensor:
+    if len(shape) < 4 or shape[-2] < 2 or shape[-1] < 2:
+        return torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator)
+    h, w = shape[-2], shape[-1]
+    lead = math.prod(shape[:-2])
+    acc = torch.randn((lead, 1, h, w), dtype=torch.float32, device="cpu", generator=generator)
+    for i in range(1, max(2, int(levels))):
+        cur_h = h // (2**i)
+        cur_w = w // (2**i)
+        if cur_h <= 1 or cur_w <= 1:
+            break
+        if (1 <= cur_h <= 16) or (1 <= cur_w <= 16):
+            octave = torch.randn((lead, 1, cur_h, cur_w), dtype=torch.float32, device="cpu", generator=generator)
+            acc = acc + F.interpolate(octave, size=(h, w), mode=mode) * (0.75**i)
+    return _normalize_unit_variance(acc.reshape(shape))
+
+
+def _hires_pyramid_noise_2d(shape: tuple[int, ...], generator: torch.Generator, discount: float = 0.7, mode: str = "bilinear") -> torch.Tensor:
+    if len(shape) < 4 or shape[-2] < 2 or shape[-1] < 2:
+        return torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator)
+    h, w = shape[-2], shape[-1]
+    lead = math.prod(shape[:-2])
+    interp_mode = mode if mode in ("bilinear", "bicubic", "nearest", "nearest-exact") else "bilinear"
+    align = False if interp_mode in ("bilinear", "bicubic") else None
+    acc = (torch.rand((lead, 1, h, w), dtype=torch.float32, device="cpu", generator=generator) * 2.0 - 1.0) * math.sqrt(3.0)
+    # Cap spatial oversampling at 4x to keep 5D video latents memory-safe.
+    max_h, max_w = min(h * 4, 512), min(w * 4, 512)
+    cur_h, cur_w = h, w
+    for i in range(1, 4):
+        r = 1.5 + float(torch.rand(1, device="cpu", generator=generator).item())
+        cur_h = min(max_h, max(h, int(round(cur_h * r))))
+        cur_w = min(max_w, max(w, int(round(cur_w * r))))
+        hi = torch.randn((lead, 1, cur_h, cur_w), dtype=torch.float32, device="cpu", generator=generator)
+        down = F.interpolate(hi, size=(h, w), mode=interp_mode, **({"align_corners": align} if align is not None else {}))
+        acc = acc + down * (float(discount)**i)
+    return _normalize_unit_variance(acc.reshape(shape))
+
+
+def _wavelet_noise_2d(shape: tuple[int, ...], generator: torch.Generator) -> torch.Tensor:
+    """Multi-level 2D Haar wavelet noise in pure PyTorch (zero pywt dependency)."""
+    if len(shape) < 4 or shape[-2] < 2 or shape[-1] < 2:
+        return torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator)
+    h, w = shape[-2], shape[-1]
+    lead = math.prod(shape[:-2])
+    # Pad to even dimensions for clean 2D Haar synthesis
+    ph = h + (h % 2)
+    pw = w + (w % 2)
+    ll = torch.randn((lead, ph // 2, pw // 2), dtype=torch.float32, device="cpu", generator=generator)
+    lh = torch.randn((lead, ph // 2, pw // 2), dtype=torch.float32, device="cpu", generator=generator) * 0.7
+    hl = torch.randn((lead, ph // 2, pw // 2), dtype=torch.float32, device="cpu", generator=generator) * 0.7
+    hh = torch.randn((lead, ph // 2, pw // 2), dtype=torch.float32, device="cpu", generator=generator) * 0.5
+    # Inverse 2D Haar transform
+    out = torch.empty((lead, ph, pw), dtype=torch.float32, device="cpu")
+    out[:, 0::2, 0::2] = (ll + lh + hl + hh) * 0.5
+    out[:, 0::2, 1::2] = (ll - lh + hl - hh) * 0.5
+    out[:, 1::2, 0::2] = (ll + lh - hl - hh) * 0.5
+    out[:, 1::2, 1::2] = (ll - lh - hl + hh) * 0.5
+    return _normalize_unit_variance(out[:, :h, :w].reshape(shape))
+
+
+def _brownian_noise(shape: tuple[int, ...], seed: int) -> torch.Tensor:
+    from comfy.k_diffusion.sampling import BrownianTreeNoiseSampler
+
+    dummy = torch.empty(shape, dtype=torch.float32, device="cpu")
+    sampler = BrownianTreeNoiseSampler(dummy, 0.001, 1.0, seed=int(seed) & 0xFFFFFFFFFFFFFFFF, cpu=True)
+    return _normalize_unit_variance(sampler(1.0, 0.001).to(dtype=torch.float32, device="cpu"))
+
+
+def _perlin_noise_2d(shape: tuple[int, ...], generator: torch.Generator, scale: float = 4.0, octaves: int = 3) -> torch.Tensor:
+    if len(shape) < 4 or shape[-2] < 2 or shape[-1] < 2:
+        return torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator)
+    h, w = shape[-2], shape[-1]
+    lead = math.prod(shape[:-2])
+    total = torch.zeros((lead, h, w), dtype=torch.float32, device="cpu")
+    base_scale = max(1.0, float(scale))
+    num_octaves = max(1, min(6, int(octaves)))
+    amp = 1.0
+    for octave_idx in range(num_octaves):
+        freq = base_scale * (2.0**octave_idx)
+        gh = max(2, int(math.ceil(freq)) + 2)
+        gw = max(2, int(math.ceil(freq * (w / max(1.0, float(h))))) + 2)
+        angles = torch.rand((lead, gh, gw), dtype=torch.float32, device="cpu", generator=generator) * (2.0 * math.pi)
+        gx = torch.cos(angles)
+        gy = torch.sin(angles)
+
+        ys = torch.linspace(0.0, float(gh - 2), h, device="cpu")
+        xs = torch.linspace(0.0, float(gw - 2), w, device="cpu")
+        y0 = ys.floor().long().clamp(0, gh - 2)
+        x0 = xs.floor().long().clamp(0, gw - 2)
+        fy = (ys - y0.float()).view(1, h, 1)
+        fx = (xs - x0.float()).view(1, 1, w)
+
+        u = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0)
+        v = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0)
+
+        gx00 = gx[:, y0][:, :, x0]
+        gy00 = gy[:, y0][:, :, x0]
+        gx10 = gx[:, y0][:, :, x0 + 1]
+        gy10 = gy[:, y0][:, :, x0 + 1]
+        gx01 = gx[:, y0 + 1][:, :, x0]
+        gy01 = gy[:, y0 + 1][:, :, x0]
+        gx11 = gx[:, y0 + 1][:, :, x0 + 1]
+        gy11 = gy[:, y0 + 1][:, :, x0 + 1]
+
+        d00 = gx00 * fx + gy00 * fy
+        d10 = gx10 * (fx - 1.0) + gy10 * fy
+        d01 = gx01 * fx + gy01 * (fy - 1.0)
+        d11 = gx11 * (fx - 1.0) + gy11 * (fy - 1.0)
+
+        nx0 = d00 + u * (d10 - d00)
+        nx1 = d01 + u * (d11 - d01)
+        total = total + amp * (nx0 + v * (nx1 - nx0))
+        amp *= 0.5
+    return _normalize_unit_variance(total.reshape(shape))
+
+
+def _apply_temporal_coherence(noise: torch.Tensor, coherence: float) -> torch.Tensor:
+    c = max(0.0, min(0.95, float(coherence)))
+    if c <= 0.0 or noise.ndim != 5 or noise.shape[2] <= 1:
+        return noise
+    blend = math.sqrt(max(0.0, 1.0 - c * c))
+    out = noise.clone()
+    for t in range(1, out.shape[2]):
+        out[:, :, t] = c * out[:, :, t - 1] + blend * out[:, :, t]
+    return out
+
+
+def _draw_unified_noise_tensor(shape: tuple[int, ...], generator: torch.Generator, noise_type: str, params: dict[str, Any], temporal_coherence: float = 0.0, seed: int = 0) -> torch.Tensor:
+    kind = str(noise_type or "gaussian").strip()
+    if kind == "gaussian":
+        out = torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator)
+    elif kind == "gaussian_backwards":
+        back_gen = torch.Generator(device="cpu").manual_seed((int(seed) - 1) & 0xFFFFFFFFFFFFFFFF)
+        out = _normalize_unit_variance(torch.randn(shape, dtype=torch.float32, device="cpu", generator=back_gen))
+    elif kind == "fractal":
+        out = _fractal_noise_2d(shape, generator, alpha=float(params.get("alpha", 1.0)), k=float(params.get("k", 1.0)))
+    elif kind == "uniform":
+        out = (torch.rand(shape, dtype=torch.float32, device="cpu", generator=generator) * 2.0 - 1.0) * math.sqrt(3.0)
+    elif kind == "pyramid-cascade_B":
+        out = _cascade_b_pyramid_noise_2d(shape, generator)
+    elif kind == "pyramid-interpolated":
+        out = _hires_pyramid_noise_2d(shape, generator, discount=float(params.get("discount", 0.7)), mode="nearest-exact")
+    elif kind == "pyramid-bilinear":
+        out = _pyramid_noise_2d(shape, generator, discount=float(params.get("discount", 0.8)), mode="bilinear")
+    elif kind == "pyramid-bicubic":
+        out = _pyramid_noise_2d(shape, generator, discount=float(params.get("discount", 0.8)), mode="bicubic")
+    elif kind == "pyramid-nearest":
+        out = _pyramid_noise_2d(shape, generator, discount=float(params.get("discount", 0.8)), mode="nearest")
+    elif kind == "hires-pyramid-bilinear":
+        out = _hires_pyramid_noise_2d(shape, generator, discount=float(params.get("discount", 0.7)), mode="bilinear")
+    elif kind == "hires-pyramid-bicubic":
+        out = _hires_pyramid_noise_2d(shape, generator, discount=float(params.get("discount", 0.7)), mode="bicubic")
+    elif kind == "hires-pyramid-nearest":
+        out = _hires_pyramid_noise_2d(shape, generator, discount=float(params.get("discount", 0.7)), mode="nearest")
+    elif kind == "brownian":
+        out = _brownian_noise(shape, seed=seed)
+    elif kind == "laplacian":
+        u = torch.rand(shape, dtype=torch.float32, device="cpu", generator=generator).clamp(1e-6, 1.0 - 1e-6) - 0.5
+        out = -torch.sign(u) * torch.log1p(-2.0 * u.abs()) / math.sqrt(2.0)
+    elif kind == "studentt":
+        df_int = max(3, int(round(float(params.get("df", 3.0)))))
+        z = torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator)
+        chi2 = torch.zeros(shape, dtype=torch.float32, device="cpu")
+        for _ in range(df_int):
+            chi2 = chi2 + torch.randn(shape, dtype=torch.float32, device="cpu", generator=generator).square()
+        out = (z / torch.sqrt((chi2 / float(df_int)).clamp_min(1e-6))) * math.sqrt((df_int - 2.0) / float(df_int))
+    elif kind == "wavelet":
+        out = _wavelet_noise_2d(shape, generator)
+    elif kind == "perlin":
+        out = _perlin_noise_2d(shape, generator, scale=float(params.get("scale", 4.0)), octaves=int(params.get("octaves", 3)))
+    else:
+        raise ValueError(f"Unsupported unified noise_type '{noise_type}'.")
+    return _apply_temporal_coherence(out, temporal_coherence)
+
+
+class UnifiedAdvancedNoise:
+    """ComfyUI NOISE generator supporting both standard tensors and joint NestedTensor latents (e.g. MiniMax H3, LTX-2)."""
+
+    def __init__(self, seed: int, noise_type: str = "gaussian", params: Optional[dict[str, Any]] = None, audio_noise_mode: str = "gaussian", temporal_coherence: float = 0.0):
+        self.seed = int(seed)
+        self.noise_type = str(noise_type or "gaussian")
+        self.params = dict(params or {})
+        self.audio_noise_mode = audio_noise_mode if audio_noise_mode in UNIFIED_AUDIO_NOISE_MODES else "gaussian"
+        self.temporal_coherence = max(0.0, min(0.95, float(temporal_coherence)))
+
+    def _generate_for_tensor(self, tensor: torch.Tensor, seed: int, batch_inds: Any, branch_noise_type: str, branch_coherence: float) -> torch.Tensor:
+        generator = torch.Generator(device="cpu").manual_seed(int(seed) & 0xFFFFFFFFFFFFFFFF)
+        if batch_inds is None:
+            return _draw_unified_noise_tensor(tuple(tensor.shape), generator, branch_noise_type, self.params, temporal_coherence=branch_coherence, seed=seed)
+        unique_inds = sorted({int(i) for i in batch_inds})
+        max_ind = unique_inds[-1]
+        per_ind: dict[int, torch.Tensor] = {}
+        single_shape = (1, *tuple(tensor.shape)[1:])
+        for idx in range(max_ind + 1):
+            sample = _draw_unified_noise_tensor(single_shape, generator, branch_noise_type, self.params, temporal_coherence=branch_coherence, seed=(int(seed) + idx))
+            if idx in unique_inds:
+                per_ind[idx] = sample
+        return torch.cat([per_ind[int(i)] for i in batch_inds], dim=0)
+
+    def generate_noise(self, input_latent: dict[str, Any]) -> Any:
+        latent_image = input_latent["samples"]
+        batch_inds = input_latent.get("batch_index")
+        if getattr(latent_image, "is_nested", False) or isinstance(latent_image, NestedTensor):
+            tensors = latent_image.unbind()
+            noises = []
+            for idx, tensor in enumerate(tensors):
+                branch_seed = self.seed if idx == 0 else ((self.seed + idx * 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF)
+                use_audio_gaussian = idx > 0 and self.audio_noise_mode == "gaussian"
+                branch_type = "gaussian" if use_audio_gaussian else self.noise_type
+                branch_coherence = 0.0 if use_audio_gaussian else self.temporal_coherence
+                noises.append(self._generate_for_tensor(tensor, branch_seed, batch_inds, branch_type, branch_coherence))
+            return NestedTensor(noises)
+        return self._generate_for_tensor(latent_image, self.seed, batch_inds, self.noise_type, self.temporal_coherence)
+
+
+def build_unified_advanced_noise(noise_seed: int, noise_type: Any, audio_noise_mode: str = "gaussian", temporal_coherence: float = 0.0) -> UnifiedAdvancedNoise:
+    if isinstance(noise_type, dict):
+        kind = str(noise_type.get("noise_type") or "gaussian")
+        params = {k: v for k, v in noise_type.items() if k != "noise_type"}
+    else:
+        kind = str(noise_type or "gaussian")
+        params = {}
+    return UnifiedAdvancedNoise(seed=int(noise_seed), noise_type=kind, params=params, audio_noise_mode=audio_noise_mode, temporal_coherence=temporal_coherence)
