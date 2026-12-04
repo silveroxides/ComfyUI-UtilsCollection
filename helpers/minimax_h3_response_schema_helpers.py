@@ -795,7 +795,7 @@ def build_minimax_h3_response_schema(
         },
         "music": {
             "type": "string",
-            "description": "Optional audible temporal music cue in this interval (no 'diegetic'/'non-diegetic' labels; name '<Subject N>' only when physically playing). Omit when none."
+            "description": "Audible music cue in this interval (compiles to '[MUSIC]: ...' in the timeline). Populate whenever music is heard or requested in the timeline—do not omit merely because audio_channels.non_diegetic_music is also filled. Avoid 'diegetic'/'non-diegetic' labels; name '<Subject N>' only when physically playing. Omit only when no music is present."
         },
     }
     root_props["timeline"] = {
@@ -868,8 +868,11 @@ def _build_minified_h3_skeleton(schema: dict[str, Any]) -> str:
         r_props = props["retention_analysis"]["items"]["properties"]
         ret_ex = {"target_type": r_props["target_type"]["enum"][0], "target_id": 1, "marker": r_props["marker"]["enum"][0], "descriptor": "..."}
         skeleton["retention_analysis"] = [ret_ex] if "retention_analysis" in req else []
-    skeleton["timeline"] = [{"start_seconds": 0.0, "end_seconds": 2.5, "shot_number": 1, "visual": "..."}]
     music_val = "N/A" if props["audio_channels"]["properties"]["non_diegetic_music"].get("enum") == ["N/A"] else "..."
+    timeline_ex: dict[str, Any] = {"start_seconds": 0.0, "end_seconds": 2.5, "shot_number": 1, "visual": "..."}
+    if music_val != "N/A":
+        timeline_ex["music"] = "..."
+    skeleton["timeline"] = [timeline_ex]
     skeleton["audio_channels"] = {"overall_soundscape": "...", "non_diegetic_music": music_val}
     return json.dumps(skeleton, ensure_ascii=False, separators=(",", ":"))
 
@@ -887,7 +890,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
         "Follow EVERY visual, motion, identity, replacement, variant, dialogue, sound, and media-ownership rule in the preset and user request below, but serialize your final response ONLY as ONE valid JSON object matching the active response schema.",
         f"Active JSON shape (required keys {json.dumps(required_keys)}, optional keys {json.dumps(optional_keys)}):",
         skeleton,
-        "Do NOT output plain-text section headers (`subject_definitions:`, `summary:`, `retention_analysis:`, `detailed_description:`, `integrated_multimodal_description:`, `Timeline:`, `[VISUAL]:`, `[SPEECH]:`, `[SOUNDS]:`, `[MUSIC]:`) or markdown code fences outside JSON; the downstream compiler renders the exact MiniMax H3 plain-text sections deterministically.",
+        "Do NOT output raw plain-text section headers (`subject_definitions:`, `summary:`, `retention_analysis:`, `detailed_description:`, `integrated_multimodal_description:`, `Timeline:`, `[VISUAL]:`, `[SPEECH]:`, `[SOUNDS]:`, `[MUSIC]:`) or markdown code fences outside JSON; the downstream compiler renders those exact MiniMax H3 tags deterministically from the JSON fields. Whenever the preset or user asks for `[SPEECH]`, `[SOUNDS]`, or `[MUSIC]` in the timeline, you MUST populate `timeline[*].speech_lines`, `timeline[*].sounds`, or `timeline[*].music` so the compiler renders those tags.",
     ])
 
     mapping_lines = [
@@ -925,6 +928,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
             mapping_lines.append(f"  - `retention_analysis:` -> `retention_analysis` items: `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
     mapping_lines.extend([
         "  - `Timeline:` -> `timeline` items: `{\"start_seconds\":num,\"end_seconds\":num,\"is_hard_cut\":bool(opt),\"shot_number\":int(opt),\"visual\":str,\"speech_lines\":[{\"speaker_alias\":str,\"delivery_before\":str(opt),\"language\":str,\"spoken_content\":str,\"post_dialogue_note\":str(opt)}](opt),\"sounds\":str(opt),\"music\":str(opt)}` (omit `[VISUAL]:`/`[Shot N]`/`[SPEECH]:`/`<d>...</d>`/`[SOUNDS]:`/`[MUSIC]:` wrappers inside string values).",
+        "  - Timeline `[MUSIC]` / `[SOUNDS]` / `[SPEECH]` requests: always honor user or preset requests for timeline music, sound, or speech cues by populating `timeline[*].music`, `timeline[*].sounds`, and `timeline[*].speech_lines` (never omit `timeline[*].music` merely because `audio_channels.non_diegetic_music` is also filled).",
         "  - `overall_soundscape:` & `non_diegetic_music:` -> `audio_channels`: `{\"overall_soundscape\":str,\"non_diegetic_music\":str}`.",
         "- Visual & environment continuity: keep full preset prose density inside every `timeline[*].visual` string (do not compress into terse summaries), explicitly describing the surrounding setting, background elements, atmosphere, and lighting in EVERY segment—especially after an input `<Video N>` ends or across cuts—so a subject `<Picture N>` background never takes over the scene.",
     ])
