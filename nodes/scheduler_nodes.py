@@ -3,7 +3,7 @@ from enum import Enum
 from comfy_api.latest import io
 from comfy_extras.nodes_ideogram4 import Ideogram4Scheduler
 
-from ..helpers.scheduler_helpers import BASE_SIGMA_POINTS, discard_penultimate_sigma, dmad_scheduler, parse_float_list, piflow_scheduler, power_shift_scheduler, preview_sigmas, radiance_shift_scheduler, rescale_sigmas, sigma_curve_pchip_scheduler, sigma_curve_scheduler, sigmoid_offset_scheduler
+from ..helpers.scheduler_helpers import BASE_SIGMA_POINTS, PIFLOW_PRESETS, discard_penultimate_sigma, dmad_scheduler, parse_float_list, piflow_scheduler, power_shift_scheduler, preview_sigmas, radiance_shift_scheduler, rescale_sigmas, sigma_curve_pchip_scheduler, sigma_curve_scheduler, sigmoid_offset_scheduler
 
 SIGMA_RESCALE_I2I_RECOMMENDATION = "For I2I, connect Sigma Rescale."
 SIGMA_DISCARD_RECOMMENDATION = "If required, connect Discard Penultimate Sigma."
@@ -265,6 +265,16 @@ class UC_PiFlowScheduler(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
+        preset_options = [io.DynamicCombo.Option(key=name, inputs=[]) for name in PIFLOW_PRESETS]
+        preset_options.append(io.DynamicCombo.Option(
+            key="custom",
+            inputs=[
+                io.Int.Input("steps", default=4, min=1, max=4096, tooltip="Number of generation steps. Typically 2 or 4 for pi-H3 adapters."),
+                io.Float.Input("min_raw_t", default=0.0, min=0.0, max=1.0, step=0.001, tooltip="Lowest step level before the final clean output. Leave at 0.0 (default) for pi-H3."),
+                io.Float.Input("max_raw_t", default=1.0, min=0.0, max=1.0, step=0.001, tooltip="Starting noise level before the model shift is applied. 1.0 matches pi-H3 v1.5; 0.96/0.93 match pi-H3 v1 4-step/2-step."),
+                io.Float.Input("final_step_size_scale", default=0.5, min=0.01, max=10.0, step=0.01, tooltip="Size of the final step to the clean output compared to earlier steps. 0.5 matches pi-H3 v1.5; 0.6 matches pi-H3 v1. Smaller makes the last step gentler."),
+            ],
+        ))
         return io.Schema(
             node_id="UC_PiFlowScheduler",
             display_name="pi-Flow Scheduler",
@@ -272,29 +282,26 @@ class UC_PiFlowScheduler(io.ComfyNode):
             description="Creates a few-step noise schedule for pi-H3 and pi-Flow models with a shorter final step matched to the connected model.",
             inputs=[
                 io.Model.Input("model", tooltip="Model used to match the schedule to its flow shift. Connect after MiniMaxH3SigmaShift if you changed the default shift."),
-                io.Int.Input("steps", default=4, min=1, max=4096, tooltip="Number of generation steps. Default 4 matches the pi-H3 4-step adapter; set to 2 for the pi-H3 2-step adapter."),
-                io.Float.Input("min_raw_t", default=0.0, min=0.0, max=1.0, step=0.001, tooltip="Lowest step level before the final clean output. Leave at 0.0 (default) for pi-H3."),
-                io.Float.Input("max_raw_t", default=0.96, min=0.0, max=1.0, step=0.001, tooltip="Starting noise level before the model shift is applied. Default 0.96 matches the pi-H3 4-step adapter; set to 0.93 for the 2-step adapter. Lower starts closer to a cleaner image."),
-                io.Float.Input("final_step_size_scale", default=0.6, min=0.01, max=10.0, step=0.01, tooltip="Size of the final step to the clean output compared to earlier steps. Default 0.6 matches pi-H3; smaller values make the last step gentler, larger values make it bigger."),
+                io.DynamicCombo.Input(
+                    "preset",
+                    options=preset_options,
+                    display_name="Preset",
+                    tooltip="Pick the pi-H3 adapter preset matching your model (v1.5 or v1, 2-step or 4-step), or choose custom to set steps, raw range, and final step scale manually.",
+                ),
             ],
             outputs=[io.Sigmas.Output("sigmas", display_name="Sigmas", tooltip="Noise schedule to connect to SamplerCustomAdvanced.")],
         )
 
     @classmethod
-    def execute(
-        cls,
-        model,
-        steps: int = 4,
-        min_raw_t: float = 0.0,
-        max_raw_t: float = 0.96,
-        final_step_size_scale: float = 0.6,
-    ) -> io.NodeOutput:
+    def execute(cls, model, preset: dict) -> io.NodeOutput:
+        selected = preset.get("preset", "pi-H3 v1.5 (4-step)")
         sigmas = piflow_scheduler(
             model.get_model_object("model_sampling"),
-            steps=steps,
-            min_raw_t=min_raw_t,
-            max_raw_t=max_raw_t,
-            final_step_size_scale=final_step_size_scale,
+            steps=preset.get("steps", 4),
+            min_raw_t=preset.get("min_raw_t", 0.0),
+            max_raw_t=preset.get("max_raw_t", 1.0),
+            final_step_size_scale=preset.get("final_step_size_scale", 0.5),
+            preset=selected,
         ).cpu()
         return io.NodeOutput(sigmas)
 

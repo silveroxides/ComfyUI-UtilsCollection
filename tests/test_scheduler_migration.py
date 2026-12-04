@@ -101,16 +101,27 @@ def test_sigmas_preview_executes_and_returns_valid_image_and_ui():
 
 
 def test_piflow_scheduler_pi_h3_values():
+    schema = scheduler_nodes.UC_PiFlowScheduler.define_schema()
+    preset_input = {item.id: item for item in schema.inputs}["preset"]
+    options = {opt.key: opt for opt in preset_input.options}
+    assert list(options.keys()) == ["pi-H3 v1.5 (4-step)", "pi-H3 v1.5 (2-step)", "pi-H3 v1 (4-step)", "pi-H3 v1 (2-step)", "custom"]
+    assert all(options[name].inputs == [] for name in ("pi-H3 v1.5 (4-step)", "pi-H3 v1.5 (2-step)", "pi-H3 v1 (4-step)", "pi-H3 v1 (2-step)"))
+    assert [inp.id for inp in options["custom"].inputs] == ["steps", "min_raw_t", "max_raw_t", "final_step_size_scale"]
+
     ms = comfy.model_sampling.ModelSamplingAV()
     ms.set_parameters(shift=12.0, audio_shift=3.0)
     model = types.SimpleNamespace(get_model_object=lambda name: ms)
 
-    sigmas_4 = scheduler_nodes.UC_PiFlowScheduler.execute(model).args[0]
+    sigmas_4 = scheduler_nodes.UC_PiFlowScheduler.execute(model, {"preset": "pi-H3 v1 (4-step)"}).args[0]
     assert sigmas_4.device.type == "cpu" and sigmas_4.dtype == torch.float32
     assert torch.allclose(sigmas_4, torch.tensor([288.0 / 289.0, 624.0 / 647.0, 384.0 / 427.0, 16.0 / 23.0, 0.0]), atol=1e-6)
 
-    sigmas_2 = scheduler_nodes.UC_PiFlowScheduler.execute(model, steps=2, min_raw_t=0.0, max_raw_t=0.93, final_step_size_scale=0.6).args[0]
+    sigmas_2 = scheduler_nodes.UC_PiFlowScheduler.execute(model, {"preset": "pi-H3 v1 (2-step)"}).args[0]
     assert torch.allclose(sigmas_2, torch.tensor([11.16 / 11.23, 33.48 / 38.69, 0.0]), atol=1e-6)
 
+    sigmas_v15_2 = scheduler_nodes.UC_PiFlowScheduler.execute(model, {"preset": "pi-H3 v1.5 (2-step)"}).args[0]
+    sigmas_v15_2_custom = scheduler_nodes.UC_PiFlowScheduler.execute(model, {"preset": "custom", "steps": 2, "min_raw_t": 0.0, "max_raw_t": 1.0, "final_step_size_scale": 0.5}).args[0]
+    assert torch.allclose(sigmas_v15_2, sigmas_v15_2_custom, atol=1e-6)
+
     with pytest.raises(ValueError, match="max_raw_t must be greater than min_raw_t"):
-        scheduler_nodes.UC_PiFlowScheduler.execute(model, steps=2, min_raw_t=0.93, max_raw_t=0.93, final_step_size_scale=0.6)
+        scheduler_nodes.UC_PiFlowScheduler.execute(model, {"preset": "custom", "steps": 2, "min_raw_t": 0.93, "max_raw_t": 0.93, "final_step_size_scale": 0.6})

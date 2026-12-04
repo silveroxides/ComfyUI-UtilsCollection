@@ -208,14 +208,28 @@ def dmad_scheduler(
     return s * t / (1.0 + (s - 1.0) * t)
 
 
+PIFLOW_PRESETS: dict[str, tuple[int, float, float, float]] = {
+    "pi-H3 v1.5 (4-step)": (4, 0.0, 1.0, 0.5),
+    "pi-H3 v1.5 (2-step)": (2, 0.0, 1.0, 0.5),
+    "pi-H3 v1 (4-step)": (4, 0.0, 0.96, 0.6),
+    "pi-H3 v1 (2-step)": (2, 0.0, 0.93, 0.6),
+}
+PIFLOW_PRESET_OPTIONS = (*PIFLOW_PRESETS.keys(), "custom")
+
+
 def piflow_scheduler(
     model_sampling: Any,
     steps: int = 4,
     min_raw_t: float = 0.0,
     max_raw_t: float = 0.96,
     final_step_size_scale: float = 0.6,
+    preset: str = "custom",
 ) -> torch.Tensor:
     """Piecewise-uniform raw timestep schedule with scaled final step mapped through model_sampling."""
+    if preset != "custom":
+        if preset not in PIFLOW_PRESETS:
+            raise ValueError(f"Unsupported pi-Flow preset: {preset}")
+        steps, min_raw_t, max_raw_t, final_step_size_scale = PIFLOW_PRESETS[preset]
     step_count = int(steps)
     min_t = float(min_raw_t)
     max_t = float(max_raw_t)

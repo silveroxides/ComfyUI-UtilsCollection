@@ -27,12 +27,16 @@ def test_unified_attention_schema_keeps_mode_settings_separate():
     options = {option.key: option for option in attention_mode.options}
 
     assert schema.node_id == "UC_UnifiedAttentionPatcher"
-    assert [option.key for option in attention_mode.options] == ["disabled", "ComfyKitchen", "FlashAttention", "SageAttention", "Sparse / MiniMax H3 SLA", "Sparse / MiniMax H3 Sol"]
+    assert [option.key for option in attention_mode.options] == ["disabled", "ComfyKitchen", "FlashAttention", "SageAttention", "Sparse / Spark-Attn", "Sparse / MiniMax H3 SLA", "Sparse / MiniMax H3 Sol"]
     assert options["ComfyKitchen"].inputs == []
     assert [value.id for value in options["FlashAttention"].inputs] == ["allow_compile"]
     assert [value.id for value in options["SageAttention"].inputs] == ["sage_mode", "allow_compile", "h3_memory_optimizations"]
+    assert [value.id for value in options["Sparse / Spark-Attn"].inputs] == ["keep_percent", "start_percent", "end_percent", "min_tokens", "dense_blocks", "sink_conditioning", "dense_backend", "sigmas"]
+    assert options["Sparse / Spark-Attn"].inputs[-1].optional
+    assert all(value.tooltip for value in options["Sparse / Spark-Attn"].inputs)
     assert [value.id for value in options["Sparse / MiniMax H3 SLA"].inputs] == ["sparsity", "block_size", "dense_tail_steps", "protect_reference_media", "dense_backend", "minimax_h3_sla_config"]
-    assert [value.id for value in options["Sparse / MiniMax H3 Sol"].inputs] == ["tau", "block_size", "start_percent", "end_percent", "sink_conditioning", "dense_backend"]
+    assert [value.id for value in options["Sparse / MiniMax H3 Sol"].inputs] == ["tau", "block_size", "start_percent", "end_percent", "sink_conditioning", "dense_backend", "sigmas"]
+    assert options["Sparse / MiniMax H3 Sol"].inputs[-1].optional
     assert options["Sparse / MiniMax H3 SLA"].inputs[-1].optional
     sla_inputs = {value.id: value for value in options["Sparse / MiniMax H3 SLA"].inputs}
     assert sla_inputs["sparsity"].default == 0.9
@@ -45,6 +49,112 @@ def test_unified_attention_schema_keeps_mode_settings_separate():
     assert sla_inputs["dense_backend"].default == "comfy_kitchen"
     assert "Sparse / MiniMax H3 Radial" not in options
     assert len(options["SageAttention"].inputs) + 1 == 4
+
+
+def test_unified_attention_spark_attn_guard_and_routing(monkeypatch):
+
+    class FakeSampling:
+
+        def percent_to_sigma(self, percent):
+            return 1.0 - float(percent)
+
+    class FakeModel:
+
+        def __init__(self):
+            self.model_options = {"transformer_options": {}}
+            self.callbacks = {}
+            self.wrappers = {}
+
+        def clone(self):
+            cloned = FakeModel()
+            cloned.model_options = {"transformer_options": dict(self.model_options["transformer_options"])}
+            return cloned
+
+        def get_model_object(self, name):
+            if name == "model_sampling":
+                return FakeSampling()
+            return object()
+
+        def add_callback_with_key(self, callback_type, key, callback):
+            self.callbacks[(callback_type, key)] = callback
+
+        def remove_wrappers_with_key(self, wrapper_type, key):
+            self.wrappers.pop((wrapper_type, key), None)
+
+        def add_wrapper_with_key(self, wrapper_type, key, wrapper):
+            self.wrappers[(wrapper_type, key)] = wrapper
+
+    mode_payload = {
+        "attention_mode": "Sparse / Spark-Attn",
+        "keep_percent": 25.0,
+        "start_percent": 0.0,
+        "end_percent": 1.0,
+        "min_tokens": 128,
+        "dense_blocks": "0, 2-3",
+        "sink_conditioning": "exact_kv_and_rows",
+        "dense_backend": "auto",
+    }
+
+    # Older comfy-kitchen wheel missing key_order_from fails fast with a clear message.
+    old_ck = types.SimpleNamespace(sol_attn=lambda q, k, v, tau=1.0: q, sol_attn_is_available=lambda device=None: True)
+    monkeypatch.setattr(patcher_helpers, "_load_comfy_kitchen", lambda: old_ck)
+    monkeypatch.setattr(patcher_helpers, "_is_amd_gpu", lambda: False)
+    monkeypatch.setattr(patcher_helpers.comfy.model_management, "get_torch_device", lambda: torch.device("cuda"))
+    with pytest.raises(RuntimeError, match="comfy-kitchen"):
+        patcher_nodes.UC_UnifiedAttentionPatcher.execute(FakeModel(), mode_payload)
+
+    # AMD/ROCm fails fast with a clear NVIDIA CUDA requirement message.
+    calls = []
+
+    def fake_sol_attn(q, k, v, tau=1.0, scale=None, sink_blocks=None, sink_q=None, topk_ratio=0.0, token_aug=0, key_order_from=None):
+        calls.append({"topk_ratio": topk_ratio, "sink_blocks": sink_blocks, "sink_q": sink_q, "key_order_from": key_order_from, "token_aug": token_aug})
+        return q + 1.0
+
+    new_ck = types.SimpleNamespace(sol_attn=fake_sol_attn, sol_attn_is_available=lambda device=None: True)
+    monkeypatch.setattr(patcher_helpers, "_load_comfy_kitchen", lambda: new_ck)
+    monkeypatch.setattr(patcher_helpers, "_is_amd_gpu", lambda: True)
+    with pytest.raises(RuntimeError, match="NVIDIA CUDA"):
+        patcher_nodes.UC_UnifiedAttentionPatcher.execute(FakeModel(), mode_payload)
+
+    # Valid NVIDIA + updated wheel patches model and routes eligible calls.
+    monkeypatch.setattr(patcher_helpers, "_is_amd_gpu", lambda: False)
+    patched = patcher_nodes.UC_UnifiedAttentionPatcher.execute(FakeModel(), mode_payload).result[0]
+    override = patched.model_options["transformer_options"]["optimized_attention_override"]
+    assert hasattr(override, "container_function")
+
+    dense_calls = []
+
+    def fake_dense(q, k, v, heads, **kwargs):
+        dense_calls.append(q.shape)
+        return q
+
+    monkeypatch.setattr(patcher_helpers, "_spark_ineligible_reason", lambda q, k, v, dim_head, ck: None)
+    q = torch.zeros((1, 256, 128), dtype=torch.bfloat16)
+    layout = types.SimpleNamespace(seq_len=256, segments=[(0, 100, "text"), (100, 256, "video")])
+
+    # Eligible call with MiniMax H3 layout -> prefix 100 rounds to 2 blocks -> key_order_from=128.
+    out = override(fake_dense, q, q, q, heads=1, transformer_options={"minimax_h3_layout": layout, "block_index": 1})
+    assert out.shape == (1, 256, 128)
+    assert len(calls) == 1
+    assert calls[0] == {"topk_ratio": 0.25, "sink_blocks": [0, 2], "sink_q": [0, 2], "key_order_from": 128, "token_aug": 0}
+
+    # Block in dense_blocks ("0, 2-3") and masked call both fall back to dense.
+    override(fake_dense, q, q, q, heads=1, transformer_options={"block_index": 3})
+    override(fake_dense, q, q, q, heads=1, mask=torch.ones((1, 1, 256, 256)), transformer_options={"block_index": 1})
+    assert len(calls) == 1
+    assert len(dense_calls) == 2
+
+    # Connected manual sigmas (4 steps starting below 1.0) map start_percent/end_percent onto exact steps.
+    manual_sigmas = torch.tensor([0.70, 0.50, 0.30, 0.10, 0.0], dtype=torch.float32)
+    window_payload = {**mode_payload, "start_percent": 0.25, "end_percent": 0.75, "dense_blocks": "", "sigmas": manual_sigmas}
+    patched_window = patcher_nodes.UC_UnifiedAttentionPatcher.execute(FakeModel(), window_payload).result[0]
+    window_override = patched_window.model_options["transformer_options"]["optimized_attention_override"]
+    calls.clear()
+    dense_calls.clear()
+    for step_sigma in (0.70, 0.50, 0.30, 0.10):
+        window_override(fake_dense, q, q, q, heads=1, transformer_options={"sigmas": torch.tensor([step_sigma]), "block_index": 1})
+    assert len(calls) == 2
+    assert len(dense_calls) == 2
 
 
 def test_minimax_h3_projection_schema_exposes_clip_contract(monkeypatch):
