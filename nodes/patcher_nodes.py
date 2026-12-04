@@ -177,11 +177,6 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
                         advanced=True,
                         tooltip="Attention engine used on full-quality steps or when Spark-Attn cannot run. pytorch (default) uses full-precision PyTorch attention so dense fallbacks never drop into quantized INT8 attention on pi-H3. Choose auto to use ComfyUI's global attention backend, or pick a faster backend explicitly.",
                     ),
-                    io.Sigmas.Input(
-                        "sigmas",
-                        optional=True,
-                        tooltip="Optional. Connect your scheduler's sigmas here when using manual sigmas, distilled low-step models, or partial denoise so start_percent and end_percent line up with your exact sampling steps. Leave disconnected for normal schedules.",
-                    ),
                 ],
             ),
             io.DynamicCombo.Option(
@@ -204,11 +199,6 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
                     io.Float.Input("end_percent", default=1.0, min=0.0, max=1.0, step=0.01, tooltip="When speedup ends during generation. Default 1.0 keeps it active through the final step. Lower it to run the final finishing steps at full quality."),
                     io.Combo.Input("sink_conditioning", options=list(SOL_SINK_CONDITIONING_MODES), default="exact_kv_and_rows", tooltip="How strictly to protect the prompt, reference media, and audio at full quality. exact_kv_and_rows (default) protects references and generated audio; exact_kv protects references only; off disables protection for maximum speed."),
                     io.Combo.Input("dense_backend", options=list(SLA_DENSE_BACKENDS), default="auto", tooltip="Attention engine used on full-quality steps or when speedup does not apply. Auto (default) uses ComfyUI's normal attention."),
-                    io.Sigmas.Input(
-                        "sigmas",
-                        optional=True,
-                        tooltip="Optional. Connect your scheduler's sigmas here when using manual sigmas, distilled low-step models (such as pi-H3 or PDD Acc), or partial denoise so start_percent and end_percent line up with your exact sampling steps. Leave disconnected for normal schedules.",
-                    ),
                 ],
             ),
             # io.DynamicCombo.Option(

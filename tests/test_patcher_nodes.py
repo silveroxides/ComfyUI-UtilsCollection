@@ -31,15 +31,13 @@ def test_unified_attention_schema_keeps_mode_settings_separate():
     assert options["ComfyKitchen"].inputs == []
     assert [value.id for value in options["FlashAttention"].inputs] == ["allow_compile"]
     assert [value.id for value in options["SageAttention"].inputs] == ["sage_mode", "allow_compile", "h3_memory_optimizations"]
-    assert [value.id for value in options["Sparse / Spark-Attn"].inputs] == ["keep_percent", "start_percent", "end_percent", "min_tokens", "dense_blocks", "sink_conditioning", "dense_backend", "sigmas"]
-    assert options["Sparse / Spark-Attn"].inputs[-1].optional
+    assert [value.id for value in options["Sparse / Spark-Attn"].inputs] == ["keep_percent", "start_percent", "end_percent", "min_tokens", "dense_blocks", "sink_conditioning", "dense_backend"]
     spark_inputs = {value.id: value for value in options["Sparse / Spark-Attn"].inputs}
     assert spark_inputs["min_tokens"].default == 0
     assert spark_inputs["dense_backend"].default == "pytorch"
     assert all(value.tooltip for value in options["Sparse / Spark-Attn"].inputs)
     assert [value.id for value in options["Sparse / MiniMax H3 SLA"].inputs] == ["sparsity", "block_size", "dense_tail_steps", "protect_reference_media", "dense_backend", "minimax_h3_sla_config"]
-    assert [value.id for value in options["Sparse / MiniMax H3 Sol"].inputs] == ["tau", "block_size", "start_percent", "end_percent", "sink_conditioning", "dense_backend", "sigmas"]
-    assert options["Sparse / MiniMax H3 Sol"].inputs[-1].optional
+    assert [value.id for value in options["Sparse / MiniMax H3 Sol"].inputs] == ["tau", "block_size", "start_percent", "end_percent", "sink_conditioning", "dense_backend"]
     assert options["Sparse / MiniMax H3 SLA"].inputs[-1].optional
     sla_inputs = {value.id: value for value in options["Sparse / MiniMax H3 SLA"].inputs}
     assert sla_inputs["sparsity"].default == 0.9
@@ -149,18 +147,6 @@ def test_unified_attention_spark_attn_guard_and_routing(monkeypatch, caplog):
     assert len(dense_calls) == 2
     assert any("Spark-Attn falling back to dense" in record.message and "dense_blocks" in record.message for record in caplog.records)
     assert any("Spark-Attn falling back to dense" in record.message and "attention mask" in record.message for record in caplog.records)
-
-    # Connected manual sigmas (4 steps starting below 1.0) map start_percent/end_percent onto exact steps.
-    manual_sigmas = torch.tensor([0.70, 0.50, 0.30, 0.10, 0.0], dtype=torch.float32)
-    window_payload = {**mode_payload, "start_percent": 0.25, "end_percent": 0.75, "dense_blocks": "", "sigmas": manual_sigmas}
-    patched_window = patcher_nodes.UC_UnifiedAttentionPatcher.execute(FakeModel(), window_payload).result[0]
-    window_override = patched_window.model_options["transformer_options"]["optimized_attention_override"]
-    calls.clear()
-    dense_calls.clear()
-    for step_sigma in (0.70, 0.50, 0.30, 0.10):
-        window_override(fake_dense, q, q, q, heads=1, transformer_options={"sigmas": torch.tensor([step_sigma]), "block_index": 1})
-    assert len(calls) == 2
-    assert len(dense_calls) == 2
 
 
 def test_minimax_h3_projection_schema_exposes_clip_contract(monkeypatch):

@@ -2637,25 +2637,7 @@ def _make_h3_sol_wrapper(sigma_start: float, sigma_end: float, state: dict[str, 
     return wrapper
 
 
-def _resolve_sigma_window(model_sampling: Any, start_percent: float, end_percent: float, sigmas: Any = None) -> tuple[float, float]:
-    """Map start_percent/end_percent onto connected manual sigmas when provided, else model_sampling."""
-    if sigmas is not None:
-        raw = sigmas.detach().flatten().tolist() if torch.is_tensor(sigmas) else list(sigmas)
-        values = [float(v) for v in raw]
-        if len(values) >= 2:
-            step_sigmas = values[:-1]
-            total_steps = len(step_sigmas)
-            start_step = 0 if start_percent <= 0.0 else min(total_steps, int(math.floor(start_percent * total_steps + 1e-9)))
-            end_step = total_steps if end_percent >= 1.0 else max(0, int(math.ceil(end_percent * total_steps - 1e-9)))
-            if start_step >= end_step:
-                return -1.0, float("inf")
-            sigma_start = float("inf") if start_step == 0 else 0.5 * (step_sigmas[start_step - 1] + step_sigmas[start_step])
-            sigma_end = 0.0 if end_step == total_steps else 0.5 * (step_sigmas[end_step - 1] + step_sigmas[end_step])
-            return sigma_start, sigma_end
-    return float(model_sampling.percent_to_sigma(start_percent)), float(model_sampling.percent_to_sigma(end_percent))
-
-
-def _patch_h3_sol_attention(model: Any, config: MiniMaxH3SolAttentionConfig, sigmas: Any = None) -> Any:
+def _patch_h3_sol_attention(model: Any, config: MiniMaxH3SolAttentionConfig) -> Any:
     config.validate()
     if triton is None:
         raise RuntimeError("MiniMax H3 Sol requires Triton.")
@@ -2667,7 +2649,8 @@ def _patch_h3_sol_attention(model: Any, config: MiniMaxH3SolAttentionConfig, sig
         raise ValueError("MiniMax H3 Sol requires 128-dimensional attention heads.")
 
     model_sampling = patched.get_model_object("model_sampling")
-    sigma_start, sigma_end = _resolve_sigma_window(model_sampling, config.start_percent, config.end_percent, sigmas=sigmas)
+    sigma_start = float(model_sampling.percent_to_sigma(config.start_percent))
+    sigma_end = float(model_sampling.percent_to_sigma(config.end_percent))
 
     state = {"reported_fallbacks": set(), "sparse_disabled_reason": None, "dense_backend": _resolve_h3_sla_dense_backend(config.dense_backend)}
     options = _ensure_transformer_options(patched)
@@ -3051,7 +3034,7 @@ class _SparkAttnSamplingScope:
             self.runtime.reset()
 
 
-def _patch_spark_attention(model: Any, config: SparkAttentionConfig, sigmas: Any = None) -> Any:
+def _patch_spark_attention(model: Any, config: SparkAttentionConfig) -> Any:
     config.validate()
     ck = _load_comfy_kitchen()
     available, reason = check_spark_attn_available(ck=ck)
@@ -3060,7 +3043,8 @@ def _patch_spark_attention(model: Any, config: SparkAttentionConfig, sigmas: Any
 
     patched = model.clone()
     model_sampling = patched.get_model_object("model_sampling")
-    sigma_start, sigma_end = _resolve_sigma_window(model_sampling, config.start_percent, config.end_percent, sigmas=sigmas)
+    sigma_start = float(model_sampling.percent_to_sigma(config.start_percent))
+    sigma_end = float(model_sampling.percent_to_sigma(config.end_percent))
 
     dense_backend = _resolve_h3_sla_dense_backend(config.dense_backend)
     runtime = _SparkAttnRuntime(config=config, sigma_start=sigma_start, sigma_end=sigma_end, dense_backend=dense_backend)
@@ -3112,7 +3096,7 @@ def patch_unified_attention_model(model: Any, attention_mode: dict[str, Any]) ->
             sink_conditioning=attention_mode.get("sink_conditioning", "exact_kv_and_rows"),
             dense_backend=attention_mode.get("dense_backend", "pytorch"),
         )
-        return _patch_spark_attention(model, config, sigmas=attention_mode.get("sigmas"))
+        return _patch_spark_attention(model, config)
     if mode == "Sparse / MiniMax H3 Radial":
         config = attention_mode.get("minimax_h3_radial_config")
         if not isinstance(config, MiniMaxH3RadialAttentionConfig):
@@ -3142,7 +3126,7 @@ def patch_unified_attention_model(model: Any, attention_mode: dict[str, Any]) ->
             sink_conditioning=attention_mode.get("sink_conditioning", "exact_kv_and_rows"),
             dense_backend=attention_mode.get("dense_backend", "auto"),
         )
-        return _patch_h3_sol_attention(model, config, sigmas=attention_mode.get("sigmas"))
+        return _patch_h3_sol_attention(model, config)
 
     patched = model.clone()
     options = _ensure_transformer_options(patched)
