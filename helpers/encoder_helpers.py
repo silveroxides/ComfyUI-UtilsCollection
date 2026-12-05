@@ -3473,6 +3473,7 @@ def _minimax_h3_stage1_vae(item: dict, cache) -> dict:
     visual_fusion_config = item.get("visual_fusion_config")
     multiplier = item.get("multiplier", 1.0)
     ref_image_size = item.get("ref_image_size", "match")
+    ref_video_size = item.get("ref_video_size") or "core"
     vlm_resolution = item.get("vlm_resolution", 384)
     vlm_video_resolution = item.get("vlm_video_resolution", 384)
     media_config = item.get("media_config")
@@ -3551,7 +3552,17 @@ def _minimax_h3_stage1_vae(item: dict, cache) -> dict:
             resolved_video_latent_mode = "off"
         if resolved_video_latent_mode == "even keyframes" and frame_vae_enabled and flat_references:
             raise ValueError("MiniMax H3 even Video keyframes with native reference images require ref_image_size none.")
-        video_frames, video_reference = prepare_minimax_h3_reference_video(video, vae, frame_count, encode_reference=resolved_video_latent_mode in ("full video", "pooled", "refined"), cache=cache, generation_width=width, generation_height=height)
+        if ref_video_size not in ("core", "match"):
+            raise ValueError(f"Unsupported MiniMax H3 reference video size: {ref_video_size}")
+        video_frames, video_reference = prepare_minimax_h3_reference_video(
+            video,
+            vae,
+            frame_count,
+            encode_reference=resolved_video_latent_mode in ("full video", "pooled", "refined"),
+            cache=cache,
+            generation_width=width if ref_video_size == "match" else None,
+            generation_height=height if ref_video_size == "match" else None,
+        )
         if resolved_video_latent_mode in ("pooled", "refined") and video_reference is not None:
             from .model_helpers import _refine_minimax_h3_visual_latent
 
@@ -4135,6 +4146,7 @@ def execute_advanced_minimax_h3_image_to_video(
     visual_fusion_config=None,
     multiplier=1.0,
     ref_image_size="match",
+    ref_video_size="core",
     vlm_resolution=384,
     vlm_video_resolution=384,
     media_config=None,
@@ -4165,6 +4177,7 @@ def execute_advanced_minimax_h3_image_to_video(
         "visual_fusion_config": visual_fusion_config,
         "multiplier": multiplier,
         "ref_image_size": ref_image_size,
+        "ref_video_size": ref_video_size,
         "vlm_resolution": vlm_resolution,
         "vlm_video_resolution": vlm_video_resolution,
         "media_config": media_config,

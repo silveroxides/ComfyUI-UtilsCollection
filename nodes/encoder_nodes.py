@@ -3027,6 +3027,13 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                              "images combine into Picture 1. Method off keeps them as separate Pictures, except native-reference "
                              "mode ignores them. Video blocks are never fusion targets."),
                 ),
+                io.Combo.Input(
+                    "ref_video_size",
+                    options=["core", "match"],
+                    default="core",
+                    optional=True,
+                    tooltip="Controls how reference video frames are sized before VAE encoding. Core uses the 768-pixel short-edge canvas (up to 768x1344); match caps pixel area to the output width and height while preserving aspect ratio (saves VRAM at lower output resolutions).",
+                ),
             ],
             outputs=[
                 io.Conditioning.Output(display_name="positive", is_output_list=True, tooltip="Encoded prompt, visual, and audio guidance ready to connect to your guider or continuation sampler."),
@@ -3061,6 +3068,7 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
         visual_fusion_config=None,
         multiplier=1.0,
         ref_image_size="match",
+        ref_video_size="core",
         vlm_resolution=384,
         vlm_video_resolution=384,
         media_config=None,
@@ -3094,6 +3102,7 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
+                ref_video_size=ref_video_size,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 media_config=media_config,
@@ -3168,6 +3177,7 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
         visual_fusion_config=None,
         multiplier=1.0,
         ref_image_size="match",
+        ref_video_size="core",
         vlm_resolution=384,
         vlm_video_resolution=384,
         media_config=None,
@@ -3202,6 +3212,7 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
+                ref_video_size=ref_video_size,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 media_config=media_config,
@@ -3501,6 +3512,7 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
         visual_fusion_config=None,
         multiplier=1.0,
         ref_image_size="match",
+        ref_video_size="core",
         vlm_resolution=384,
         vlm_video_resolution=384,
         media_config=None,
@@ -3534,6 +3546,7 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
+                ref_video_size=ref_video_size,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 media_config=media_config,
@@ -3628,6 +3641,13 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
                 io.Combo.Input("enable_caching", options=list(H3_CACHE_MODES), default="all"),
                 MiniMaxH3MediaConfig.Input("media_config", optional=True),
                 io.Autogrow.Input("reference_images", template=reference_template, optional=True, tooltip="Ordered native H3 image references and separately numbered Qwen pictures (Picture 1, Picture 2, ...). Encoded by VAE and presented to Qwen VLM."),
+                io.Combo.Input(
+                    "ref_video_size",
+                    options=["core", "match"],
+                    default="core",
+                    optional=True,
+                    tooltip="Controls how reference video frames are sized before VAE encoding. Core uses the 768-pixel short-edge canvas (up to 768x1344); match caps pixel area to the output width and height while preserving aspect ratio (saves VRAM at lower output resolutions).",
+                ),
             ],
             outputs=[
                 io.Conditioning.Output(display_name="positive", is_output_list=True, tooltip="Conditioning output containing MiniMax H3 prompt, VLM visual presentations, video and audio reference latents, and layout."),
@@ -3644,13 +3664,13 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
         return ["audio_vae"] if has_audio and not has_vae else []
 
     @classmethod
-    def execute(cls, clip, vae=None, prompt="", width=1344, height=768, length=124, first_frame=None, last_frame=None, reference_media=None, audio_vae=None, multiplier=1.0, ref_image_size="match", vlm_resolution=384, vlm_video_resolution=384, enable_caching="all", media_config=None, reference_images=None, **kwargs) -> io.NodeOutput:
+    def execute(cls, clip, vae=None, prompt="", width=1344, height=768, length=124, first_frame=None, last_frame=None, reference_media=None, audio_vae=None, multiplier=1.0, ref_image_size="match", ref_video_size="core", vlm_resolution=384, vlm_video_resolution=384, enable_caching="all", media_config=None, reference_images=None, **kwargs) -> io.NodeOutput:
         raw_args = dict(locals())
         raw_args.pop("cls", None)
         raw_kwargs = raw_args.pop("kwargs", {})
         raw_args.update(raw_kwargs)
         is_list = is_list_batch_call(raw_args)
-        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images"}
+        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_video_size", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images"}
 
         if not is_list:
             extra_kwargs = {k: v for k, v in raw_args.items() if k not in base_keys}
@@ -3675,6 +3695,7 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
                 audio_vae=audio_vae,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
+                ref_video_size=ref_video_size,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 enable_caching=enable_caching,
@@ -3776,6 +3797,7 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
         audio_vae=None,
         multiplier=1.0,
         ref_image_size="match",
+        ref_video_size="core",
         vlm_resolution=384,
         vlm_video_resolution=384,
         enable_caching="all",
@@ -3814,6 +3836,7 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
                 audio_vae=audio_vae,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
+                ref_video_size=ref_video_size,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 enable_caching=enable_caching,
@@ -3828,7 +3851,7 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
             return io.NodeOutput(conditioning, latent)
 
         batch_size = get_list_batch_size(raw_args)
-        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images", "visual_fusion_config", "text_blend_config", "fusion_method"}
+        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_video_size", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images", "visual_fusion_config", "text_blend_config", "fusion_method"}
         items = []
         for entry_id in range(batch_size):
             item = slice_item_inputs(raw_args, entry_id)

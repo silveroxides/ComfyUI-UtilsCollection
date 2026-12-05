@@ -1730,6 +1730,12 @@ def test_minimax_h3_reference_video_none_mode_skips_vae(monkeypatch):
 
 def test_minimax_h3_reference_video_matches_output_resolution():
     from utils_collection_encoder_test.helpers import minimax_h3_reference_media_helpers
+    from utils_collection_encoder_test.nodes.encoder_nodes import UC_AdvancedMiniMaxH3ImageToVideo, UC_AdvancedMiniMaxH3RefMediaImageToVideo
+
+    for node_cls in (UC_AdvancedMiniMaxH3ImageToVideo, UC_AdvancedMiniMaxH3RefMediaImageToVideo):
+        ref_video_input = next(inp for inp in node_cls.define_schema().inputs if inp.id == "ref_video_size")
+        assert ref_video_input.options == ["core", "match"]
+        assert ref_video_input.default == "core"
 
     class RecordingVAE:
 
@@ -1743,11 +1749,13 @@ def test_minimax_h3_reference_video_matches_output_resolution():
 
     vae = RecordingVAE()
     large_video = torch.zeros(5, 1080, 1920, 3)
+    frames_core, _ = encoder_helpers.prepare_minimax_h3_reference_video(large_video, vae, 5)
     frames_i2v, _ = encoder_helpers.prepare_minimax_h3_reference_video(large_video, vae, 5, generation_width=832, generation_height=480)
     frames_ref, _ = minimax_h3_reference_media_helpers.prepare_minimax_h3_reference_video(large_video, vae, 5, generation_width=832, generation_height=480)
+    assert frames_core.shape == (5, 768, 1344, 3)
     assert frames_i2v.shape == (5, 480, 832, 3)
     assert frames_ref.shape == (5, 480, 832, 3)
-    assert vae.shapes == [(5, 480, 832, 3), (5, 480, 832, 3)]
+    assert vae.shapes == [(5, 768, 1344, 3), (5, 480, 832, 3), (5, 480, 832, 3)]
 
 
 @pytest.mark.parametrize(

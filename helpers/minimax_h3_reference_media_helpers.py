@@ -301,6 +301,7 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
     reference_images = _normalize_minimax_h3_ref_media_reference_images(item.get("reference_images"), item)
     multiplier = 1.0 if item.get("multiplier") is None else item.get("multiplier")
     ref_image_size = "match" if item.get("ref_image_size") is None else item.get("ref_image_size")
+    ref_video_size = "core" if item.get("ref_video_size") is None else item.get("ref_video_size")
     vlm_resolution = 384 if item.get("vlm_resolution") is None else item.get("vlm_resolution")
     vlm_video_resolution = 384 if item.get("vlm_video_resolution") is None else item.get("vlm_video_resolution")
     media_config = item.get("media_config")
@@ -338,8 +339,18 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
 
     prepared_reference_videos = []
     if parsed_videos:
+        if ref_video_size not in ("core", "match"):
+            raise ValueError(f"Unsupported MiniMax H3 reference video size: {ref_video_size}")
         for vid, soundtrack in parsed_videos:
-            v_frames, v_ref = prepare_minimax_h3_reference_video(vid, vae, frame_count, encode_reference=encode_reference, cache=cache, generation_width=width, generation_height=height)
+            v_frames, v_ref = prepare_minimax_h3_reference_video(
+                vid,
+                vae,
+                frame_count,
+                encode_reference=encode_reference,
+                cache=cache,
+                generation_width=width if ref_video_size == "match" else None,
+                generation_height=height if ref_video_size == "match" else None,
+            )
             if encode_reference and video_latent_mode in ("pooled", "refined") and v_ref is not None:
                 source_latent_t = v_ref["latent"].shape[2]
                 target_latent_frames = max(1, min(source_latent_t, round(source_latent_t * (video_latent_fps / 24.0))))
@@ -682,6 +693,7 @@ def execute_advanced_minimax_h3_reference_media_image_to_video(
     reference_images=None,
     multiplier: float = 1.0,
     ref_image_size: str = "match",
+    ref_video_size: str = "core",
     vlm_resolution: int = 384,
     vlm_video_resolution: int = 384,
     media_config=None,
@@ -711,6 +723,7 @@ def execute_advanced_minimax_h3_reference_media_image_to_video(
         "reference_images": _normalize_minimax_h3_ref_media_reference_images(reference_images, kwargs),
         "multiplier": multiplier,
         "ref_image_size": ref_image_size,
+        "ref_video_size": ref_video_size,
         "vlm_resolution": vlm_resolution,
         "vlm_video_resolution": vlm_video_resolution,
         "media_config": media_config,
