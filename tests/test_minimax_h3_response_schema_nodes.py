@@ -703,3 +703,16 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     assert encoded_items[2][2] is None and encoded_items[2][3] is None and encoded_items[2][4] is None
     assert [entry[1]["minimax_context_window_bounds"] for entry in combined] == [(0, 36), (25, 61), (35, 71)]
     assert [entry[1]["minimax_context_window_index"] for entry in combined] == [0, 1, 2]
+
+    class _SegLen(int):
+        pass
+
+    s0, s1 = _SegLen(141), _SegLen(107)
+    s0._uc_overlap_frames, s0._uc_padded_frames = 0, 0
+    s1._uc_overlap_frames, s1._uc_padded_frames = 22, 15
+    seg_prompts, seg_lengths, seg_count, seg_total, _ = splitter.execute([detailed_prompt], segment_lengths=[[s0, s1]]).args
+    assert seg_lengths == [141, 107] and seg_count == 2 and seg_total == 226 and len(seg_prompts) == 2
+    strict_prompts, _, _, _, _ = splitter.execute([detailed_prompt], segment_lengths=[[s0, s1]], min_segment_overlap_seconds=0.0).args
+    assert "Marco leans over the butcher block" not in strict_prompts[1]
+    sliver_prompts, _, _, _, _ = splitter.execute(["Timeline:\n[00.00s-05.75s]:\n[VISUAL]: Part A.\n\n[05.75s-09.50s]:\n[VISUAL]: Part B."], segment_lengths=[[141, 107]], min_segment_overlap_seconds=0.0).args
+    assert "Part B." in sliver_prompts[0]

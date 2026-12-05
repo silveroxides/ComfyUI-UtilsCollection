@@ -38,6 +38,7 @@ class SamplingUtils(ComfyExtension):
             UC_AdjustedResolutionParameters,
             UC_ResolutionSelectorExtended,
             UC_VideoResolutionSelector,
+            UC_H3VideoDuration,
             UC_VideoResolutionAndLengthPicker,
             UC_ImageScaleAndResolutionPicker,
             UC_Image_Color_Noise,

@@ -103,6 +103,38 @@ class UC_VideoResolutionSelector(io.ComfyNode):
         return io.NodeOutput(width, height, length, ui={"resolution": (f"{width}×{height} · {length} frames", )})
 
 
+class UC_H3VideoDuration(io.ComfyNode):
+    """Provides a MiniMax H3 duration in seconds snapped to the 24 fps 5+17k frame grid."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="UC_H3VideoDuration",
+            display_name="H3 Video Duration",
+            category="utilities",
+            description="Outputs a video duration in seconds and matching frame count snapped to MiniMax H3's 24 fps timing steps, ready to wire into H3 video and resolution nodes.",
+            inputs=[
+                io.Float.Input(
+                    "duration_seconds",
+                    default=5.16667,
+                    min=0.20833,
+                    step=0.70833,
+                    tooltip="Video duration in seconds at 24 fps. Default is about 5.17 seconds (124 frames), minimum is about 0.21 seconds (5 frames), and each step changes by about 0.71 seconds (17 frames).",
+                ),
+            ],
+            outputs=[
+                io.Float.Output("duration_seconds", tooltip="Snapped duration in seconds at 24 fps, ready to connect to duration_seconds on H3 video and resolution nodes."),
+                io.Int.Output("length", tooltip="Matching frame count at 24 fps."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, duration_seconds: float = 5.16667) -> io.NodeOutput:
+        length = h3_video_length_from_seconds(duration_seconds)
+        snapped_seconds = round(length / 24.0, 5)
+        return io.NodeOutput(snapped_seconds, length, ui={"resolution": (f"{snapped_seconds:.2f} s · {length} frames", )})
+
+
 class UC_ImageScaleAndResolutionPicker(io.ComfyNode):
     upscale_methods = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos"]
     crop_methods = ["disabled", "center"]

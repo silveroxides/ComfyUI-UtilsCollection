@@ -191,6 +191,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
             node_id="UC_MiniMaxH3TimelineWindowSplitter",
             display_name="H3 Timeline Window Splitter",
             category="advanced/text",
+            is_input_list=True,
             description="Splits a long timestamped MiniMax H3 prompt into window-aligned prompts with re-zeroed local timestamps and preserved subject descriptions for context-window or clip-continuation workflows.",
             search_aliases=["h3 timeline split", "minimax timeline splitter", "context window prompts", "long prompt splitter", "h3 window prompts"],
             inputs=[
@@ -202,6 +203,8 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 io.Boolean.Input("rezero_timestamps", default=True, optional=True, advanced=True, tooltip="Shifts each slice's timeline timestamps back to 00.00s so every clip matches MiniMax H3's local timeline. Leave enabled (default) for generation; disable to keep original global timestamps."),
                 io.Boolean.Input("preserve_subject_anchors", default=True, optional=True, advanced=True, tooltip="For prompts without a subject_definitions header (such as integrated_multimodal_description), carries the opening setting and subject appearance descriptions into later slices so identities do not drift."),
                 MiniMaxH3ContextConfig.Input("context_config", optional=True, tooltip="Optional: copies window size and overlap from Context Patcher ONLY for previewing slices or manual Core ConditioningCombine. For automatic Context Windows, connect Context Patcher straight to the Encoder instead of chaining through this splitter."),
+                io.AnyType.Input("segment_lengths", optional=True, tooltip="Optional segment frame lengths list from H3 Reference Video Segments (List). When connected, splits the prompt using those exact per-segment lengths and overlap metadata instead of uniform chunk_frames division."),
+                io.Float.Input("min_segment_overlap_seconds", default=0.25, min=0.0, max=5.0, step=0.05, optional=True, advanced=True, tooltip="Minimum seconds a timeline segment must overlap a clip to be included in that clip (capped at 25% of the segment's length). Default 0.25s skips tiny slivers at clip boundaries; set to 0.0 to include every overlapping segment."),
             ],
             outputs=[
                 io.String.Output("window_prompts", display_name="window_prompts", is_output_list=True, tooltip="Ordered list of per-clip or per-window MiniMax H3 prompts."),
@@ -223,35 +226,70 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
         rezero_timestamps=True,
         preserve_subject_anchors=True,
         context_config=None,
+        segment_lengths=None,
+        min_segment_overlap_seconds=0.25,
     ) -> io.NodeOutput:
-        cfg_disabled = isinstance(context_config, dict) and not context_config.get("enabled", True)
-        eff_len = int(context_config.get("context_length", context_length)) if isinstance(context_config, dict) else int(context_length)
-        eff_ov = int(context_config.get("context_overlap", context_overlap)) if isinstance(context_config, dict) else int(context_overlap)
+
+        def _first(val):
+            while isinstance(val, list) and len(val) > 0:
+                val = val[0]
+            return None if isinstance(val, list) else val
+
+        prompt_val = str(_first(prompt) or "")
+        total_length_val = int(_first(total_length) or 0)
+        context_length_val = int(_first(context_length) or 124)
+        context_overlap_val = int(_first(context_overlap) or 5)
+        mode_val = str(_first(mode) or "clip_continuation")
+        rezero_val = bool(_first(rezero_timestamps)) if _first(rezero_timestamps) is not None else True
+        preserve_val = bool(_first(preserve_subject_anchors)) if _first(preserve_subject_anchors) is not None else True
+        context_config_val = _first(context_config)
+        min_seg_ov_raw = _first(min_segment_overlap_seconds)
+        min_seg_ov_val = float(min_seg_ov_raw) if min_seg_ov_raw is not None else 0.25
+
+        flat_segments = None
+        if segment_lengths is not None:
+            raw_list = segment_lengths if isinstance(segment_lengths, (list, tuple)) else [segment_lengths]
+            flat_segments = []
+            for item in raw_list:
+                if isinstance(item, (list, tuple)):
+                    flat_segments.extend(sub if isinstance(sub, int) else int(sub) for sub in item if sub is not None)
+                elif item is not None:
+                    flat_segments.append(item if isinstance(item, int) else int(item))
+            if not flat_segments:
+                flat_segments = None
+
+        cfg_disabled = isinstance(context_config_val, dict) and not context_config_val.get("enabled", True)
+        eff_len = int(context_config_val.get("context_length", context_length_val)) if isinstance(context_config_val, dict) else context_length_val
+        eff_ov = int(context_config_val.get("context_overlap", context_overlap_val)) if isinstance(context_config_val, dict) else context_overlap_val
         if cfg_disabled:
             window_prompts, windows = slice_h3_timeline_prompt_for_windows(
-                prompt=prompt,
-                total_frames=int(total_length or 0),
-                context_length=max(eff_len, int(total_length or 0), 16384),
+                prompt=prompt_val,
+                total_frames=total_length_val,
+                context_length=max(eff_len, total_length_val, 16384),
                 context_overlap=eff_ov,
-                mode=mode,
+                mode=mode_val,
                 rezero_timestamps=False,
                 preserve_subject_anchors=False,
                 repeat_if_no_timeline=True,
+                segment_lengths=flat_segments,
+                min_segment_overlap_seconds=min_seg_ov_val,
             )
-            window_prompts = [str(prompt or "")]
+            window_prompts = [prompt_val]
             windows = windows[:1]
         else:
             window_prompts, windows = slice_h3_timeline_prompt_for_windows(
-                prompt=prompt,
-                total_frames=int(total_length or 0),
+                prompt=prompt_val,
+                total_frames=total_length_val,
                 context_length=eff_len,
                 context_overlap=eff_ov,
-                mode=mode,
-                rezero_timestamps=bool(rezero_timestamps),
-                preserve_subject_anchors=bool(preserve_subject_anchors),
+                mode=mode_val,
+                rezero_timestamps=rezero_val,
+                preserve_subject_anchors=preserve_val,
                 repeat_if_no_timeline=True,
+                segment_lengths=flat_segments,
+                min_segment_overlap_seconds=min_seg_ov_val,
             )
         window_lengths = [int(win["frame_length"]) for win in windows]
-        resolved_total = int(windows[0]["total_frames"]) if windows else int(total_length or eff_len)
-        preview = format_h3_window_preview_markdown(window_prompts, windows, mode)
+        resolved_total = int(windows[0]["total_frames"]) if windows else (total_length_val or eff_len)
+        preview = format_h3_window_preview_markdown(window_prompts, windows, mode_val)
         return io.NodeOutput(window_prompts, window_lengths, len(window_prompts), resolved_total, preview)

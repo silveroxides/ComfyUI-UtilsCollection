@@ -101,11 +101,57 @@ def compute_h3_timeline_windows(
     context_length: int = 124,
     context_overlap: int = 5,
     mode: str = "context_windows",
+    segment_lengths: list[int] | tuple[int, ...] | None = None,
 ) -> list[dict[str, Any]]:
     """Compute exact MiniMax H3 17n+5 temporal windows in both latent and frame/second coordinates."""
     resolved_mode = str(mode or "context_windows").strip().lower()
     if resolved_mode not in H3_TIMELINE_MODES:
         raise ValueError(f"Unsupported H3 timeline window mode '{mode}'. Expected one of {H3_TIMELINE_MODES}.")
+
+    if segment_lengths:
+        seg_windows: list[tuple[int, int, int]] = []
+        curr_start = 0
+        prev_real_end = 0
+        for idx, raw_seg in enumerate(segment_lengths):
+            seg_len = h3_snap_frame_count(max(H3_FRAME_BASE, int(raw_seg)))
+            seg_pad = max(0, int(getattr(raw_seg, "_uc_padded_frames", 0) or 0))
+            if idx == 0:
+                start_frame = 0
+            else:
+                if hasattr(raw_seg, "_uc_overlap_frames"):
+                    seg_ov = max(0, int(getattr(raw_seg, "_uc_overlap_frames")))
+                else:
+                    seg_ov = max(0, int(context_overlap or 0))
+                seg_ov = min(seg_ov, max(0, prev_real_end - curr_start - 1), max(0, seg_len - 1))
+                start_frame = max(0, prev_real_end - seg_ov)
+            end_frame = start_frame + seg_len
+            real_end = max(start_frame + 1, end_frame - seg_pad)
+            seg_windows.append((start_frame, end_frame, seg_len))
+            curr_start = start_frame
+            prev_real_end = real_end
+
+        max_end_frame = max(end_frame for _, end_frame, _ in seg_windows)
+        snapped_total = h3_snap_frame_count(max(max_end_frame, int(total_frames))) if int(total_frames or 0) > 0 else max_end_frame
+        total_lat = h3_frames_to_video_latents(snapped_total)
+        windows: list[dict[str, Any]] = []
+        for idx, (start_frame, end_frame, frame_span) in enumerate(seg_windows):
+            start_lat = h3_frames_to_video_latents(start_frame) if start_frame > 0 else 0
+            end_lat = h3_frames_to_video_latents(end_frame) - 1
+            windows.append({
+                "window_index": idx,
+                "start_latent": start_lat,
+                "end_latent": end_lat,
+                "latent_length": end_lat - start_lat + 1,
+                "start_frame": start_frame,
+                "end_frame": end_frame,
+                "frame_length": frame_span,
+                "start_seconds": start_frame / H3_FPS,
+                "end_seconds": end_frame / H3_FPS,
+                "duration_seconds": frame_span / H3_FPS,
+                "total_frames": snapped_total,
+                "total_latents": total_lat,
+            })
+        return windows
 
     snapped_total = h3_snap_frame_count(max(H3_FRAME_BASE, int(total_frames)))
     snapped_len = h3_snap_frame_count(max(22, int(context_length)))
@@ -278,7 +324,7 @@ def parse_h3_timeline_prompt(prompt: str) -> dict[str, Any] | None:
     }
 
 
-def _select_window_segments(segments: list[dict[str, Any]], win_start_s: float, win_end_s: float) -> list[dict[str, Any]]:
+def _select_window_segments(segments: list[dict[str, Any]], win_start_s: float, win_end_s: float, min_segment_overlap_seconds: float = 0.25) -> list[dict[str, Any]]:
     overlapping: list[tuple[float, dict[str, Any]]] = []
     for seg in segments:
         ov_start = max(seg["start_s"], win_start_s)
@@ -292,10 +338,14 @@ def _select_window_segments(segments: list[dict[str, Any]], win_start_s: float, 
         nearest = min(segments, key=lambda s: abs(0.5 * (s["start_s"] + s["end_s"]) - mid))
         return [nearest]
 
+    threshold = max(0.0, float(min_segment_overlap_seconds))
+    if threshold <= 0.0:
+        return [seg for _, seg in overlapping]
+
     kept: list[dict[str, Any]] = []
     for ov_dur, seg in overlapping:
         seg_dur = max(1e-4, seg["end_s"] - seg["start_s"])
-        min_keep = min(0.25, 0.25 * seg_dur)
+        min_keep = min(threshold, 0.25 * seg_dur)
         if ov_dur >= min_keep:
             kept.append(seg)
     if not kept:
@@ -391,11 +441,13 @@ def slice_h3_timeline_prompt_for_windows(
     rezero_timestamps: bool = True,
     preserve_subject_anchors: bool = True,
     repeat_if_no_timeline: bool = False,
+    segment_lengths: list[int] | tuple[int, ...] | None = None,
+    min_segment_overlap_seconds: float = 0.25,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Slice a long MiniMax H3 timeline prompt into per-window prompts matching exact H3 temporal windows."""
     parsed = parse_h3_timeline_prompt(prompt)
     resolved_total_frames = int(total_frames or 0)
-    if resolved_total_frames <= 0:
+    if resolved_total_frames <= 0 and not segment_lengths:
         if parsed is not None:
             resolved_total_frames = h3_snap_frame_count(max(22, int(round(parsed["max_end_seconds"] * H3_FPS))))
         else:
@@ -406,6 +458,7 @@ def slice_h3_timeline_prompt_for_windows(
         context_length=context_length,
         context_overlap=context_overlap,
         mode=mode,
+        segment_lengths=segment_lengths,
     )
 
     if parsed is None or len(windows) <= 1:
@@ -424,7 +477,7 @@ def slice_h3_timeline_prompt_for_windows(
         win_start_s = win["start_seconds"]
         win_end_s = win["end_seconds"]
         win_dur_s = win["duration_seconds"]
-        selected = _select_window_segments(segments, win_start_s, win_end_s)
+        selected = _select_window_segments(segments, win_start_s, win_end_s, min_segment_overlap_seconds=min_segment_overlap_seconds)
         rendered_lines = _renumber_and_anchor_lines(
             selected,
             uses_shot_tags=parsed["uses_shot_tags"],

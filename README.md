@@ -290,6 +290,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_AdjustedResolutionParameters`
 - `UC_ResolutionSelectorExtended`
 - `UC_VideoResolutionSelector`
+- `UC_H3VideoDuration`
 - `UC_VideoResolutionAndLengthPicker`
 - `UC_ImageScaleAndResolutionPicker`
 - `UC_SwitchInverseNode`

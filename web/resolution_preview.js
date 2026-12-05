@@ -188,6 +188,12 @@ function updatePreview(node, backendValue) {
   }
   if (backendValue !== undefined) {
     node.__ucResolutionPreview = String(Array.isArray(backendValue) ? backendValue[0] : backendValue);
+  } else if (node.__ucH3VideoDuration) {
+    if (widgetIsLinked(node, "duration_seconds")) return;
+    const raw = Number(widgetValue(node, "duration_seconds"));
+    const length = h3VideoLengthFromSeconds(raw);
+    const snapped = length / 24;
+    node.__ucResolutionPreview = `${snapped.toFixed(2)} s · ${length} frames`;
   } else {
     let ratio = ratioFromValue(widgetValue(node, "aspect_ratio"));
     if (node.__ucVideoLengthPicker) {
@@ -226,7 +232,7 @@ function updatePreview(node, backendValue) {
 app.registerExtension({
   name: "ComfyUI.UtilsCollection.ResolutionPreview",
   async beforeRegisterNodeDef(nodeType, nodeData) {
-    if (!["UC_ResolutionSelectorExtended", "UC_VideoResolutionSelector", "UC_VideoResolutionAndLengthPicker", "UC_MiniMaxH3RefVid", "UC_H3RefVideoSegments"].includes(nodeData.name)) return;
+    if (!["UC_ResolutionSelectorExtended", "UC_VideoResolutionSelector", "UC_VideoResolutionAndLengthPicker", "UC_MiniMaxH3RefVid", "UC_H3RefVideoSegments", "UC_H3VideoDuration"].includes(nodeData.name)) return;
 
     const computeSize = nodeType.prototype.computeSize;
     nodeType.prototype.computeSize = function (out) {
@@ -248,8 +254,9 @@ app.registerExtension({
       this.__ucVideoLengthPicker = nodeData.name === "UC_VideoResolutionAndLengthPicker";
       this.__ucH3ReferenceVideo = nodeData.name === "UC_MiniMaxH3RefVid";
       this.__ucH3RefVideoSegments = nodeData.name === "UC_H3RefVideoSegments";
+      this.__ucH3VideoDuration = nodeData.name === "UC_H3VideoDuration";
       this.__ucResolutionPreview = "";
-      if (this.__ucVideoLengthPicker || this.__ucVideoResolutionSelector || this.__ucH3ReferenceVideo || this.__ucH3RefVideoSegments) {
+      if (this.__ucVideoLengthPicker || this.__ucVideoResolutionSelector || this.__ucH3ReferenceVideo || this.__ucH3RefVideoSegments || this.__ucH3VideoDuration) {
         const allowZeroDuration = this.__ucH3ReferenceVideo || this.__ucH3RefVideoSegments;
         const durationWidget = this.widgets?.find((w) => w.name === "duration_seconds");
         if (durationWidget) {
