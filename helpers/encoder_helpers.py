@@ -910,12 +910,13 @@ def _minimax_h3_reference_video_frame_count(video: torch.Tensor, maximum_frames:
     return frame_count
 
 
-def prepare_minimax_h3_reference_video(video: torch.Tensor, vae, maximum_frames: int, encode_reference: bool = True, cache=None) -> tuple[torch.Tensor, dict | None]:
-    """Prepare one 24-fps H3 reference video using Core's ref2va contract."""
-    frame_count = _minimax_h3_reference_video_frame_count(video, maximum_frames)
-    if encode_reference and vae is None:
-        raise ValueError("MiniMax H3 video requires the video VAE input.")
-    source_height, source_width = video.shape[1:3]
+def minimax_h3_reference_video_size(source_width: int, source_height: int, generation_width: int | None = None, generation_height: int | None = None) -> tuple[int, int]:
+    """Match output pixel budget when provided, otherwise Core's 768p canvas, aligned to 32."""
+    source_width = int(source_width)
+    source_height = int(source_height)
+    if generation_width is not None and generation_height is not None:
+        scale = min(1.0, math.sqrt((int(generation_width) * int(generation_height)) / (source_width * source_height)))
+        return max(32, round(source_width * scale / 32) * 32), max(32, round(source_height * scale / 32) * 32)
     ratio = source_width / source_height
     if ratio >= 1.0:
         target_width, target_height = 768 * ratio, 768
@@ -930,6 +931,16 @@ def prepare_minimax_h3_reference_video(video: torch.Tensor, vae, maximum_frames:
     if source_width * source_height < target_width * target_height:
         target_width = max(32, round(source_width / 32) * 32)
         target_height = max(32, round(source_height / 32) * 32)
+    return target_width, target_height
+
+
+def prepare_minimax_h3_reference_video(video: torch.Tensor, vae, maximum_frames: int, encode_reference: bool = True, cache=None, generation_width: int | None = None, generation_height: int | None = None) -> tuple[torch.Tensor, dict | None]:
+    """Prepare one 24-fps H3 reference video, matching output resolution when provided."""
+    frame_count = _minimax_h3_reference_video_frame_count(video, maximum_frames)
+    if encode_reference and vae is None:
+        raise ValueError("MiniMax H3 video requires the video VAE input.")
+    source_height, source_width = video.shape[1:3]
+    target_width, target_height = minimax_h3_reference_video_size(source_width, source_height, generation_width, generation_height)
     samples = video[:frame_count, ..., :3].movedim(-1, 1)
     samples = comfy.utils.common_upscale(samples, target_width, target_height, "lanczos", "disabled")
     frames = samples.movedim(1, -1)
@@ -3540,7 +3551,7 @@ def _minimax_h3_stage1_vae(item: dict, cache) -> dict:
             resolved_video_latent_mode = "off"
         if resolved_video_latent_mode == "even keyframes" and frame_vae_enabled and flat_references:
             raise ValueError("MiniMax H3 even Video keyframes with native reference images require ref_image_size none.")
-        video_frames, video_reference = prepare_minimax_h3_reference_video(video, vae, frame_count, encode_reference=resolved_video_latent_mode in ("full video", "pooled", "refined"), cache=cache)
+        video_frames, video_reference = prepare_minimax_h3_reference_video(video, vae, frame_count, encode_reference=resolved_video_latent_mode in ("full video", "pooled", "refined"), cache=cache, generation_width=width, generation_height=height)
         if resolved_video_latent_mode in ("pooled", "refined") and video_reference is not None:
             from .model_helpers import _refine_minimax_h3_visual_latent
 

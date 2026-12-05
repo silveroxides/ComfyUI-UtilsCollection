@@ -23,6 +23,7 @@ from .encoder_helpers import (
     build_token_to_conditioning_map,
     encode_embedding_classical_scaled_bias,
     fuse_visual_token_sources,
+    minimax_h3_reference_video_size,
     qwen3vl_visual_encoder_path,
     resolve_consensus_blend_settings,
     visual_fusion_grid,
@@ -179,7 +180,7 @@ def _encode_minimax_h3_audio_reference(audio, audio_vae, cache=None) -> dict | N
     return {"kind": "audio", "audio_latent": latent, "ref_audio_t": latent.shape[-1]}
 
 
-def prepare_minimax_h3_reference_video(video: torch.Tensor, vae, frame_count: int, encode_reference: bool = True, cache=None) -> tuple[torch.Tensor, dict | None]:
+def prepare_minimax_h3_reference_video(video: torch.Tensor, vae, frame_count: int, encode_reference: bool = True, cache=None, generation_width: int | None = None, generation_height: int | None = None) -> tuple[torch.Tensor, dict | None]:
     """Format and VAE-encode video frames into an H3 reference block."""
     if not torch.is_tensor(video) or video.ndim != 4 or video.shape[0] < 1:
         raise ValueError("MiniMax H3 video must contain at least one frame.")
@@ -197,20 +198,7 @@ def prepare_minimax_h3_reference_video(video: torch.Tensor, vae, frame_count: in
 
     # Canvas adaptation and strict 32-pixel spatial alignment for DiT 2x2 patches on 16x VAE
     source_height, source_width = frames.shape[1:3]
-    ratio = source_width / source_height
-    if ratio >= 1.0:
-        target_width, target_height = 768.0 * ratio, 768.0
-    else:
-        target_width, target_height = 768.0, 768.0 / ratio
-    if target_width * target_height > 768.0 * 1344.0:
-        scale = math.sqrt((768.0 * 1344.0) / (target_width * target_height))
-        target_width *= scale
-        target_height *= scale
-    target_width = max(32, round(target_width / 32) * 32)
-    target_height = max(32, round(target_height / 32) * 32)
-    if source_width * source_height < target_width * target_height:
-        target_width = max(32, round(source_width / 32) * 32)
-        target_height = max(32, round(source_height / 32) * 32)
+    target_width, target_height = minimax_h3_reference_video_size(source_width, source_height, generation_width, generation_height)
 
     if (frames.shape[2], frames.shape[1]) != (target_width, target_height):
         samples = frames.movedim(-1, 1)
@@ -228,7 +216,7 @@ def prepare_minimax_h3_reference_video(video: torch.Tensor, vae, frame_count: in
                 k1 = max(1, k // 2)
                 split_idx = 5 + 17 * k1
                 c1 = frames[:split_idx]
-                c2 = frames[split_idx - 5 :]
+                c2 = frames[split_idx - 5:]
                 lat1 = vae.encode(c1) if cache is None else cache.encode_vae(vae, c1, media="video")
                 lat2 = vae.encode(c2) if cache is None else cache.encode_vae(vae, c2, media="video")
                 latent = torch.cat([lat1, lat2[:, :, 2:]], dim=2)
@@ -351,7 +339,7 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
     prepared_reference_videos = []
     if parsed_videos:
         for vid, soundtrack in parsed_videos:
-            v_frames, v_ref = prepare_minimax_h3_reference_video(vid, vae, frame_count, encode_reference=encode_reference, cache=cache)
+            v_frames, v_ref = prepare_minimax_h3_reference_video(vid, vae, frame_count, encode_reference=encode_reference, cache=cache, generation_width=width, generation_height=height)
             if encode_reference and video_latent_mode in ("pooled", "refined") and v_ref is not None:
                 source_latent_t = v_ref["latent"].shape[2]
                 target_latent_frames = max(1, min(source_latent_t, round(source_latent_t * (video_latent_fps / 24.0))))
@@ -383,7 +371,7 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
                 if torch.is_tensor(v):
                     if v.ndim == 4:
                         for i in range(v.shape[0]):
-                            flat_images.append(v[i : i + 1])
+                            flat_images.append(v[i:i + 1])
                     else:
                         flat_images.append(v)
         elif isinstance(reference_images, (list, tuple)):
@@ -391,13 +379,13 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
                 if torch.is_tensor(v):
                     if v.ndim == 4:
                         for i in range(v.shape[0]):
-                            flat_images.append(v[i : i + 1])
+                            flat_images.append(v[i:i + 1])
                     else:
                         flat_images.append(v)
         elif torch.is_tensor(reference_images):
             if reference_images.ndim == 4:
                 for i in range(reference_images.shape[0]):
-                    flat_images.append(reference_images[i : i + 1])
+                    flat_images.append(reference_images[i:i + 1])
             else:
                 flat_images.append(reference_images)
 

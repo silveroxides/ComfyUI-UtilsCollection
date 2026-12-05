@@ -1,14 +1,13 @@
-import inspect
 import copy
+import inspect
 import pathlib
 import sys
 import types
 from fractions import Fraction
 
-import pytest
 import numpy as np
+import pytest
 import torch
-
 
 CUSTOM_NODE_ROOT = pathlib.Path(__file__).parents[1]
 PACKAGE_NAME = "utils_collection_encoder_test"
@@ -24,19 +23,19 @@ try:
     from utils_collection_encoder_test.helpers import encoder_helpers
     from utils_collection_encoder_test.nodes import encoder_nodes
     from utils_collection_encoder_test.nodes.encoder_nodes import (
-        TextEncodeKrea2SystemEditScaledAdv,
         TextEncodeKrea2SysEditScaledAdvAttn,
+        TextEncodeKrea2SystemEditScaledAdv,
         UC_AdvancedMiniMaxH3ImageToVideo,
         UC_AdvancedMiniMaxH3RefMediaImageToVideo,
-        UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion,
-        UC_MiniMaxH3ReferenceMedia,
-        UC_MiniMaxH3MediaConfig,
         UC_AdvancedVisualConditioningEncode,
+        UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion,
         UC_AttentionBiasTextEncode,
         UC_ConditioningConsensusBlend,
-        UC_TextConsensusBlendConfig,
         UC_Krea2TokenAttentionWeight,
+        UC_MiniMaxH3MediaConfig,
+        UC_MiniMaxH3ReferenceMedia,
         UC_Qwen3VLInputEmbeds,
+        UC_TextConsensusBlendConfig,
         UC_VisualFusionConfig,
         UC_VisualFusionImages,
         UC_VLMInputEmbeds,
@@ -50,13 +49,19 @@ def test_h3_native_image_preprocessing_limits(side, expected_grid):
     from utils_collection_encoder_test.helpers.minimax_h3_preprocessing_helpers import preprocess_h3_embed
 
     seen = []
+
     def visual(image, grid):
         seen.append(image.shape[0])
         return "merged", ["deepstack"]
 
     model = types.SimpleNamespace(visual=visual)
     result, extra = preprocess_h3_embed(
-        model, {"type": "image", "data": torch.empty(1, side, side, 3, device="meta")}, "meta",
+        model,
+        {
+            "type": "image",
+            "data": torch.empty(1, side, side, 3, device="meta")
+        },
+        "meta",
     )
     assert seen == [expected_grid * expected_grid]
     assert result == "merged"
@@ -69,6 +74,7 @@ def test_h3_rgba_preprocessing_preserves_rgb():
     rgb = torch.rand(1, 256, 256, 3)
     rgba = torch.cat((rgb, torch.zeros(1, 256, 256, 1)), dim=-1)
     seen = []
+
     def visual(image, grid):
         # Exercise the actual RGB-only patch reshape that failed for RGBA.
         seen.append(image.reshape(-1, 3, 2, 16, 16))
@@ -86,6 +92,7 @@ def test_h3_image_preprocessing_accepts_3d_and_4d():
     from utils_collection_encoder_test.helpers.minimax_h3_preprocessing_helpers import preprocess_h3_embed
 
     seen = []
+
     def visual(image, grid):
         seen.append(image.shape)
         return image, {"grid": grid}
@@ -98,9 +105,7 @@ def test_h3_image_preprocessing_accepts_3d_and_4d():
 
 
 def test_h3_preprocessing_patch_is_clone_owned():
-    from utils_collection_encoder_test.helpers.minimax_h3_preprocessing_helpers import (
-        MiniMaxQwen3VL, prepare_h3_preprocessing_clip,
-    )
+    from utils_collection_encoder_test.helpers.minimax_h3_preprocessing_helpers import MiniMaxQwen3VL, prepare_h3_preprocessing_clip
 
     model = MiniMaxQwen3VL.__new__(MiniMaxQwen3VL)
     torch.nn.Module.__init__(model)
@@ -120,7 +125,9 @@ def test_h3_native_image_token_spans_match_preprocessing():
     from utils_collection_encoder_test.helpers.minimax_h3_preprocessing_helpers import tokenize_h3_images
 
     image = torch.empty(1, 4096, 4096, 3, device="meta")
+
     class Clip:
+
         def tokenize(self):
             return {"qwen3vl_32b": [[({"type": "image", "data": image}, 1.0)]]}
 
@@ -171,8 +178,17 @@ def test_text_blend_config_exposes_position_and_prefix_controls():
     assert inputs["position_weight"].default == 0.0
     assert inputs["preserve_common_prefix"].default is False
     config = UC_TextConsensusBlendConfig.execute(
-        "power_blend", "consensus", "median", "similarity", 0.4, 0.0,
-        2.0, 0.0, True, 1.0, position_weight=0.75,
+        "power_blend",
+        "consensus",
+        "median",
+        "similarity",
+        0.4,
+        0.0,
+        2.0,
+        0.0,
+        True,
+        1.0,
+        position_weight=0.75,
         preserve_common_prefix=True,
     ).args[0]
     assert config["position_weight"] == 0.75
@@ -199,9 +215,7 @@ def test_krea2_reference_latents_are_attached_to_conditioning(mode):
     reference = torch.zeros(1, 16, 8, 8)
     conditioning = [[torch.zeros(1, 2, 4), {}]]
 
-    result = encoder_nodes.apply_parallel_ref_latents(
-        clip, conditioning, [reference], mode
-    )
+    result = encoder_nodes.apply_parallel_ref_latents(clip, conditioning, [reference], mode)
 
     assert len(result) == 1
     assert result[0][1]["reference_latents"] == [reference]
@@ -221,14 +235,13 @@ def test_advanced_visual_encoder_applies_non_default_vae_alignment(monkeypatch):
     encoded_shapes = []
 
     class VAE:
+
         @staticmethod
         def encode(image):
             encoded_shapes.append(tuple(image.shape))
             return torch.zeros(1, 4, 1, 1)
 
-    monkeypatch.setattr(
-        encoder_nodes, "prepare_vlm_image", lambda image, _resolution: image
-    )
+    monkeypatch.setattr(encoder_nodes, "prepare_vlm_image", lambda image, _resolution: image)
     monkeypatch.setattr(
         encoder_nodes,
         "encode_embedding_classical_scaled_bias",
@@ -260,12 +273,8 @@ def test_expression_grammar_and_nonfinite_rejection():
         encoder_helpers.evaluate_tensor_expression("a / 0", {"a": value})
 
 
-@pytest.mark.parametrize(
-    "first_property", ["RETURN_TYPES", "RETURN_NAMES", "OUTPUT_IS_LIST", "OUTPUT_TOOLTIPS"]
-)
-def test_advanced_consensus_output_cache_is_local_after_parent_initialization(
-    monkeypatch, first_property
-):
+@pytest.mark.parametrize("first_property", ["RETURN_TYPES", "RETURN_NAMES", "OUTPUT_IS_LIST", "OUTPUT_TOOLTIPS"])
+def test_advanced_consensus_output_cache_is_local_after_parent_initialization(monkeypatch, first_property):
     parent = UC_TextConsensusBlendConfig
     child = encoder_nodes.UC_AdvancedConsensusConfiguration
     properties = ("RETURN_TYPES", "RETURN_NAMES", "OUTPUT_IS_LIST", "OUTPUT_TOOLTIPS")
@@ -300,17 +309,15 @@ def test_visual_fusion_config_selects_real_encoder_path():
 
 
 def test_legacy_flat_temporarily_disables_grid_and_deepstack_inputs():
+
     class Transformer:
+
         @staticmethod
         def build_image_inputs(embeds, embeds_info):
             return "grid", "mask", "deepstack"
 
     transformer = Transformer()
-    clip = types.SimpleNamespace(
-        cond_stage_model=types.SimpleNamespace(
-            clip_model=types.SimpleNamespace(transformer=transformer),
-        ),
-    )
+    clip = types.SimpleNamespace(cond_stage_model=types.SimpleNamespace(clip_model=types.SimpleNamespace(transformer=transformer), ), )
 
     with encoder_helpers.qwen3vl_visual_encoder_path(clip, "legacy-flat"):
         assert transformer.build_image_inputs(None, None) == (None, None, None)
@@ -319,7 +326,9 @@ def test_legacy_flat_temporarily_disables_grid_and_deepstack_inputs():
 
 
 def test_inline_image_placeholders_honor_legacy_flat_encoder_path():
+
     class Transformer:
+
         @staticmethod
         def build_image_inputs(embeds, embeds_info):
             return "grid", "mask", "deepstack"
@@ -327,9 +336,7 @@ def test_inline_image_placeholders_honor_legacy_flat_encoder_path():
     transformer = Transformer()
 
     class Clip:
-        cond_stage_model = types.SimpleNamespace(
-            clip_model=types.SimpleNamespace(transformer=transformer),
-        )
+        cond_stage_model = types.SimpleNamespace(clip_model=types.SimpleNamespace(transformer=transformer), )
 
         @staticmethod
         def tokenize(*_args, **_kwargs):
@@ -357,6 +364,7 @@ def test_inline_image_placeholders_honor_legacy_flat_encoder_path():
 
 
 class _MiniMaxH3TestNamespace:
+
     def __init__(self, **values):
         self.__dict__.update(values)
 
@@ -408,13 +416,11 @@ class _MiniMaxH3TestClip:
         return [] if not text else [(text, 1.0)]
 
     def tokenize(self, text, images=None, minimax_ref_items=None, **_kwargs):
-        self.tokenize_calls.append(
-            {
-                "text": text,
-                "images": images,
-                "minimax_ref_items": minimax_ref_items,
-            }
-        )
+        self.tokenize_calls.append({
+            "text": text,
+            "images": images,
+            "minimax_ref_items": minimax_ref_items,
+        })
         if minimax_ref_items is not None:
             entries = []
             for item in minimax_ref_items:
@@ -437,13 +443,14 @@ class _MiniMaxH3TestClip:
         entries = []
         for index, image in enumerate(images or []):
             entries.extend(self._text_entries(f"<Picture {index + 1}>: "))
-            entries.extend(
-                [
-                    (151652, 1.0),
-                    ({"type": "image", "data": image}, 1.0),
-                    (151653, 1.0),
-                ]
-            )
+            entries.extend([
+                (151652, 1.0),
+                ({
+                    "type": "image",
+                    "data": image
+                }, 1.0),
+                (151653, 1.0),
+            ])
         entries.extend(self._text_entries(text))
         if not entries:
             entries = [(151643, 1.0)]
@@ -454,20 +461,15 @@ class _MiniMaxH3TestClip:
         entries = tokens["qwen3vl_32b"][0]
         tag_values = []
         for entry in entries:
-            span = (
-                encoder_helpers._qwen3vl_image_span(entry)
-                if encoder_helpers.is_image_token(entry)
-                else 1
-            )
-            tag_values.extend(
-                [0 if encoder_helpers.is_image_token(entry) or entry[0] in (151652, 151653) else 1] * span
-            )
+            span = (encoder_helpers._qwen3vl_image_span(entry) if encoder_helpers.is_image_token(entry) else 1)
+            tag_values.extend([0 if encoder_helpers.is_image_token(entry) or entry[0] in (151652, 151653) else 1] * span)
         length = len(tag_values)
         tags = torch.tensor(tag_values)
         return [[torch.ones(1, length, 4), {"minimax_token_tags": tags}]]
 
 
 class _RecordingMiniMaxVAE:
+
     def __init__(self):
         self.images = []
 
@@ -476,23 +478,25 @@ class _RecordingMiniMaxVAE:
         return torch.full((1, 4, 1, 1), float(image.mean()))
 
 
-
-
-
-
-
-
-
-
 @pytest.mark.parametrize("mode", ["disabled", "all", "images_only", "video_only"])
 def test_h3_cache_modes_preserve_joint_presentation(mode):
     clip = _MiniMaxH3TestClip()
     image = torch.ones(1, 64, 64, 3)
+
     def execute(prompt):
         return encoder_helpers.execute_advanced_minimax_h3_image_to_video(
-            clip, None, prompt, 64, 64, 5, first_frame=image, ref_image_size="none",
-            vlm_resolution=0, enable_caching=mode,
+            clip,
+            None,
+            prompt,
+            64,
+            64,
+            5,
+            first_frame=image,
+            ref_image_size="none",
+            vlm_resolution=0,
+            enable_caching=mode,
         )[0]
+
     first = execute("subject")
     assert len(clip.encoded_tokens) == 1
     row = clip.encoded_tokens[0]["qwen3vl_32b"][0]
@@ -514,9 +518,7 @@ def test_minimax_h3_prompt_tokens_preserve_inline_order_and_raw_syntax():
         "system",
     )
 
-    tokens = encoder_helpers.tokenize_minimax_h3_prompt(
-        clip, prompt, [second, first]
-    )["qwen3vl_32b"][0]
+    tokens = encoder_helpers.tokenize_minimax_h3_prompt(clip, prompt, [second, first])["qwen3vl_32b"][0]
     image_entries = [entry[0]["data"] for entry in tokens if encoder_helpers.is_image_token(entry)]
     text = "".join(entry[0] for entry in tokens if isinstance(entry[0], str))
 
@@ -527,9 +529,7 @@ def test_minimax_h3_prompt_tokens_preserve_inline_order_and_raw_syntax():
 
 
 def test_minimax_h3_implicit_picture_stays_before_system_text():
-    formatted = encoder_helpers.format_minimax_h3_prompt(
-        encoder_helpers.VISION_BLOCK + "prompt", "system"
-    )
+    formatted = encoder_helpers.format_minimax_h3_prompt(encoder_helpers.VISION_BLOCK + "prompt", "system")
     assert formatted == encoder_helpers.VISION_BLOCK + "system\nprompt"
 
 
@@ -544,8 +544,13 @@ def test_advanced_visual_encoder_uses_minimax_inline_picture_syntax(monkeypatch)
         prompt="second image_input_2 then image_input_1",
         system_prompt="system",
         vlm_resolution=0,
-        image_inputs={"image_1": first, "image_2": second},
-        visual_fusion_config={"visual_fusion_method": "off"},
+        image_inputs={
+            "image_1": first,
+            "image_2": second
+        },
+        visual_fusion_config={
+            "visual_fusion_method": "off"
+        },
     ).args[0]
 
     entries = clip.encoded_tokens[-1]["qwen3vl_32b"][0]
@@ -588,14 +593,14 @@ def test_advanced_minimax_h3_node_schema_separates_visual_roles():
         "length",
         "visual_fusion_config",
         "multiplier",
-            "ref_image_size",
-            "vlm_resolution",
-            "vlm_video_resolution",
-            "enable_caching",
+        "ref_image_size",
+        "vlm_resolution",
+        "vlm_video_resolution",
+        "enable_caching",
         "media_config",
         "video",
         "audio",
-            "audio_vae",
+        "audio_vae",
         "fusion_method",
         "reference_images",
         "fusion_images",
@@ -608,9 +613,7 @@ def test_advanced_minimax_h3_node_schema_separates_visual_roles():
     assert inputs["audio_vae"].optional is True
     assert "system_prompt" not in inputs
     assert "keyframe_mode" not in inputs
-    assert inputs["reference_images"].template.names == [
-        f"reference_image_{index}" for index in range(1, 33)
-    ]
+    assert inputs["reference_images"].template.names == [f"reference_image_{index}" for index in range(1, 33)]
     assert inputs["reference_images"].template.min == 0
     assert inputs["fusion_images"].io_type == "VISUAL_FUSION_IMAGES"
     assert inputs["fusion_images"].optional is True
@@ -627,9 +630,7 @@ def test_advanced_minimax_h3_node_schema_separates_visual_roles():
     assert "Without frames or references" in fusion_tooltip
     assert "native-reference mode ignores them" in fusion_tooltip
     assert "Video blocks are never fusion targets" in fusion_tooltip
-    assert "cannot be combined with explicit first/last frame inputs" in (
-        inputs["reference_images"].tooltip
-    )
+    assert "cannot be combined with explicit first/last frame inputs" in (inputs["reference_images"].tooltip)
     assert [output.display_name for output in schema.outputs] == [
         "positive",
         None,
@@ -677,10 +678,12 @@ def test_minimax_h3_list_batch_execution_and_disabled_fusion(monkeypatch):
         return [[torch.zeros(1, 4, 16), {}]], {"samples": torch.zeros(1, 16, 4, 4)}
 
     monkeypatch.setattr(encoder_nodes, "execute_advanced_minimax_h3_image_to_video", mock_execute)
+
     def mock_batch(items, **kwargs):
         for it in items:
             mock_execute(**it)
         return [[[torch.zeros(1, 4, 16), {}]] for _ in items], [{"samples": torch.zeros(1, 16, 4, 4)} for _ in items], [0 for _ in items]
+
     monkeypatch.setattr(encoder_nodes, "execute_batch_minimax_h3_image_to_video", mock_batch)
 
     # 1. Test "off" and "disabled" normalize to token_fusion=False
@@ -714,10 +717,12 @@ def test_continuation_encoder_list_batch_execution(monkeypatch):
         return [[torch.zeros(1, 4, 16), {"minimax_trim_frames": 22}]], {"samples": torch.zeros(1, 16, 4, 4)}
 
     monkeypatch.setattr(encoder_nodes, "execute_advanced_minimax_h3_image_to_video", mock_execute)
+
     def mock_batch(items, **kwargs):
         for it in items:
             mock_execute(**it)
         return [[[torch.zeros(1, 4, 16), {}]] for _ in items], [{"samples": torch.zeros(1, 16, 4, 4)} for _ in items], [22 for _ in items]
+
     monkeypatch.setattr(encoder_nodes, "execute_batch_minimax_h3_image_to_video", mock_batch)
 
     out = encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(
@@ -741,6 +746,7 @@ def test_ref_media_and_temporal_fusion_list_staged_execution():
     events = []
 
     class RecordingVideoVAE:
+
         def encode(self, frames):
             events.append(("vae", int(frames.shape[0]), round(float(frames.mean()), 4)))
             t_lat = 2 + max(0, (frames.shape[0] - 5) // 17) * 5
@@ -755,17 +761,20 @@ def test_ref_media_and_temporal_fusion_list_staged_execution():
             return torch.full((1, 32, 2, max(1, samples.shape[1] // 800)), float(samples.mean()))
 
     class RecordingClip(_MiniMaxH3TestClip):
+
         def encode_from_tokens_scheduled(self, tokens):
             events.append(("clip", len(tokens["qwen3vl_32b"][0])))
             return super().encode_from_tokens_scheduled(tokens)
 
-    ref_medias = [
-        UC_MiniMaxH3ReferenceMedia.execute(
-            reference_video_1=torch.full((22, 64, 64, 3), float(idx + 1) * 0.1),
-            reference_video_audio_1={"waveform": torch.full((1, 2, 16000), float(idx + 1) * 0.05), "sample_rate": 32000},
-        ).args[0]
-        for idx in range(3)
-    ]
+    ref_medias = [UC_MiniMaxH3ReferenceMedia.execute(
+        reference_video_1=torch.full((22, 64, 64, 3),
+                                     float(idx + 1) * 0.1),
+        reference_video_audio_1={
+            "waveform": torch.full((1, 2, 16000),
+                                   float(idx + 1) * 0.05),
+            "sample_rate": 32000
+        },
+    ).args[0] for idx in range(3)]
     prompts = ["scene one", "scene two", "scene three"]
 
     clip = RecordingClip()
@@ -785,9 +794,15 @@ def test_ref_media_and_temporal_fusion_list_staged_execution():
     ).args
 
     assert [e[0] for e in events] == [
-        "vae", "vae", "vae",
-        "audio_vae", "audio_vae", "audio_vae",
-        "clip", "clip", "clip",
+        "vae",
+        "vae",
+        "vae",
+        "audio_vae",
+        "audio_vae",
+        "audio_vae",
+        "clip",
+        "clip",
+        "clip",
     ]
     assert len(conds) == 3
     assert len(latents) == 3
@@ -860,6 +875,7 @@ def test_ref_media_and_temporal_fusion_list_staged_execution():
     chunk_lengths = []
 
     class OOMAbove22VAE:
+
         def encode(self, frames):
             if frames.shape[0] > 22:
                 raise torch.OutOfMemoryError("simulated OOM on unchunked reference video")
@@ -867,9 +883,7 @@ def test_ref_media_and_temporal_fusion_list_staged_execution():
             t_lat = 2 + ((frames.shape[0] - 5) // 17) * 5
             return torch.ones(1, 24, t_lat, frames.shape[1] // 16, frames.shape[2] // 16)
 
-    frames_out, ref_dict = minimax_h3_reference_media_helpers.prepare_minimax_h3_reference_video(
-        torch.zeros(39, 64, 64, 3), OOMAbove22VAE(), 124, encode_reference=True
-    )
+    frames_out, ref_dict = minimax_h3_reference_media_helpers.prepare_minimax_h3_reference_video(torch.zeros(39, 64, 64, 3), OOMAbove22VAE(), 124, encode_reference=True)
     assert frames_out.shape[0] == 39
     assert chunk_lengths == [22, 22]
     assert ref_dict["latent_t"] == 12
@@ -905,12 +919,10 @@ def test_visual_fusion_images_schema_and_passthrough():
     assert [output.io_type for output in schema.outputs] == ["VISUAL_FUSION_IMAGES"]
     inputs = {value.id: value for value in schema.inputs}
     assert "fusion_images" in inputs
-    assert inputs["fusion_images"].template.names == [
-        f"fusion_image_{index}" for index in range(1, 33)
-    ]
+    assert inputs["fusion_images"].template.names == [f"fusion_image_{index}" for index in range(1, 33)]
     test_dict = {"fusion_image_1": torch.ones(1, 3, 64, 64)}
     output = UC_VisualFusionImages.execute(test_dict)
-    assert output.result == (test_dict,)
+    assert output.result == (test_dict, )
 
 
 def test_minimax_h3_reference_media_schema_and_execution():
@@ -1022,8 +1034,10 @@ def test_adv_minimax_h3_ref_media_temporal_fusion_schema():
 @pytest.mark.parametrize("bypass", ["density_one", "no_video", "consensus_off", "spatial_off"])
 def test_ref_media_temporal_fusion_bypass(monkeypatch, fusion_method, bypass):
     from utils_collection_encoder_test.helpers import minimax_h3_temporal_helpers
+
     def unexpected(*args, **kwargs):
         raise AssertionError("Bypass must not enter temporal lane encoding")
+
     monkeypatch.setattr(minimax_h3_temporal_helpers, "encode_temporal_conditioning", unexpected)
 
     kwargs = {"ref_image_size": "none", "vlm_video_resolution": 0, "fusion_method": fusion_method}
@@ -1042,25 +1056,23 @@ def test_ref_media_temporal_fusion_bypass(monkeypatch, fusion_method, bypass):
         kwargs["visual_fusion_config"] = {"visual_fusion_method": "off"}
 
     clip = _MiniMaxH3TestClip()
-    result, latent = UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion.execute(
-        clip, None, "subject", 64, 32, 25, **kwargs, enable_caching="disabled"
-    ).args
+    result, latent = UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion.execute(clip, None, "subject", 64, 32, 25, **kwargs, enable_caching="disabled").args
     assert len(clip.encoded_tokens) == 1
 
     ordinary = dict(kwargs)
     ordinary.pop("text_blend_config", None)
     ordinary.pop("visual_fusion_config", None)
     ordinary.pop("fusion_method", None)
-    expected, expected_latent = UC_AdvancedMiniMaxH3RefMediaImageToVideo.execute(
-        _MiniMaxH3TestClip(), None, "subject", 64, 32, 25, **ordinary, enable_caching="disabled"
-    ).args
+    expected, expected_latent = UC_AdvancedMiniMaxH3RefMediaImageToVideo.execute(_MiniMaxH3TestClip(), None, "subject", 64, 32, 25, **ordinary, enable_caching="disabled").args
     assert torch.equal(result[0][0], expected[0][0])
     assert result[0][1]["uc_minimax_h3_vlm_layout"] == expected[0][1]["uc_minimax_h3_vlm_layout"]
     assert latent.keys() == expected_latent.keys()
 
 
 def test_ref_media_temporal_fusion_execution():
+
     class VideoClip(_MiniMaxH3TestClip):
+
         def encode_from_tokens_scheduled(self, tokens):
             output = super().encode_from_tokens_scheduled(tokens)
             tensor = output[0][0]
@@ -1076,10 +1088,21 @@ def test_ref_media_temporal_fusion_execution():
     config = encoder_helpers.build_minimax_h3_media_config(None, video_latent_mode="off", temporal_density=2)
     clip = VideoClip()
     conditioning, _ = UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion.execute(
-        clip, None, "(subject:2)", 64, 32, 25,
-        reference_media=ref_media, media_config=config,
-        ref_image_size="none", vlm_video_resolution=0,
-        text_blend_config={"blend_preset": "custom", "blend_method": "linear", "global_scale": 1.0},
+        clip,
+        None,
+        "(subject:2)",
+        64,
+        32,
+        25,
+        reference_media=ref_media,
+        media_config=config,
+        ref_image_size="none",
+        vlm_video_resolution=0,
+        text_blend_config={
+            "blend_preset": "custom",
+            "blend_method": "linear",
+            "global_scale": 1.0
+        },
         enable_caching="disabled",
     ).args
     tensor, metadata = conditioning[0]
@@ -1103,6 +1126,7 @@ def test_minimax_h3_ref_media_image_to_video_with_all_reference_types():
     from utils_collection_encoder_test.helpers import minimax_h3_reference_media_helpers
 
     class MockVAE:
+
         def encode(self, frames):
             return torch.zeros(frames.shape[0], 24, 2, frames.shape[1] // 16, frames.shape[2] // 16)
 
@@ -1126,9 +1150,21 @@ def test_minimax_h3_ref_media_image_to_video_with_all_reference_types():
 
     ref_images = {"reference_image_1": torch.zeros(1, 64, 64, 3)}
     ref_media = {
-        "reference_videos": {"reference_video_1": torch.zeros(5, 64, 64, 3)},
-        "reference_video_audios": {"reference_video_audio_1": {"waveform": torch.zeros(1, 2, 32000), "sample_rate": 32000}},
-        "reference_audios": {"reference_audio_1": {"waveform": torch.zeros(1, 2, 32000), "sample_rate": 32000}},
+        "reference_videos": {
+            "reference_video_1": torch.zeros(5, 64, 64, 3)
+        },
+        "reference_video_audios": {
+            "reference_video_audio_1": {
+                "waveform": torch.zeros(1, 2, 32000),
+                "sample_rate": 32000
+            }
+        },
+        "reference_audios": {
+            "reference_audio_1": {
+                "waveform": torch.zeros(1, 2, 32000),
+                "sample_rate": 32000
+            }
+        },
     }
 
     conditioning, latent = minimax_h3_reference_media_helpers.execute_advanced_minimax_h3_reference_media_image_to_video(
@@ -1182,9 +1218,7 @@ def test_minimax_h3_ref_media_image_to_video_with_all_reference_types():
 
     # 4. Test reference video temporal frame snapping to 17k+5
     unaligned_vid = torch.zeros(30, 200, 200, 3)
-    frames, ref_dict = minimax_h3_reference_media_helpers.prepare_minimax_h3_reference_video(
-        unaligned_vid, vae, 124, encode_reference=True
-    )
+    frames, ref_dict = minimax_h3_reference_media_helpers.prepare_minimax_h3_reference_video(unaligned_vid, vae, 124, encode_reference=True)
     assert frames.shape[0] % 17 == 5, f"Frames must satisfy 17k+5, got {frames.shape[0]}"
     assert frames.shape[1] % 32 == 0, f"Height must be multiple of 32, got {frames.shape[1]}"
     assert frames.shape[2] % 32 == 0, f"Width must be multiple of 32, got {frames.shape[2]}"
@@ -1229,9 +1263,18 @@ def test_minimax_h3_audio_reference_encoding_and_resampling():
     # 3. Test full Reference Media workflow with 1 video and 3 standalone audios via dynamic kwargs
     ref_media_out = UC_MiniMaxH3ReferenceMedia.execute(
         reference_video_1=torch.zeros(5, 64, 64, 3),
-        reference_audio_1={"waveform": torch.zeros(1, 2, 32000), "sample_rate": 32000},
-        reference_audio_2={"waveform": torch.zeros(1, 2, 32000), "sample_rate": 32000},
-        reference_audio_3={"waveform": torch.zeros(1, 2, 32000), "sample_rate": 32000},
+        reference_audio_1={
+            "waveform": torch.zeros(1, 2, 32000),
+            "sample_rate": 32000
+        },
+        reference_audio_2={
+            "waveform": torch.zeros(1, 2, 32000),
+            "sample_rate": 32000
+        },
+        reference_audio_3={
+            "waveform": torch.zeros(1, 2, 32000),
+            "sample_rate": 32000
+        },
     ).args[0]
 
     clip = _MiniMaxH3TestClip()
@@ -1264,6 +1307,7 @@ def test_reference_media_soundtrack_shares_video_time_origin():
     from utils_collection_encoder_test.helpers import minimax_h3_reference_media_helpers
 
     class VideoVAE:
+
         def encode(self, frames):
             return torch.zeros(1, 48, 2 + (frames.shape[0] - 5) // 17 * 5, frames.shape[1] // 16, frames.shape[2] // 16)
 
@@ -1276,7 +1320,10 @@ def test_reference_media_soundtrack_shares_video_time_origin():
 
     ref_media = UC_MiniMaxH3ReferenceMedia.execute(
         reference_video_1=torch.zeros(22, 64, 64, 3),
-        reference_video_audio_1={"waveform": torch.zeros(1, 2, 29333), "sample_rate": 32000},
+        reference_video_audio_1={
+            "waveform": torch.zeros(1, 2, 29333),
+            "sample_rate": 32000
+        },
     ).args[0]
     cond, _ = minimax_h3_reference_media_helpers.execute_advanced_minimax_h3_reference_media_image_to_video(
         clip=_MiniMaxH3TestClip(),
@@ -1309,9 +1356,7 @@ def test_minimax_h3_media_config_schema_and_payload():
     assert inputs["video_fps"].default == 2
     assert inputs["video_fps"].min == 1
     assert inputs["video_fps"].max == 24
-    assert [value.id for value in schema.inputs][-5:] == [
-        "video_fps", "video_latent_mode", "refine_steps", "temporal_density", "temporal_fusion_method"
-    ]
+    assert [value.id for value in schema.inputs][-5:] == ["video_fps", "video_latent_mode", "refine_steps", "temporal_density", "temporal_fusion_method"]
     assert inputs["video_latent_mode"].default == "full video"
     assert inputs["video_latent_mode"].options == ["full video", "pooled", "refined", "off"]
     assert "video_latent_keyframes" not in inputs
@@ -1331,7 +1376,7 @@ def test_minimax_h3_media_config_schema_and_payload():
     assert "audio" not in payload
     assert "audio_vae" not in payload
     default_payload = encoder_helpers.build_minimax_h3_media_config(None)
-    assert default_payload["timestamps_seconds"] == (Fraction(0),)
+    assert default_payload["timestamps_seconds"] == (Fraction(0), )
     assert default_payload["default_single_visual"] is True
 
 
@@ -1353,16 +1398,12 @@ def test_minimax_h3_media_config_normalizes_video_latent_controls():
 @pytest.mark.parametrize("value", [True, 1, 214, 2.5])
 def test_minimax_h3_media_config_rejects_invalid_video_latent_keyframes(value):
     with pytest.raises(ValueError, match="video latent keyframes"):
-        encoder_helpers.build_minimax_h3_media_config(
-            None, video_latent_keyframes=value
-        )
+        encoder_helpers.build_minimax_h3_media_config(None, video_latent_keyframes=value)
 
 
 def test_minimax_h3_media_config_rejects_invalid_video_latent_mode():
     with pytest.raises(ValueError, match="video latent mode"):
-        encoder_helpers.build_minimax_h3_media_config(
-            None, video_latent_mode="unknown"
-        )
+        encoder_helpers.build_minimax_h3_media_config(None, video_latent_mode="unknown")
 
 
 def test_minimax_h3_default_media_config_allows_multiple_visuals():
@@ -1388,7 +1429,7 @@ def test_minimax_h3_media_config_rejects_invalid_video_fps(video_fps):
 def test_minimax_h3_media_config_rejects_timestamp_beyond_output_duration():
     config = {
         "schema_version": 3,
-        "timestamps_seconds": (Fraction("1.01"),),
+        "timestamps_seconds": (Fraction("1.01"), ),
         "timestamp_format": "0.0s",
         "structure": encoder_helpers.MINIMAX_H3_MEDIA_STRUCTURE,
         "video_fps": 2,
@@ -1410,9 +1451,18 @@ def test_minimax_h3_audio_requires_vae():
 
 @pytest.mark.parametrize("audio", [
     {},
-    {"waveform": torch.ones(1, 2, 0), "sample_rate": 32000},
-    {"waveform": torch.full((1, 2, 8), float("nan")), "sample_rate": 32000},
-    {"waveform": torch.ones(1, 2, 8), "sample_rate": 0},
+    {
+        "waveform": torch.ones(1, 2, 0),
+        "sample_rate": 32000
+    },
+    {
+        "waveform": torch.full((1, 2, 8), float("nan")),
+        "sample_rate": 32000
+    },
+    {
+        "waveform": torch.ones(1, 2, 8),
+        "sample_rate": 0
+    },
 ])
 def test_minimax_h3_malformed_audio_still_fails(audio):
     with pytest.raises(ValueError, match="MiniMax H3 audio"):
@@ -1428,6 +1478,7 @@ def test_minimax_h3_audio_reference_accepts_lazy_audio_mapping(helpers_module):
     module = importlib.import_module(f"utils_collection_encoder_test.helpers.{helpers_module}")
 
     class LazyAudioMap(collections.abc.Mapping):
+
         def __init__(self):
             self._audio = {"waveform": torch.ones(1, 2, 800), "sample_rate": 32000}
 
@@ -1475,7 +1526,10 @@ def test_clip_continuation_audio_requests_audio_vae_lazily():
         "format_version": 1,
         "frame_rate": 24,
         "frames": torch.ones(22, 8, 8, 3),
-        "audio": {"waveform": torch.ones(1, 2, 8), "sample_rate": 32000},
+        "audio": {
+            "waveform": torch.ones(1, 2, 8),
+            "sample_rate": 32000
+        },
     }
     assert node.check_lazy_status(continuation_media=media, audio_vae=None) == ["audio_vae"]
     assert node.check_lazy_status(continuation_media=media, audio_vae=object()) == []
@@ -1486,6 +1540,7 @@ def test_clip_continuation_audio_requests_audio_vae_lazily():
 
 
 def test_minimax_h3_audio_reference_matches_core_contract(monkeypatch):
+
     class AudioVAE:
         audio_sample_rate = 32000
 
@@ -1496,7 +1551,10 @@ def test_minimax_h3_audio_reference_matches_core_contract(monkeypatch):
     called = []
     monkeypatch.setattr(encoder_helpers.torchaudio.functional, "resample", lambda waveform, source, target: called.append((source, target)) or waveform)
     block = encoder_helpers._encode_minimax_h3_audio_reference(
-        {"waveform": torch.ones(2, 2, 8), "sample_rate": 16000},
+        {
+            "waveform": torch.ones(2, 2, 8),
+            "sample_rate": 16000
+        },
         AudioVAE(),
     )
     assert called == [(16000, 32000)]
@@ -1505,6 +1563,7 @@ def test_minimax_h3_audio_reference_matches_core_contract(monkeypatch):
 
 
 def test_minimax_h3_audio_reference_pads_hop_length_for_vae():
+
     class HopAudioVAE:
         hop_length = 800
         audio_sample_rate = 32000
@@ -1514,7 +1573,10 @@ def test_minimax_h3_audio_reference_pads_hop_length_for_vae():
             return torch.ones(1, 32, 2, 1)
 
     block = encoder_helpers._encode_minimax_h3_audio_reference(
-        {"waveform": torch.ones(1, 1, 500), "sample_rate": 32000},
+        {
+            "waveform": torch.ones(1, 1, 500),
+            "sample_rate": 32000
+        },
         HopAudioVAE(),
     )
     assert block["kind"] == "audio"
@@ -1522,6 +1584,7 @@ def test_minimax_h3_audio_reference_pads_hop_length_for_vae():
 
 
 def test_clip_continuation_replace_mode_slices_reference_audio():
+
     class MockAudioVAE:
         audio_sample_rate = 32000
 
@@ -1531,14 +1594,23 @@ def test_clip_continuation_replace_mode_slices_reference_audio():
     clip = _MiniMaxH3TestClip()
     vae = types.SimpleNamespace(encode=lambda frames: torch.ones(1, 4, 2, 4, 4))
     continuation = {
-        "format_version": 1, "frame_rate": 24,
+        "format_version": 1,
+        "frame_rate": 24,
         "frames": torch.zeros(22, 64, 64, 3),
-        "audio": {"waveform": torch.zeros(1, 2, 29600), "sample_rate": 32000},
+        "audio": {
+            "waveform": torch.zeros(1, 2, 29600),
+            "sample_rate": 32000
+        },
         "video_merge_mode": "replace",
     }
     audio = {"waveform": torch.ones(1, 2, 74400), "sample_rate": 32000}
     conditioning, _ = encoder_helpers.execute_advanced_minimax_h3_image_to_video(
-        clip, vae, "prompt", 64, 64, 56,
+        clip,
+        vae,
+        "prompt",
+        64,
+        64,
+        56,
         continuation_media=continuation,
         audio=audio,
         audio_vae=MockAudioVAE(),
@@ -1553,6 +1625,7 @@ def test_clip_continuation_replace_mode_slices_reference_audio():
 
 
 def test_clip_continuation_encoder_supports_audio_only_continuation():
+
     class MockAudioVAE:
         audio_sample_rate = 32000
 
@@ -1561,13 +1634,22 @@ def test_clip_continuation_encoder_supports_audio_only_continuation():
 
     clip = _MiniMaxH3TestClip()
     continuation = {
-        "format_version": 1, "frame_rate": 24,
+        "format_version": 1,
+        "frame_rate": 24,
         "frames": None,
-        "audio": {"waveform": torch.zeros(1, 2, 29600), "sample_rate": 32000},
+        "audio": {
+            "waveform": torch.zeros(1, 2, 29600),
+            "sample_rate": 32000
+        },
         "video_merge_mode": "replace",
     }
     conditioning, _ = encoder_helpers.execute_advanced_minimax_h3_image_to_video(
-        clip, None, "prompt", 64, 64, 56,
+        clip,
+        None,
+        "prompt",
+        64,
+        64,
+        56,
         continuation_media=continuation,
         audio_vae=MockAudioVAE(),
         enable_caching="disabled",
@@ -1580,6 +1662,7 @@ def test_clip_continuation_encoder_supports_audio_only_continuation():
 
 
 def test_advanced_minimax_h3_reference_audio():
+
     class MockAudioVAE:
         audio_sample_rate = 32000
 
@@ -1590,9 +1673,14 @@ def test_advanced_minimax_h3_reference_audio():
     # 56 frames target: audio_t = round((56 / 24) * 40) = 93
     # Audio with 80000 samples -> 100 latent frames (longer than 93)
     audio = {"waveform": torch.ones(1, 2, 80000), "sample_rate": 32000}
-    
+
     conditioning, _ = encoder_helpers.execute_advanced_minimax_h3_image_to_video(
-        clip, None, "prompt", 64, 64, 56,
+        clip,
+        None,
+        "prompt",
+        64,
+        64,
+        56,
         audio=audio,
         audio_vae=MockAudioVAE(),
         enable_caching="disabled",
@@ -1611,14 +1699,13 @@ def test_minimax_h3_reference_video_matches_core_resize_trim_and_payload(monkeyp
         return torch.zeros(samples.shape[0], samples.shape[1], height, width)
 
     class VideoVAE:
+
         def encode(self, frames):
             assert frames.shape == (22, 96, 192, 3)
             return torch.ones(1, 4, 3, 6, 12)
 
     monkeypatch.setattr(encoder_helpers.comfy.utils, "common_upscale", upscale)
-    frames, reference = encoder_helpers.prepare_minimax_h3_reference_video(
-        torch.ones(30, 100, 200, 3), VideoVAE(), 23
-    )
+    frames, reference = encoder_helpers.prepare_minimax_h3_reference_video(torch.ones(30, 100, 200, 3), VideoVAE(), 23)
     assert frames.shape == (22, 96, 192, 3)
     assert resized == [((22, 3, 100, 200), 192, 96, "lanczos", "disabled")]
     assert reference["kind"] == "video"
@@ -1636,11 +1723,31 @@ def test_minimax_h3_reference_video_none_mode_skips_vae(monkeypatch):
         "common_upscale",
         lambda samples, _width, _height, _method, _crop: samples,
     )
-    frames, reference = encoder_helpers.prepare_minimax_h3_reference_video(
-        torch.ones(22, 64, 64, 3), None, 22, encode_reference=False
-    )
+    frames, reference = encoder_helpers.prepare_minimax_h3_reference_video(torch.ones(22, 64, 64, 3), None, 22, encode_reference=False)
     assert frames.shape == (22, 64, 64, 3)
     assert reference is None
+
+
+def test_minimax_h3_reference_video_matches_output_resolution():
+    from utils_collection_encoder_test.helpers import minimax_h3_reference_media_helpers
+
+    class RecordingVAE:
+
+        def __init__(self):
+            self.shapes = []
+
+        def encode(self, frames):
+            self.shapes.append(tuple(frames.shape))
+            t_lat = 2 + ((frames.shape[0] - 5) // 17) * 5
+            return torch.ones(1, 24, t_lat, frames.shape[1] // 16, frames.shape[2] // 16)
+
+    vae = RecordingVAE()
+    large_video = torch.zeros(5, 1080, 1920, 3)
+    frames_i2v, _ = encoder_helpers.prepare_minimax_h3_reference_video(large_video, vae, 5, generation_width=832, generation_height=480)
+    frames_ref, _ = minimax_h3_reference_media_helpers.prepare_minimax_h3_reference_video(large_video, vae, 5, generation_width=832, generation_height=480)
+    assert frames_i2v.shape == (5, 480, 832, 3)
+    assert frames_ref.shape == (5, 480, 832, 3)
+    assert vae.shapes == [(5, 480, 832, 3), (5, 480, 832, 3)]
 
 
 @pytest.mark.parametrize(
@@ -1650,9 +1757,7 @@ def test_minimax_h3_reference_video_none_mode_skips_vae(monkeypatch):
         (345, [0, 7, 13, 20], [0, 119, 221, 340]),
     ],
 )
-def test_minimax_h3_positioned_video_keyframes_cover_complete_duration(
-    monkeypatch, source_frames, expected_indices, expected_positions
-):
+def test_minimax_h3_positioned_video_keyframes_cover_complete_duration(monkeypatch, source_frames, expected_indices, expected_positions):
     encoded = {}
 
     def upscale(samples, width, height, method, crop):
@@ -1660,11 +1765,10 @@ def test_minimax_h3_positioned_video_keyframes_cover_complete_duration(
         return torch.zeros(samples.shape[0], 3, height, width)
 
     class VideoVAE:
+
         def encode(self, frames):
             latent_t = ((frames.shape[0] - 5) // 17) * 5 + 2
-            latent = torch.arange(
-                latent_t * 4 * 4, dtype=torch.float32
-            ).reshape(1, 1, latent_t, 4, 4)
+            latent = torch.arange(latent_t * 4 * 4, dtype=torch.float32).reshape(1, 1, latent_t, 4, 4)
             encoded["latent"] = latent
             return latent
 
@@ -1683,29 +1787,22 @@ def test_minimax_h3_positioned_video_keyframes_cover_complete_duration(
     assert sum(item["latent"].shape[2] for item in keyframes) == 17
     assert all(item["latent"].shape[3:5] == (4, 4) for item in keyframes)
     assert all(item["latent"]._base is None for item in keyframes)
-    assert all(
-        item["latent"].untyped_storage().data_ptr()
-        != encoded["latent"].untyped_storage().data_ptr()
-        for item in keyframes
-    )
+    assert all(item["latent"].untyped_storage().data_ptr() != encoded["latent"].untyped_storage().data_ptr() for item in keyframes)
 
 
 def test_minimax_h3_positioned_video_keyframes_keep_single_final_chunk(monkeypatch):
     monkeypatch.setattr(
         encoder_helpers.comfy.utils,
         "common_upscale",
-        lambda samples, width, height, _method, _crop: torch.zeros(
-            samples.shape[0], 3, height, width
-        ),
+        lambda samples, width, height, _method, _crop: torch.zeros(samples.shape[0], 3, height, width),
     )
 
     class VideoVAE:
+
         def encode(self, _frames):
             return torch.ones(1, 1, 2, 4, 4)
 
-    keyframes = encoder_helpers.prepare_minimax_h3_positioned_video_keyframes(
-        torch.ones(5, 8, 8, 3), VideoVAE(), 5, 64, 64, 8
-    )
+    keyframes = encoder_helpers.prepare_minimax_h3_positioned_video_keyframes(torch.ones(5, 8, 8, 3), VideoVAE(), 5, 64, 64, 8)
     assert len(keyframes) == 1
     assert keyframes[0]["resolved_frame_index"] == 0
     assert keyframes[0]["latent"].shape == (1, 1, 2, 4, 4)
@@ -1715,26 +1812,23 @@ def test_minimax_h3_positioned_video_keyframes_reject_bad_vae_shape(monkeypatch)
     monkeypatch.setattr(
         encoder_helpers.comfy.utils,
         "common_upscale",
-        lambda samples, width, height, _method, _crop: torch.zeros(
-            samples.shape[0], 3, height, width
-        ),
+        lambda samples, width, height, _method, _crop: torch.zeros(samples.shape[0], 3, height, width),
     )
 
     class VideoVAE:
+
         def encode(self, _frames):
             return torch.ones(1, 1, 6, 4, 4)
 
     with pytest.raises(ValueError, match="unexpected temporal length"):
-        encoder_helpers.prepare_minimax_h3_positioned_video_keyframes(
-            torch.ones(22, 8, 8, 3), VideoVAE(), 22, 64, 64, 4
-        )
+        encoder_helpers.prepare_minimax_h3_positioned_video_keyframes(torch.ones(22, 8, 8, 3), VideoVAE(), 22, 64, 64, 4)
 
 
 @pytest.mark.parametrize("connect_media_config", [False, True])
-def test_advanced_minimax_h3_media_config_uses_default_two_fps_presentation(
-    connect_media_config,
-):
+def test_advanced_minimax_h3_media_config_uses_default_two_fps_presentation(connect_media_config, ):
+
     class VideoVAE:
+
         def encode(self, frames):
             return torch.ones(1, 4, 7, frames.shape[1] // 16, frames.shape[2] // 16)
 
@@ -1747,26 +1841,16 @@ def test_advanced_minimax_h3_media_config_uses_default_two_fps_presentation(
         64,
         22,
         video=torch.ones(22, 64, 64, 3),
-        media_config=(
-            encoder_helpers.build_minimax_h3_media_config(None)
-            if connect_media_config else None
-        ),
+        media_config=(encoder_helpers.build_minimax_h3_media_config(None) if connect_media_config else None),
         enable_caching="disabled",
     )
-    video_calls = [
-        call for call in clip.tokenize_calls
-        if call["minimax_ref_items"]
-        and call["minimax_ref_items"][0]["type"] == "video"
-    ]
+    video_calls = [call for call in clip.tokenize_calls if call["minimax_ref_items"] and call["minimax_ref_items"][0]["type"] == "video"]
     assert len(video_calls) == 1
     video_item = video_calls[0]["minimax_ref_items"][0]
     assert video_item["data"].shape[0] == 2
     assert video_item["timestamps"] == [Fraction(0), Fraction(1, 2)]
     if connect_media_config:
-        assert [
-            item["resolved_frame_index"]
-            for item in conditioning[0][1]["minimax_keyframes"]
-        ] == [0, 17]
+        assert [item["resolved_frame_index"] for item in conditioning[0][1]["minimax_keyframes"]] == [0, 17]
         assert "minimax_refs" not in conditioning[0][1]
     else:
         assert "minimax_refs" not in conditioning[0][1]
@@ -1779,7 +1863,9 @@ def test_minimax_h3_video_sample_indices_support_non_divisor_rates():
 
 
 def test_advanced_minimax_h3_video_fps_samples_source_and_keeps_latent():
+
     class VideoVAE:
+
         def encode(self, frames):
             return torch.ones(1, 4, 2, frames.shape[1] // 16, frames.shape[2] // 16)
 
@@ -1793,27 +1879,27 @@ def test_advanced_minimax_h3_video_fps_samples_source_and_keeps_latent():
         64,
         22,
         video=video,
-        media_config=encoder_helpers.build_minimax_h3_media_config(
-            None, video_fps=5, video_latent_mode="full video"
-        ),
+        media_config=encoder_helpers.build_minimax_h3_media_config(None, video_fps=5, video_latent_mode="full video"),
         enable_caching="disabled",
     )
-    video_call = next(
-        call for call in clip.tokenize_calls
-        if call["minimax_ref_items"]
-        and call["minimax_ref_items"][0]["type"] == "video"
-    )
+    video_call = next(call for call in clip.tokenize_calls if call["minimax_ref_items"] and call["minimax_ref_items"][0]["type"] == "video")
     video_item = video_call["minimax_ref_items"][0]
     assert video_item["data"].shape[0] == 6
     assert video_item["timestamps"] == [
-        Fraction(0), Fraction(5, 24), Fraction(5, 12),
-        Fraction(7, 12), Fraction(19, 24), Fraction(19, 24),
+        Fraction(0),
+        Fraction(5, 24),
+        Fraction(5, 12),
+        Fraction(7, 12),
+        Fraction(19, 24),
+        Fraction(19, 24),
     ]
     assert conditioning[0][1]["minimax_refs"][0]["kind"] == "video"
 
 
 def test_advanced_minimax_h3_explicit_full_video_is_independent_of_ref_image_size():
+
     class VideoVAE:
+
         def encode(self, frames):
             return torch.ones(1, 4, 2, frames.shape[1] // 16, frames.shape[2] // 16)
 
@@ -1826,16 +1912,16 @@ def test_advanced_minimax_h3_explicit_full_video_is_independent_of_ref_image_siz
         22,
         video=torch.ones(22, 64, 64, 3),
         ref_image_size="none",
-        media_config=encoder_helpers.build_minimax_h3_media_config(
-            None, video_latent_mode="full video"
-        ),
+        media_config=encoder_helpers.build_minimax_h3_media_config(None, video_latent_mode="full video"),
         enable_caching="disabled",
     )
     assert conditioning[0][1]["minimax_refs"][0]["kind"] == "video"
 
 
 def test_advanced_minimax_h3_disconnected_config_preserves_none_video_fallback():
+
     class FailingVAE:
+
         def encode(self, _frames):
             raise AssertionError("Disconnected legacy none mode must not encode Video")
 
@@ -1856,7 +1942,9 @@ def test_advanced_minimax_h3_disconnected_config_preserves_none_video_fallback()
 
 
 def test_advanced_minimax_h3_video_latent_off_keeps_qwen_video_without_vae():
+
     class FailingVAE:
+
         def encode(self, _frames):
             raise AssertionError("Video VAE must not run in off mode")
 
@@ -1869,21 +1957,17 @@ def test_advanced_minimax_h3_video_latent_off_keeps_qwen_video_without_vae():
         64,
         22,
         video=torch.ones(22, 64, 64, 3),
-        media_config=encoder_helpers.build_minimax_h3_media_config(
-            None, video_latent_mode="off"
-        ),
+        media_config=encoder_helpers.build_minimax_h3_media_config(None, video_latent_mode="off"),
         enable_caching="disabled",
     )
     assert "minimax_refs" not in conditioning[0][1]
-    assert any(
-        call["minimax_ref_items"]
-        and call["minimax_ref_items"][0]["type"] == "video"
-        for call in clip.tokenize_calls
-    )
+    assert any(call["minimax_ref_items"] and call["minimax_ref_items"][0]["type"] == "video" for call in clip.tokenize_calls)
 
 
 def test_advanced_minimax_h3_even_video_keyframes_override_none():
+
     class VideoVAE:
+
         def encode(self, frames):
             assert frames.shape == (22, 64, 64, 3)
             return torch.ones(1, 4, 7, 4, 4)
@@ -1911,13 +1995,13 @@ def test_advanced_minimax_h3_even_video_keyframes_override_none():
 
 
 def test_minimax_h3_tokenfusion_uses_shared_even_video_keyframes():
+
     class VideoVAE:
+
         def encode(self, frames):
             return torch.ones(1, 4, 7, frames.shape[1] // 16, frames.shape[2] // 16)
 
-    config = encoder_helpers.build_minimax_h3_media_config(
-        None, video_latent_mode="even keyframes"
-    )
+    config = encoder_helpers.build_minimax_h3_media_config(None, video_latent_mode="even keyframes")
     standard = encoder_nodes.UC_AdvMiniMaxH3ImageToVideoTokenFusion.execute(
         clip=_MiniMaxH3TestClip(),
         vae=VideoVAE(),
@@ -1935,7 +2019,9 @@ def test_minimax_h3_tokenfusion_uses_shared_even_video_keyframes():
 
 
 def test_minimax_h3_video_latent_modes_do_not_change_qwen_video_presentation():
+
     class VideoVAE:
+
         def encode(self, frames):
             return torch.ones(1, 4, 7, frames.shape[1] // 16, frames.shape[2] // 16)
 
@@ -1952,24 +2038,19 @@ def test_minimax_h3_video_latent_modes_do_not_change_qwen_video_presentation():
             22,
             video=video,
             ref_image_size="none",
-            media_config=encoder_helpers.build_minimax_h3_media_config(
-                None, video_fps=5, video_latent_mode=mode
-            ),
+            media_config=encoder_helpers.build_minimax_h3_media_config(None, video_fps=5, video_latent_mode=mode),
             enable_caching="disabled",
         )
-        video_item = next(
-            call["minimax_ref_items"][0]
-            for call in clip.tokenize_calls
-            if call["minimax_ref_items"]
-            and call["minimax_ref_items"][0]["type"] == "video"
-        )
+        video_item = next(call["minimax_ref_items"][0] for call in clip.tokenize_calls if call["minimax_ref_items"] and call["minimax_ref_items"][0]["type"] == "video")
         presentations.append((video_item["data"], video_item["timestamps"]))
     assert all(torch.equal(data, presentations[0][0]) for data, _timestamps in presentations)
     assert all(timestamps == presentations[0][1] for _data, timestamps in presentations)
 
 
 def test_minimax_h3_video_latent_mode_pooled_compresses_reference():
+
     class VideoVAE:
+
         def encode(self, frames):
             return torch.ones(1, 24, 7, frames.shape[1] // 16, frames.shape[2] // 16)
 
@@ -2005,7 +2086,9 @@ def test_minimax_h3_video_latent_mode_pooled_compresses_reference():
 
 
 def test_minimax_h3_video_latent_mode_refined_compresses_reference():
+
     class VideoVAE:
+
         def encode(self, frames):
             return torch.ones(1, 24, 7, frames.shape[1] // 16, frames.shape[2] // 16)
 
@@ -2042,7 +2125,9 @@ def test_minimax_h3_video_latent_mode_refined_compresses_reference():
 
 
 def test_minimax_h3_video_latent_mode_equivalent_square_preserves_aspect_area():
+
     class WidescreenVAE:
+
         def encode(self, frames):
             return torch.ones(1, 24, 7, 4, 8)
 
@@ -2075,7 +2160,9 @@ def test_minimax_h3_video_latent_mode_equivalent_square_preserves_aspect_area():
 
 @pytest.mark.parametrize("configured_media", [False, True])
 def test_clip_continuation_encoder_anchors_tail_start_without_renumbering_pictures(configured_media):
+
     class VideoVAE:
+
         def __init__(self):
             self.frames = []
 
@@ -2097,26 +2184,23 @@ def test_clip_continuation_encoder_anchors_tail_start_without_renumbering_pictur
         length=22,
         ref_image_size="none",
         reference_images={"reference_image_1": reference},
-        continuation_media={"format_version": 1, "frame_rate": 24, "frames": continuation},
+        continuation_media={
+            "format_version": 1,
+            "frame_rate": 24,
+            "frames": continuation
+        },
         media_config=encoder_helpers.build_minimax_h3_media_config(None) if configured_media else None,
         enable_caching="disabled",
     )
-    video_item = next(
-        call["minimax_ref_items"][0]
-        for call in clip.tokenize_calls
-        if call["minimax_ref_items"] and call["minimax_ref_items"][0]["type"] == "video"
-    )
-    assert [float(frame.mean()) for frame in video_item["data"]] == pytest.approx(
-        [0 / 21, 12 / 21]
-    )
+    video_item = next(call["minimax_ref_items"][0] for call in clip.tokenize_calls if call["minimax_ref_items"] and call["minimax_ref_items"][0]["type"] == "video")
+    assert [float(frame.mean()) for frame in video_item["data"]] == pytest.approx([0 / 21, 12 / 21])
     assert video_item["timestamps"] == [Fraction(0, 24), Fraction(12, 24)]
     tokens = clip.encoded_tokens[-1]["qwen3vl_32b"][0]
     text = "".join(entry[0] for entry in tokens if isinstance(entry[0], str))
     assert text.index("<Picture 1>") < text.index("<Picture 2>") < text.index("<Video 1>")
     assert "For the target video, at 00.00s into the target video, <Picture 2> is fully referenced. prompt" in text
     assert "00.88s" not in text
-    pictures = [entry[0] for entry in tokens if isinstance(entry[0], dict)
-                and entry[0].get("type") == "image" and not entry[0].get("minimax_video_block")]
+    pictures = [entry[0] for entry in tokens if isinstance(entry[0], dict) and entry[0].get("type") == "image" and not entry[0].get("minimax_video_block")]
     assert len(pictures) == 2
     assert pictures[-1]["data"].eq(0).all()
     metadata = result.args[0][0][1]
@@ -2125,11 +2209,7 @@ def test_clip_continuation_encoder_anchors_tail_start_without_renumbering_pictur
     assert len(vae.frames) == 1
     assert vae.frames[0].shape[0] == 22
     assert result.args[2] == 22
-    assert all(
-        item["type"] != "audio"
-        for call in clip.tokenize_calls
-        for item in call["minimax_ref_items"] or []
-    )
+    assert all(item["type"] != "audio" for call in clip.tokenize_calls for item in call["minimax_ref_items"] or [])
 
 
 @pytest.mark.parametrize("merge_mode,expected,expected_means", [
@@ -2138,7 +2218,9 @@ def test_clip_continuation_encoder_anchors_tail_start_without_renumbering_pictur
     ("temporal fusion", [0, 0, 1, 5, 9, 13, 17, 17, 18, 34, 51], [0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1]),
 ])
 def test_clip_continuation_preserves_all_native_video_keyframes(merge_mode, expected, expected_means):
+
     class VideoVAE:
+
         def encode(self, frames):
             count = 2 if frames.shape[0] == 1 else ((frames.shape[0] - 5) // 17) * 5 + 2
             return torch.full((1, 4, count, 4, 4), frames.mean())
@@ -2146,14 +2228,23 @@ def test_clip_continuation_preserves_all_native_video_keyframes(merge_mode, expe
     clip = _MiniMaxH3TestClip()
     prompt = "At 00.00s the subject enters; at 02.00s the subject turns."
     conditioning, _ = encoder_helpers.execute_advanced_minimax_h3_image_to_video(
-        clip, VideoVAE(), prompt, 64, 64, 56,
+        clip,
+        VideoVAE(),
+        prompt,
+        64,
+        64,
+        56,
         video=torch.ones(56, 64, 64, 3),
         continuation_media={
-            "format_version": 1, "frame_rate": 24,
-            "frames": torch.zeros(22, 64, 64, 3), "video_merge_mode": merge_mode,
+            "format_version": 1,
+            "frame_rate": 24,
+            "frames": torch.zeros(22, 64, 64, 3),
+            "video_merge_mode": merge_mode,
         },
         media_config=encoder_helpers.build_minimax_h3_media_config(
-            None, video_latent_mode="even keyframes", video_latent_keyframes=4,
+            None,
+            video_latent_mode="even keyframes",
+            video_latent_keyframes=4,
         ),
         enable_caching="disabled",
     )
@@ -2166,7 +2257,9 @@ def test_clip_continuation_preserves_all_native_video_keyframes(merge_mode, expe
 
 
 def test_clip_continuation_temporal_fusion_keeps_text_times_and_fuses_video_only():
+
     class VideoClip(_MiniMaxH3TestClip):
+
         def encode_from_tokens_scheduled(self, tokens):
             output = super().encode_from_tokens_scheduled(tokens)
             tensor = output[0][0]
@@ -2178,6 +2271,7 @@ def test_clip_continuation_temporal_fusion_keeps_text_times_and_fuses_video_only
             return output
 
     class VideoVAE:
+
         def encode(self, frames):
             return torch.full((1, 4, 2, 4, 4), frames.mean())
 
@@ -2188,11 +2282,20 @@ def test_clip_continuation_temporal_fusion_keeps_text_times_and_fuses_video_only
     tail[0] = 0.1
     tail[-1] = 0.3
     output = encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(
-        clip=clip, vae=VideoVAE(), prompt=prompt, width=64, height=64, length=56,
-        video=video, continuation_media={
-            "format_version": 1, "frame_rate": 24, "frames": tail,
+        clip=clip,
+        vae=VideoVAE(),
+        prompt=prompt,
+        width=64,
+        height=64,
+        length=56,
+        video=video,
+        continuation_media={
+            "format_version": 1,
+            "frame_rate": 24,
+            "frames": tail,
             "video_merge_mode": "temporal fusion",
-        }, enable_caching="disabled",
+        },
+        enable_caching="disabled",
     )
     assert len(clip.encoded_tokens) == 2
     canonical, alternate = [tokens["qwen3vl_32b"][0] for tokens in clip.encoded_tokens]
@@ -2214,8 +2317,7 @@ def test_clip_continuation_temporal_fusion_keeps_text_times_and_fuses_video_only
             torch.testing.assert_close(tensor[:, start:end], torch.full_like(tensor[:, start:end], expected.item()))
     text = "".join(item[0] for item in canonical if isinstance(item[0], str))
     assert prompt in text
-    video_item = next(call["minimax_ref_items"][0] for call in clip.tokenize_calls
-                      if call["minimax_ref_items"] and call["minimax_ref_items"][0]["type"] == "video")
+    video_item = next(call["minimax_ref_items"][0] for call in clip.tokenize_calls if call["minimax_ref_items"] and call["minimax_ref_items"][0]["type"] == "video")
     assert video_item["timestamps"] == [Fraction(index, 24) for index in [*range(22), 24, 36, 48, 48]]
     metadata = output.args[0][0][1]
     assert metadata["minimax_frame_count"] == 56
@@ -2225,34 +2327,45 @@ def test_clip_continuation_temporal_fusion_keeps_text_times_and_fuses_video_only
 @pytest.mark.parametrize("token_fusion", [False, True])
 @pytest.mark.parametrize("native_reference", [False, True])
 def test_clip_continuation_temporal_fusion_composes_with_picture_fusion(monkeypatch, token_fusion, native_reference):
+
     class VideoVAE:
+
         def encode(self, frames):
             return torch.ones(1, 4, 2, 4, 4)
 
     clip = _MiniMaxH3TestClip()
     slots = []
     if token_fusion:
+
         def capture_slots(clip, canonical, sources, *_args, **_kwargs):
             slots.append(sources)
             return clip.encode_from_tokens_scheduled(canonical)
+
         monkeypatch.setattr(encoder_helpers, "encode_token_fused_visual_slots", capture_slots)
     image = torch.ones(1, 64, 64, 3)
     encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(
-        clip=clip, vae=VideoVAE(), prompt="unchanged timeline", width=64, height=64, length=22,
+        clip=clip,
+        vae=VideoVAE(),
+        prompt="unchanged timeline",
+        width=64,
+        height=64,
+        length=22,
         video=torch.ones(22, 64, 64, 3),
-        continuation_media={"format_version": 1, "frame_rate": 24,
-                            "frames": torch.zeros(5, 64, 64, 3), "video_merge_mode": "temporal fusion"},
+        continuation_media={
+            "format_version": 1,
+            "frame_rate": 24,
+            "frames": torch.zeros(5, 64, 64, 3),
+            "video_merge_mode": "temporal fusion"
+        },
         reference_images={"reference_image_1": image} if native_reference else None,
-        fusion_images={"fusion_image_1": image * 0.5}, ref_image_size="none",
+        fusion_images={"fusion_image_1": image * 0.5},
+        ref_image_size="none",
         visual_fusion_config={"visual_fusion_method": "linear"},
-        fusion_method="token_fusion" if token_fusion else "conds_fusion", enable_caching="disabled",
+        fusion_method="token_fusion" if token_fusion else "conds_fusion",
+        enable_caching="disabled",
     )
     assert len(clip.encoded_tokens) >= 2
-    assert any(
-        entry[0]["data"].min() == 0
-        for tokens in clip.encoded_tokens for entry in tokens["qwen3vl_32b"][0]
-        if isinstance(entry[0], dict) and entry[0].get("minimax_video_block")
-    )
+    assert any(entry[0]["data"].min() == 0 for tokens in clip.encoded_tokens for entry in tokens["qwen3vl_32b"][0] if isinstance(entry[0], dict) and entry[0].get("minimax_video_block"))
     if token_fusion:
         assert len(slots) == 2
 
@@ -2277,17 +2390,11 @@ def test_clip_continuation_encoder_rejects_missing_vae_short_target_and_first_fr
         "enable_caching": "disabled",
     }
     with pytest.raises(ValueError, match="requires a video VAE"):
-        encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(
-            vae=None, length=22, **kwargs
-        )
+        encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(vae=None, length=22, **kwargs)
     with pytest.raises(ValueError, match="cannot exceed the target frame count"):
-        encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(
-            vae=object(), length=5, **kwargs
-        )
+        encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(vae=object(), length=5, **kwargs)
     with pytest.raises(ValueError, match="Disconnect first_frame"):
-        encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(
-            vae=object(), length=22, first_frame=torch.ones(1, 64, 64, 3), **kwargs
-        )
+        encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(vae=object(), length=22, first_frame=torch.ones(1, 64, 64, 3), **kwargs)
 
 
 def test_clip_continuation_encoder_disconnected_matches_standard_encoder():
@@ -2301,12 +2408,8 @@ def test_clip_continuation_encoder_disconnected_matches_standard_encoder():
         "length": 22,
         "enable_caching": "disabled",
     }
-    standard = encoder_nodes.UC_AdvancedMiniMaxH3ImageToVideo.execute(
-        clip=standard_clip, **kwargs
-    )
-    continuation = encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(
-        clip=continuation_clip, continuation_media=None, **kwargs
-    )
+    standard = encoder_nodes.UC_AdvancedMiniMaxH3ImageToVideo.execute(clip=standard_clip, **kwargs)
+    continuation = encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(clip=continuation_clip, continuation_media=None, **kwargs)
     torch.testing.assert_close(standard.args[0][0][0], continuation.args[0][0][0])
     assert standard.args[0][0][1] == continuation.args[0][0][1]
     assert standard_clip.tokenize_calls == continuation_clip.tokenize_calls
@@ -2331,29 +2434,29 @@ def test_clip_continuation_encoder_allows_empty_first_generation_with_media_conf
 def test_clip_continuation_qwen_video_keeps_interior_tail_before_ordinary_video():
     continuation = torch.zeros(22, 64, 96, 3)
     video = torch.cat((continuation, torch.ones(17, 64, 96, 3)))
-    frames, timestamps = encoder_helpers.minimax_h3_qwen_video_samples(
-        continuation, video, 2
-    )
+    frames, timestamps = encoder_helpers.minimax_h3_qwen_video_samples(continuation, video, 2)
     assert frames.shape == (4, 64, 96, 3)
     torch.testing.assert_close(frames[:2], continuation[[0, 12]])
     torch.testing.assert_close(frames[2:], torch.ones(2, 64, 96, 3))
 
-    prepended, prepended_timestamps = encoder_helpers.minimax_h3_qwen_video_samples(
-        continuation, video, 2, "prepend"
-    )
+    prepended, prepended_timestamps = encoder_helpers.minimax_h3_qwen_video_samples(continuation, video, 2, "prepend")
     assert prepended.shape == (6, 64, 96, 3)
     assert prepended_timestamps == [
-        Fraction(0, 24), Fraction(12, 24),
-        Fraction(22, 24), Fraction(34, 24), Fraction(46, 24), Fraction(58, 24),
+        Fraction(0, 24),
+        Fraction(12, 24),
+        Fraction(22, 24),
+        Fraction(34, 24),
+        Fraction(46, 24),
+        Fraction(58, 24),
     ]
     assert timestamps == [
-        Fraction(0, 24), Fraction(12, 24),
-        Fraction(22, 24), Fraction(34, 24),
+        Fraction(0, 24),
+        Fraction(12, 24),
+        Fraction(22, 24),
+        Fraction(34, 24),
     ]
 
-    solo_frames, solo_timestamps = encoder_helpers.minimax_h3_qwen_video_samples(
-        continuation, None, 2
-    )
+    solo_frames, solo_timestamps = encoder_helpers.minimax_h3_qwen_video_samples(continuation, None, 2)
     assert solo_frames.shape == (2, 64, 96, 3)
     assert solo_timestamps == [Fraction(0, 24), Fraction(12, 24)]
 
@@ -2367,13 +2470,14 @@ def test_clip_continuation_encoder_keeps_autogrow_inputs_last():
 
 @pytest.mark.parametrize("connect_media_config", [False, True])
 def test_advanced_minimax_h3_video_qwen_frames_use_vlm_resolution(
-    monkeypatch, connect_media_config,
+    monkeypatch,
+    connect_media_config,
 ):
+
     class VideoVAE:
+
         def encode(self, frames):
-            return torch.ones(
-                1, 4, 2, max(1, frames.shape[1] // 16), max(1, frames.shape[2] // 16)
-            )
+            return torch.ones(1, 4, 2, max(1, frames.shape[1] // 16), max(1, frames.shape[2] // 16))
 
     calls = []
 
@@ -2383,12 +2487,7 @@ def test_advanced_minimax_h3_video_qwen_frames_use_vlm_resolution(
 
     monkeypatch.setattr(encoder_helpers, "prepare_vlm_image", prepare)
     video = torch.ones(22, 64, 96, 3)
-    media_config = (
-        encoder_helpers.build_minimax_h3_media_config(
-            None, video_latent_mode="full video"
-        )
-        if connect_media_config else None
-    )
+    media_config = (encoder_helpers.build_minimax_h3_media_config(None, video_latent_mode="full video") if connect_media_config else None)
     encoder_helpers.execute_advanced_minimax_h3_image_to_video(
         _MiniMaxH3TestClip(),
         VideoVAE(),
@@ -2406,24 +2505,17 @@ def test_advanced_minimax_h3_video_qwen_frames_use_vlm_resolution(
 
 
 @pytest.mark.parametrize("connect_media_config", [False, True])
-def test_advanced_minimax_h3_keeps_reference_pictures_and_video_together(
-    connect_media_config,
-):
+def test_advanced_minimax_h3_keeps_reference_pictures_and_video_together(connect_media_config, ):
+
     class VideoVAE:
+
         def encode(self, frames):
-            return torch.ones(
-                1, 4, 2, max(1, frames.shape[1] // 16), max(1, frames.shape[2] // 16)
-            )
+            return torch.ones(1, 4, 2, max(1, frames.shape[1] // 16), max(1, frames.shape[2] // 16))
 
     clip = _MiniMaxH3TestClip()
     reference = torch.full((1, 64, 64, 3), 0.25)
     video = torch.full((22, 64, 64, 3), 0.75)
-    media_config = (
-        encoder_helpers.build_minimax_h3_media_config(
-            [Fraction(0)], video_latent_mode="full video"
-        )
-        if connect_media_config else None
-    )
+    media_config = (encoder_helpers.build_minimax_h3_media_config([Fraction(0)], video_latent_mode="full video") if connect_media_config else None)
     conditioning, _latent = encoder_helpers.execute_advanced_minimax_h3_image_to_video(
         clip,
         VideoVAE(),
@@ -2444,11 +2536,11 @@ def test_advanced_minimax_h3_keeps_reference_pictures_and_video_together(
 
 
 def test_advanced_minimax_h3_default_media_keeps_all_pictures_with_video():
+
     class VideoVAE:
+
         def encode(self, frames):
-            return torch.ones(
-                1, 4, 2, max(1, frames.shape[1] // 16), max(1, frames.shape[2] // 16)
-            )
+            return torch.ones(1, 4, 2, max(1, frames.shape[1] // 16), max(1, frames.shape[2] // 16))
 
     clip = _MiniMaxH3TestClip()
     media_config = encoder_helpers.build_minimax_h3_media_config(
@@ -2476,22 +2568,18 @@ def test_advanced_minimax_h3_default_media_keeps_all_pictures_with_video():
 
     entries = clip.encoded_tokens[-1]["qwen3vl_32b"][0]
     text = "".join(entry[0] for entry in entries if isinstance(entry[0], str))
-    visuals = [
-        entry[0] for entry in entries if encoder_helpers.is_image_token(entry)
-    ]
+    visuals = [entry[0] for entry in entries if encoder_helpers.is_image_token(entry)]
     assert "<Picture 1>: <Picture 2>: <Video 1>: " in text
-    assert [float(visuals[index]["data"].mean()) for index in range(2)] == pytest.approx(
-        [0.25, 0.75]
-    )
+    assert [float(visuals[index]["data"].mean()) for index in range(2)] == pytest.approx([0.25, 0.75])
 
 
 def test_advanced_minimax_h3_even_video_keyframes_reject_native_image_latents():
+
     class VideoVAE:
+
         def encode(self, frames):
             latent_t = 7 if frames.shape[0] == 22 else 1
-            return torch.ones(
-                1, 4, latent_t, frames.shape[1] // 16, frames.shape[2] // 16
-            )
+            return torch.ones(1, 4, latent_t, frames.shape[1] // 16, frames.shape[2] // 16)
 
     with pytest.raises(ValueError, match="require ref_image_size none"):
         encoder_helpers.execute_advanced_minimax_h3_image_to_video(
@@ -2503,9 +2591,7 @@ def test_advanced_minimax_h3_even_video_keyframes_reject_native_image_latents():
             22,
             reference_images={"reference_image_1": torch.ones(1, 64, 64, 3)},
             video=torch.ones(22, 64, 64, 3),
-            media_config=encoder_helpers.build_minimax_h3_media_config(
-                None, video_latent_mode="even keyframes"
-            ),
+            media_config=encoder_helpers.build_minimax_h3_media_config(None, video_latent_mode="even keyframes"),
             enable_caching="disabled",
         )
 
@@ -2637,9 +2723,7 @@ def test_minimax_h3_default_media_allows_multiple_pictures_with_video():
 
     entries = tokens["qwen3vl_32b"][0]
     text = "".join(entry[0] for entry in entries if isinstance(entry[0], str))
-    visuals = [
-        entry[0] for entry in entries if encoder_helpers.is_image_token(entry)
-    ]
+    visuals = [entry[0] for entry in entries if encoder_helpers.is_image_token(entry)]
     assert "<Picture 1>: <Picture 2>: <Video 1>: " in text
     assert text.index("<Picture 1>") < text.index("<Picture 2>") < text.index("<Video 1>")
     assert text.index("<Video 1>") < text.index("prompt")
@@ -2663,9 +2747,7 @@ def test_minimax_h3_media_tokenization_formats_derived_video_timestamps():
     )
     entries = tokens["qwen3vl_32b"][0]
     text = "".join(entry[0] for entry in entries if isinstance(entry[0], str))
-    visuals = [
-        entry[0] for entry in entries if encoder_helpers.is_image_token(entry)
-    ]
+    visuals = [entry[0] for entry in entries if encoder_helpers.is_image_token(entry)]
     assert "<Video 1>: " in text
     assert text.index("<Video 1>") < text.index("prompt")
     assert "<0.3s>" in text
@@ -2747,20 +2829,14 @@ def test_advanced_minimax_h3_reference_mode_preserves_flat_order_and_pixels():
     ).args
 
     entries = clip.encoded_tokens[-1]["qwen3vl_32b"][0]
-    qwen_images = [
-        entry[0]["data"] for entry in entries if encoder_helpers.is_image_token(entry)
-    ]
-    assert [float(image.mean()) for image in qwen_images] == pytest.approx(
-        [0.25, 0.5, 0.75], abs=0.004
-    )
+    qwen_images = [entry[0]["data"] for entry in entries if encoder_helpers.is_image_token(entry)]
+    assert [float(image.mean()) for image in qwen_images] == pytest.approx([0.25, 0.5, 0.75], abs=0.004)
     native_call = clip.tokenize_calls[-1]
     assert native_call["images"] is None
     assert native_call["minimax_ref_items"] is not None
     assert native_call["text"] == "subject"
     assert len(vae.images) == 3
-    assert [float(image.mean()) for image in vae.images] == pytest.approx(
-        [0.25, 0.5, 0.75], abs=0.004
-    )
+    assert [float(image.mean()) for image in vae.images] == pytest.approx([0.25, 0.5, 0.75], abs=0.004)
 
     metadata = conditioning[0][1]
     references = metadata["minimax_refs"]
@@ -2770,9 +2846,7 @@ def test_advanced_minimax_h3_reference_mode_preserves_flat_order_and_pixels():
         (2, 4),
         (4, 2),
     ]
-    assert [float(item["latent"].mean()) for item in references] == pytest.approx(
-        [0.25, 0.5, 0.75], abs=0.004
-    )
+    assert [float(item["latent"].mean()) for item in references] == pytest.approx([0.25, 0.5, 0.75], abs=0.004)
     assert "minimax_keyframes" not in metadata
     assert "minimax_frame_count" not in metadata
     video, audio = latent["samples"].tensors
@@ -2783,14 +2857,8 @@ def test_advanced_minimax_h3_reference_mode_preserves_flat_order_and_pixels():
 def test_advanced_minimax_h3_reference_fusion_pairs_flattened_inputs():
     clip = _MiniMaxH3TestClip()
     vae = _RecordingMiniMaxVAE()
-    references = [
-        torch.full((1, 4, 6, 3), value)
-        for value in (0.25, 0.5, 0.75)
-    ]
-    fusion = [
-        torch.full((1, 4, 6, 3), value)
-        for value in (1.0, 0.125, 0.375, 0.625)
-    ]
+    references = [torch.full((1, 4, 6, 3), value) for value in (0.25, 0.5, 0.75)]
+    fusion = [torch.full((1, 4, 6, 3), value) for value in (1.0, 0.125, 0.375, 0.625)]
 
     UC_AdvancedMiniMaxH3ImageToVideo.execute(
         clip,
@@ -2812,10 +2880,7 @@ def test_advanced_minimax_h3_reference_fusion_pairs_flattened_inputs():
         enable_caching="disabled",
     )
 
-    encoded_images = [
-        [float(entry[0]["data"].mean()) for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)]
-        for tokens in clip.encoded_tokens
-    ]
+    encoded_images = [[float(entry[0]["data"].mean()) for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)] for tokens in clip.encoded_tokens]
     assert np.allclose(
         encoded_images,
         [
@@ -2826,9 +2891,7 @@ def test_advanced_minimax_h3_reference_fusion_pairs_flattened_inputs():
         ],
         atol=0.004,
     )
-    assert [float(image.mean()) for image in vae.images] == pytest.approx(
-        [0.25, 0.5, 0.75], abs=0.004
-    )
+    assert [float(image.mean()) for image in vae.images] == pytest.approx([0.25, 0.5, 0.75], abs=0.004)
 
 
 @pytest.mark.parametrize("token_fusion", [False, True])
@@ -2852,11 +2915,18 @@ def test_minimax_h3_single_picture_receives_all_fusion_images(monkeypatch, token
     fusion_inputs = {"fusion_image_1": torch.cat(fusion[:2]), "fusion_image_2": fusion[2]} if role == "reference" else {"fusion_image_1": torch.cat(fusion)}
     node = encoder_nodes.UC_AdvMiniMaxH3ImageToVideoTokenFusion if token_fusion else UC_AdvancedMiniMaxH3ImageToVideo
     output = node.execute(
-        clip, prompt="subject", width=64, height=32, length=5,
-        ref_image_size="none", vlm_resolution=0, fusion_images=fusion_inputs,
+        clip,
+        prompt="subject",
+        width=64,
+        height=32,
+        length=5,
+        ref_image_size="none",
+        vlm_resolution=0,
+        fusion_images=fusion_inputs,
         visual_fusion_config={"visual_fusion_method": "linear"},
         media_config=encoder_helpers.build_minimax_h3_media_config(None) if default_media else None,
-        enable_caching="disabled", **role_inputs,
+        enable_caching="disabled",
+        **role_inputs,
     )
     tokens = captured if token_fusion else clip.encoded_tokens
     values = [[float(entry[0]["data"].mean()) for entry in item["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)] for item in tokens]
@@ -2867,10 +2937,7 @@ def test_minimax_h3_single_picture_receives_all_fusion_images(monkeypatch, token
 def test_advanced_minimax_h3_reference_fusion_singleton_broadcasts():
     clip = _MiniMaxH3TestClip()
     vae = _RecordingMiniMaxVAE()
-    references = [
-        torch.full((1, 4, 6, 3), value)
-        for value in (0.25, 0.5, 0.75)
-    ]
+    references = [torch.full((1, 4, 6, 3), value) for value in (0.25, 0.5, 0.75)]
     fusion = torch.full((1, 4, 6, 3), 1.0)
 
     UC_AdvancedMiniMaxH3ImageToVideo.execute(
@@ -2890,10 +2957,7 @@ def test_advanced_minimax_h3_reference_fusion_singleton_broadcasts():
         enable_caching="disabled",
     )
 
-    encoded_images = [
-        [float(entry[0]["data"].mean()) for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)]
-        for tokens in clip.encoded_tokens
-    ]
+    encoded_images = [[float(entry[0]["data"].mean()) for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)] for tokens in clip.encoded_tokens]
     assert np.allclose(
         encoded_images,
         [[0.25, 0.5, 0.75], [1.0, 0.5, 0.75], [0.25, 1.0, 0.75], [0.25, 0.5, 1.0]],
@@ -2904,13 +2968,11 @@ def test_advanced_minimax_h3_reference_fusion_singleton_broadcasts():
 def test_advanced_minimax_h3_reference_fusion_second_socket_disables_broadcast():
     clip = _MiniMaxH3TestClip()
     vae = _RecordingMiniMaxVAE()
-    references = torch.stack(
-        [
-            torch.full((4, 6, 3), 0.25),
-            torch.full((4, 6, 3), 0.5),
-            torch.full((4, 6, 3), 0.75),
-        ]
-    )
+    references = torch.stack([
+        torch.full((4, 6, 3), 0.25),
+        torch.full((4, 6, 3), 0.5),
+        torch.full((4, 6, 3), 0.75),
+    ])
 
     UC_AdvancedMiniMaxH3ImageToVideo.execute(
         clip,
@@ -2932,10 +2994,7 @@ def test_advanced_minimax_h3_reference_fusion_second_socket_disables_broadcast()
         enable_caching="disabled",
     )
 
-    encoded_images = [
-        [float(entry[0]["data"].mean()) for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)]
-        for tokens in clip.encoded_tokens
-    ]
+    encoded_images = [[float(entry[0]["data"].mean()) for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)] for tokens in clip.encoded_tokens]
     assert np.allclose(
         encoded_images,
         [[0.25, 0.5, 0.75], [1.0, 0.5, 0.75], [0.25, 0.125, 0.75]],
@@ -2946,12 +3005,10 @@ def test_advanced_minimax_h3_reference_fusion_second_socket_disables_broadcast()
 def test_advanced_minimax_h3_reference_fusion_off_ignores_fusion_inputs():
     clip = _MiniMaxH3TestClip()
     vae = _RecordingMiniMaxVAE()
-    references = torch.stack(
-        [
-            torch.full((4, 6, 3), 0.25),
-            torch.full((4, 6, 3), 0.5),
-        ]
-    )
+    references = torch.stack([
+        torch.full((4, 6, 3), 0.25),
+        torch.full((4, 6, 3), 0.5),
+    ])
     fusion = torch.full((1, 4, 6, 3), 1.0)
 
     UC_AdvancedMiniMaxH3ImageToVideo.execute(
@@ -2970,9 +3027,7 @@ def test_advanced_minimax_h3_reference_fusion_off_ignores_fusion_inputs():
 
     entries = clip.encoded_tokens[-1]["qwen3vl_32b"][0]
     qwen_images = [entry[0]["data"] for entry in entries if encoder_helpers.is_image_token(entry)]
-    assert [float(image.mean()) for image in qwen_images] == pytest.approx(
-        [0.25, 0.5], abs=0.004
-    )
+    assert [float(image.mean()) for image in qwen_images] == pytest.approx([0.25, 0.5], abs=0.004)
     assert len(clip.encoded_tokens) == 1
 
 
@@ -3034,14 +3089,8 @@ def test_advanced_minimax_h3_none_keeps_frame_pictures_without_vae_keyframes():
         enable_caching="disabled",
     ).args
 
-    qwen_images = [
-        entry[0]["data"]
-        for entry in clip.encoded_tokens[-1]["qwen3vl_32b"][0]
-        if encoder_helpers.is_image_token(entry)
-    ]
-    assert [float(image.mean()) for image in qwen_images] == pytest.approx(
-        [0.25, 0.75], abs=0.004
-    )
+    qwen_images = [entry[0]["data"] for entry in clip.encoded_tokens[-1]["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)]
+    assert [float(image.mean()) for image in qwen_images] == pytest.approx([0.25, 0.75], abs=0.004)
     assert vae.images == []
     metadata = conditioning[0][1]
     assert "minimax_keyframes" not in metadata
@@ -3076,9 +3125,7 @@ def test_advanced_minimax_h3_reference_none_is_ordered_vlm_only():
     assert native_call["minimax_ref_items"] is not None
     assert len(native_call["minimax_ref_items"]) == 3
     qwen_images = [item["data"] for item in native_call["minimax_ref_items"]]
-    assert [float(image.mean()) for image in qwen_images] == pytest.approx(
-        [0.25, 0.5, 0.75], abs=0.004
-    )
+    assert [float(image.mean()) for image in qwen_images] == pytest.approx([0.25, 0.5, 0.75], abs=0.004)
     assert [image.shape[1:3] for image in qwen_images] == [
         encoder_helpers.vlm_target_dimensions(32, 64, 256),
         encoder_helpers.vlm_target_dimensions(32, 64, 256),
@@ -3110,11 +3157,7 @@ def test_advanced_minimax_h3_vlm_resolution_is_independent_for_every_role():
         fusion_images={"fusion_image_1": fusion},
         enable_caching="disabled",
     )
-    keyframe_images = [
-        entry[0]["data"]
-        for entry in keyframe_clip.encoded_tokens[-1]["qwen3vl_32b"][0]
-        if encoder_helpers.is_image_token(entry)
-    ]
+    keyframe_images = [entry[0]["data"] for entry in keyframe_clip.encoded_tokens[-1]["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)]
     assert [image.shape[1:3] for image in keyframe_images] == [
         encoder_helpers.vlm_target_dimensions(16, 32, 256),
         encoder_helpers.vlm_target_dimensions(64, 32, 256),
@@ -3135,14 +3178,8 @@ def test_advanced_minimax_h3_vlm_resolution_is_independent_for_every_role():
         reference_images={"reference_image_1": reference},
         enable_caching="disabled",
     )
-    reference_qwen = next(
-        entry[0]["data"]
-        for entry in reference_clip.encoded_tokens[-1]["qwen3vl_32b"][0]
-        if encoder_helpers.is_image_token(entry)
-    )
-    assert reference_qwen.shape[1:3] == encoder_helpers.vlm_target_dimensions(
-        32, 64, 256
-    )
+    reference_qwen = next(entry[0]["data"] for entry in reference_clip.encoded_tokens[-1]["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry))
+    assert reference_qwen.shape[1:3] == encoder_helpers.vlm_target_dimensions(32, 64, 256)
     assert [image.shape[1:3] for image in reference_vae.images] == [(32, 64)]
 
 
@@ -3152,16 +3189,19 @@ def test_advanced_minimax_h3_rejects_simultaneous_native_modes_before_encoding()
 
     for kwargs, message in [
         (
-            {"first_frame": first, "reference_images": {"reference_image_1": reference}},
+            {
+                "first_frame": first,
+                "reference_images": {
+                    "reference_image_1": reference
+                }
+            },
             "frame inputs cannot be combined",
         ),
     ]:
         clip = _MiniMaxH3TestClip()
         vae = _RecordingMiniMaxVAE()
         with pytest.raises(ValueError, match=message):
-            UC_AdvancedMiniMaxH3ImageToVideo.execute(
-                clip, vae, "subject", 64, 32, 5, **kwargs
-            , enable_caching="disabled")
+            UC_AdvancedMiniMaxH3ImageToVideo.execute(clip, vae, "subject", 64, 32, 5, **kwargs, enable_caching="disabled")
         assert clip.encoded_tokens == []
         assert vae.images == []
 
@@ -3208,9 +3248,7 @@ def test_advanced_minimax_h3_frame_fusion_targets_matching_picture_slots():
         [[0.25, 0.5], [0.75, 0.5], [1.0, 0.5]],
         atol=0.004,
     )
-    assert [float(image.mean()) for image in vae.images] == pytest.approx(
-        [0.25, 0.5], abs=0.004
-    )
+    assert [float(image.mean()) for image in vae.images] == pytest.approx([0.25, 0.5], abs=0.004)
     assert encoded_images[0][0].shape[1:3] == (4, 6)
     assert encoded_images[1][0].shape[1:3] == (4, 6)
     assert vae.images[0].shape[1:3] == (32, 64)
@@ -3243,15 +3281,16 @@ def test_advanced_minimax_h3_first_frame_fusion_uses_only_picture_one():
         width=64,
         height=32,
         length=5,
-        fusion_images={"fusion_image_1": fusion},
-        visual_fusion_config={"visual_fusion_method": "linear"},
+        fusion_images={
+            "fusion_image_1": fusion
+        },
+        visual_fusion_config={
+            "visual_fusion_method": "linear"
+        },
         enable_caching="disabled",
     ).args
 
-    encoded_images = [
-        [entry[0]["data"] for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)]
-        for tokens in clip.encoded_tokens
-    ]
+    encoded_images = [[entry[0]["data"] for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)] for tokens in clip.encoded_tokens]
     assert [[float(image.mean()) for image in images] for images in encoded_images] == [
         [0.25],
         [0.75],
@@ -3265,18 +3304,14 @@ def test_advanced_minimax_h3_fusion_batches_stay_on_their_socket_slots():
     vae = _RecordingMiniMaxVAE()
     first = torch.full((1, 4, 6, 3), 0.25)
     last = torch.full((1, 4, 6, 3), 0.5)
-    first_fusion = torch.cat(
-        [
-            torch.full((1, 4, 6, 3), 0.75),
-            torch.full((1, 4, 6, 3), 1.0),
-        ]
-    )
-    last_fusion = torch.cat(
-        [
-            torch.full((1, 4, 6, 3), 0.125),
-            torch.full((1, 4, 6, 3), 0.375),
-        ]
-    )
+    first_fusion = torch.cat([
+        torch.full((1, 4, 6, 3), 0.75),
+        torch.full((1, 4, 6, 3), 1.0),
+    ])
+    last_fusion = torch.cat([
+        torch.full((1, 4, 6, 3), 0.125),
+        torch.full((1, 4, 6, 3), 0.375),
+    ])
 
     UC_AdvancedMiniMaxH3ImageToVideo.execute(
         clip,
@@ -3295,10 +3330,7 @@ def test_advanced_minimax_h3_fusion_batches_stay_on_their_socket_slots():
         enable_caching="disabled",
     )
 
-    encoded_images = [
-        [entry[0]["data"] for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)]
-        for tokens in clip.encoded_tokens
-    ]
+    encoded_images = [[entry[0]["data"] for entry in tokens["qwen3vl_32b"][0] if encoder_helpers.is_image_token(entry)] for tokens in clip.encoded_tokens]
     assert np.allclose(
         [[float(image.mean()) for image in images] for images in encoded_images],
         [
@@ -3342,13 +3374,11 @@ def test_advanced_minimax_h3_rejects_unpaired_frame_fusion_input():
 def test_advanced_minimax_h3_fusion_off_keeps_all_images_as_separate_pictures():
     clip = _MiniMaxH3TestClip()
     vae = _RecordingMiniMaxVAE()
-    images = torch.stack(
-        [
-            torch.full((3, 5, 3), 0.25),
-            torch.full((3, 5, 3), 0.5),
-            torch.full((3, 5, 3), 0.75),
-        ]
-    )
+    images = torch.stack([
+        torch.full((3, 5, 3), 0.25),
+        torch.full((3, 5, 3), 0.5),
+        torch.full((3, 5, 3), 0.75),
+    ])
 
     first = torch.full((1, 3, 5, 3), 0.125)
     conditioning, _latent = UC_AdvancedMiniMaxH3ImageToVideo.execute(
@@ -3359,16 +3389,16 @@ def test_advanced_minimax_h3_fusion_off_keeps_all_images_as_separate_pictures():
         width=64,
         height=32,
         length=5,
-        fusion_images={"fusion_image_1": images},
+        fusion_images={
+            "fusion_image_1": images
+        },
         visual_fusion_config=None,
         enable_caching="disabled",
     ).args
 
     entries = clip.encoded_tokens[-1]["qwen3vl_32b"][0]
     qwen_images = [entry[0]["data"] for entry in entries if encoder_helpers.is_image_token(entry)]
-    assert [float(image.mean()) for image in qwen_images] == pytest.approx(
-        [0.125, 0.25, 0.5, 0.75], abs=0.004
-    )
+    assert [float(image.mean()) for image in qwen_images] == pytest.approx([0.125, 0.25, 0.5, 0.75], abs=0.004)
     assert len(vae.images) == 1
     assert float(vae.images[0].mean()) == pytest.approx(0.125, abs=0.004)
     assert conditioning[0][1]["minimax_keyframes"][0]["resolved_frame_index"] == 0
@@ -3379,6 +3409,7 @@ def test_advanced_minimax_h3_fusion_off_keeps_all_images_as_separate_pictures():
 
 
 def test_advanced_minimax_h3_keeps_placeholder_like_text_raw(monkeypatch):
+
     def reject_generic_placeholder_path(*_args, **_kwargs):
         raise AssertionError("Dedicated H3 execution used generic placeholder handling.")
 
@@ -3407,6 +3438,7 @@ def test_advanced_minimax_h3_keeps_placeholder_like_text_raw(monkeypatch):
 
 
 def test_advanced_minimax_h3_validates_encoder():
+
     class WrongClip:
         tokenizer = types.SimpleNamespace(clip_name="qwen3vl_8b")
 
@@ -3426,9 +3458,7 @@ def test_advanced_minimax_h3_accepts_text_only_and_last_only():
     clip = _MiniMaxH3TestClip()
     vae = _RecordingMiniMaxVAE()
 
-    conditioning, _latent = UC_AdvancedMiniMaxH3ImageToVideo.execute(
-        clip, vae, "subject", 64, 32, 5, multiplier=2.0
-    , enable_caching="disabled").args
+    conditioning, _latent = UC_AdvancedMiniMaxH3ImageToVideo.execute(clip, vae, "subject", 64, 32, 5, multiplier=2.0, enable_caching="disabled").args
 
     assert vae.images == []
     assert torch.all(conditioning[0][0] == 2.0)
@@ -3535,8 +3565,10 @@ def test_minimax_h3_temporal_media_fields_are_additive_and_standard_ignores_them
 @pytest.mark.parametrize("node_name", ["UC_AdvMiniMaxH3ImageToVideoTemporalFusion", "UC_AdvMiniMaxH3ImageToVideoTemporalTokenFusion"])
 @pytest.mark.parametrize("bypass", ["density_one", "no_video", "consensus_off", "spatial_off"])
 def test_temporal_nodes_bypass_without_alternative_encoding(monkeypatch, node_name, bypass):
+
     def unexpected(*args, **kwargs):
         raise AssertionError("Bypass must not enter temporal lane encoding")
+
     monkeypatch.setattr(encoder_helpers, "encode_temporal_conditioning", unexpected)
     node = getattr(encoder_nodes, node_name)
     kwargs = {"ref_image_size": "none", "vlm_video_resolution": 0}
@@ -3559,7 +3591,9 @@ def test_temporal_nodes_bypass_without_alternative_encoding(monkeypatch, node_na
 
 
 def test_temporal_post_node_fuses_only_video_interiors_and_keeps_budget():
+
     class VideoClip(_MiniMaxH3TestClip):
+
         def encode_from_tokens_scheduled(self, tokens):
             output = super().encode_from_tokens_scheduled(tokens)
             tensor = output[0][0]
@@ -3574,9 +3608,21 @@ def test_temporal_post_node_fuses_only_video_interiors_and_keeps_budget():
     config = encoder_helpers.build_minimax_h3_media_config(None, video_latent_mode="off", temporal_density=2)
     clip = VideoClip()
     conditioning, _ = encoder_nodes.UC_AdvMiniMaxH3ImageToVideoTemporalFusion.execute(
-        clip, None, "(subject:2)", 64, 32, 25, video=video, media_config=config,
-        ref_image_size="none", vlm_video_resolution=0,
-        text_blend_config={"blend_preset": "custom", "blend_method": "linear", "global_scale": 1.0},
+        clip,
+        None,
+        "(subject:2)",
+        64,
+        32,
+        25,
+        video=video,
+        media_config=config,
+        ref_image_size="none",
+        vlm_video_resolution=0,
+        text_blend_config={
+            "blend_preset": "custom",
+            "blend_method": "linear",
+            "global_scale": 1.0
+        },
         enable_caching="disabled",
     ).args
     tensor, metadata = conditioning[0]
@@ -3625,9 +3671,7 @@ def test_temporal_pre_node_uses_actual_preprocessed_encode_and_deepstack(variant
             for value in rows[0]:
                 if isinstance(value, dict):
                     pixel = float(value["data"].mean())
-                    info.append({"type": "image", "index": len(vectors), "size": 4,
-                                 "extra": {"grid": torch.tensor([[1, 4, 4]]),
-                                           "deepstack": [torch.full((4, 2), pixel * 10)]}})
+                    info.append({"type": "image", "index": len(vectors), "size": 4, "extra": {"grid": torch.tensor([[1, 4, 4]]), "deepstack": [torch.full((4, 2), pixel * 10)]}})
                     vectors.extend([[pixel] * 4] * 4)
                 else:
                     vectors.append([2. if value == "first" else 3. if value == "second" else 1.] * 4)
@@ -3645,15 +3689,15 @@ def test_temporal_pre_node_uses_actual_preprocessed_encode_and_deepstack(variant
     if variant != "disabled":
         source = torch.full((1, 64, 64, 3), .8)
         alternative = torch.full((1, 64, 64, 3), .2)
-        kwargs = dict(reference_images={"reference_image_1": source}, ref_image_size="none",
-                      vlm_resolution=0, vlm_video_resolution=0, enable_caching="all")
+        kwargs = dict(reference_images={"reference_image_1": source}, ref_image_size="none", vlm_resolution=0, vlm_video_resolution=0, enable_caching="all")
         if variant == "token":
-            kwargs.update(token_fusion=True, fusion_images={"fusion_image_1": alternative},
-                          visual_fusion_config={"visual_fusion_method": "spatial-checkerboard"})
+            kwargs.update(token_fusion=True, fusion_images={"fusion_image_1": alternative}, visual_fusion_config={"visual_fusion_method": "spatial-checkerboard"})
         else:
             kwargs.update(video=video, media_config=config, temporal_fusion=True, temporal_token_fusion=True)
+
         def execute(prompt):
             return encoder_helpers.execute_advanced_minimax_h3_image_to_video(clip, None, prompt, 64, 64, 5, **kwargs)
+
         execute("first")
         counts = (len(process_calls), len(qwen_calls))
         assert counts[0] >= 2 and counts[1] == 1
@@ -3667,10 +3711,24 @@ def test_temporal_pre_node_uses_actual_preprocessed_encode_and_deepstack(variant
         assert len(qwen_calls) == counts[1] + 2
         return
     conditioning, _ = encoder_nodes.UC_AdvMiniMaxH3ImageToVideoTemporalTokenFusion.execute(
-        clip, None, "(subject:2)", 64, 64, 5, video=video, media_config=config,
-        reference_images={"reference_image_1": torch.full((1, 64, 64, 3), .8)},
-        ref_image_size="none", vlm_resolution=0, vlm_video_resolution=0,
-        text_blend_config={"blend_preset": "custom", "blend_method": "linear"},
+        clip,
+        None,
+        "(subject:2)",
+        64,
+        64,
+        5,
+        video=video,
+        media_config=config,
+        reference_images={
+            "reference_image_1": torch.full((1, 64, 64, 3), .8)
+        },
+        ref_image_size="none",
+        vlm_resolution=0,
+        vlm_video_resolution=0,
+        text_blend_config={
+            "blend_preset": "custom",
+            "blend_method": "linear"
+        },
         enable_caching="disabled",
     ).args
     assert len(process_calls) == 2 and len(qwen_calls) == 1
@@ -3712,8 +3770,17 @@ def test_embedding_output_cannot_escape_root(tmp_path):
 
 def test_krea2_mapping_mirrors_core_prefix_strip():
     tokens = [
-        (np.int64(151644), 1.0), (8948, 1.0), (198, 1.0), (42, 1.0), (151645, 1.0),
-        (np.int64(151644), 1.0), (872, 1.0), (198, 1.0), (100, 1.0), (101, 1.0), (151645, 1.0),
+        (np.int64(151644), 1.0),
+        (8948, 1.0),
+        (198, 1.0),
+        (42, 1.0),
+        (151645, 1.0),
+        (np.int64(151644), 1.0),
+        (872, 1.0),
+        (198, 1.0),
+        (100, 1.0),
+        (101, 1.0),
+        (151645, 1.0),
     ]
     conditioning = torch.zeros(1, 3, 12 * 2560)
     mapping = encoder_helpers.build_token_to_conditioning_map(tokens, conditioning)
@@ -3737,9 +3804,20 @@ def test_mage_flow_mapping_mirrors_core_prefix_strip():
     tokens = [(151644, 1.0), (8948, 1.0), (198, 1.0)]
     tokens.extend((token_id, 1.0) for token_id in range(28))
     tokens.extend([
-        (np.int64(151644), 1.0), (872, 1.0), (198, 1.0), (74785, 1.0),
-        ({"type": "image", "data": image}, 1.0),
-        (100, 1.0), (101, 1.0), (102, 1.0), (103, 1.0), (104, 1.0), (151645, 1.0),
+        (np.int64(151644), 1.0),
+        (872, 1.0),
+        (198, 1.0),
+        (74785, 1.0),
+        ({
+            "type": "image",
+            "data": image
+        }, 1.0),
+        (100, 1.0),
+        (101, 1.0),
+        (102, 1.0),
+        (103, 1.0),
+        (104, 1.0),
+        (151645, 1.0),
     ])
     conditioning = torch.zeros(1, 1021, 2560)
 
@@ -3754,9 +3832,19 @@ def test_mage_flow_mapping_mirrors_core_prefix_strip():
 def test_krea2_mapping_mirrors_custom_system_prefix_strip():
     image = torch.zeros(1, 32, 32, 3)
     tokens = [
-        (151644, 1.0), (872, 1.0), (198, 1.0), (151645, 1.0), (198, 1.0),
-        (151644, 1.0), (8948, 1.0), ({"type": "image", "data": image}, 1.0),
-        (200, 1.0), (151645, 1.0),
+        (151644, 1.0),
+        (872, 1.0),
+        (198, 1.0),
+        (151645, 1.0),
+        (198, 1.0),
+        (151644, 1.0),
+        (8948, 1.0),
+        ({
+            "type": "image",
+            "data": image
+        }, 1.0),
+        (200, 1.0),
+        (151645, 1.0),
     ]
     conditioning = torch.zeros(1, 8, 12 * 2560)
 
@@ -3769,9 +3857,19 @@ def test_krea2_mapping_mirrors_custom_system_prefix_strip():
 def test_krea2_mapping_rejects_unexplained_length_mismatch():
     image = torch.zeros(1, 32, 32, 3)
     tokens = [
-        (151644, 1.0), (872, 1.0), (198, 1.0), (151645, 1.0), (198, 1.0),
-        (151644, 1.0), (8948, 1.0), ({"type": "image", "data": image}, 1.0),
-        (200, 1.0), (151645, 1.0),
+        (151644, 1.0),
+        (872, 1.0),
+        (198, 1.0),
+        (151645, 1.0),
+        (198, 1.0),
+        (151644, 1.0),
+        (8948, 1.0),
+        ({
+            "type": "image",
+            "data": image
+        }, 1.0),
+        (200, 1.0),
+        (151645, 1.0),
     ]
     conditioning = torch.zeros(1, 6, 12 * 2560)
 
@@ -3785,7 +3883,10 @@ def test_minimax_visual_range_uses_core_modality_tags():
         "qwen3vl_32b": [[
             (100, 1.0),
             (151652, 1.0),
-            ({"type": "image", "data": image}, 1.0),
+            ({
+                "type": "image",
+                "data": image
+            }, 1.0),
             (151653, 1.0),
             (101, 1.0),
         ]],
@@ -3794,9 +3895,7 @@ def test_minimax_visual_range_uses_core_modality_tags():
     tags = torch.ones(664, dtype=torch.long)
     tags[5:657] = 0
 
-    assert encoder_helpers.find_visual_token_range(
-        tokens, conditioning, minimax_token_tags=tags
-    ) == (6, 656)
+    assert encoder_helpers.find_visual_token_range(tokens, conditioning, minimax_token_tags=tags) == (6, 656)
 
 
 def test_minimax_visual_range_selects_one_numbered_block():
@@ -3806,11 +3905,17 @@ def test_minimax_visual_range_selects_one_numbered_block():
         "qwen3vl_32b": [[
             (100, 1.0),
             (151652, 1.0),
-            ({"type": "image", "data": first}, 1.0),
+            ({
+                "type": "image",
+                "data": first
+            }, 1.0),
             (151653, 1.0),
             (101, 1.0),
             (151652, 1.0),
-            ({"type": "image", "data": second}, 1.0),
+            ({
+                "type": "image",
+                "data": second
+            }, 1.0),
             (151653, 1.0),
             (102, 1.0),
         ]],
@@ -3827,9 +3932,7 @@ def test_minimax_visual_range_selects_one_numbered_block():
         minimax_visual_index=1,
     ) == (11, 14)
     with pytest.raises(ValueError, match="requires a selected visual block"):
-        encoder_helpers.find_visual_token_range(
-            tokens, conditioning, minimax_token_tags=tags
-        )
+        encoder_helpers.find_visual_token_range(tokens, conditioning, minimax_token_tags=tags)
 
 
 def test_minimax_visual_range_rejects_tag_run_count_mismatch():
@@ -3837,7 +3940,10 @@ def test_minimax_visual_range_rejects_tag_run_count_mismatch():
     tokens = {
         "qwen3vl_32b": [[
             (151652, 1.0),
-            ({"type": "image", "data": image}, 1.0),
+            ({
+                "type": "image",
+                "data": image
+            }, 1.0),
             (151653, 1.0),
         ]],
     }
@@ -3847,18 +3953,26 @@ def test_minimax_visual_range_rejects_tag_run_count_mismatch():
     tags[7:10] = 0
 
     with pytest.raises(ValueError, match="numbered visual blocks"):
-        encoder_helpers.find_visual_token_range(
-            tokens, conditioning, minimax_token_tags=tags
-        )
+        encoder_helpers.find_visual_token_range(tokens, conditioning, minimax_token_tags=tags)
 
 
 def test_legacy_flat_visual_range_preserves_pre_refactor_spatial_mapping():
     image = torch.zeros(1, 128, 128, 3)
     tokens = {
         "qwen3vl_4b": [[
-            (151644, 1.0), (872, 1.0), (198, 1.0), (151645, 1.0), (198, 1.0),
-            (151644, 1.0), (8948, 1.0), ({"type": "image", "data": image}, 1.0),
-            (200, 1.0), (151645, 1.0),
+            (151644, 1.0),
+            (872, 1.0),
+            (198, 1.0),
+            (151645, 1.0),
+            (198, 1.0),
+            (151644, 1.0),
+            (8948, 1.0),
+            ({
+                "type": "image",
+                "data": image
+            }, 1.0),
+            (200, 1.0),
+            (151645, 1.0),
         ]],
     }
     conditioning = torch.zeros(1, 20, 12 * 2560)
@@ -3890,7 +4004,10 @@ def test_klein_visual_range_ignores_core_tail_padding():
     tokens = {
         "qwen3_4b": [[
             (151652, 1.0),
-            ({"type": "image", "data": image}, 1.0),
+            ({
+                "type": "image",
+                "data": image
+            }, 1.0),
             (151653, 1.0),
             (151652, 1.0),
             (151655, 1.0),
@@ -3904,19 +4021,11 @@ def test_klein_visual_range_ignores_core_tail_padding():
 
 
 def test_klein_vl_detection_does_not_match_z_image_tokenizer():
-    klein_type = type(
-        "KleinVLTokenizer", (), {"__module__": "comfy.text_encoders.flux"}
-    )
-    z_image_type = type(
-        "ZImageTokenizer", (), {"__module__": "comfy.text_encoders.z_image"}
-    )
+    klein_type = type("KleinVLTokenizer", (), {"__module__": "comfy.text_encoders.flux"})
+    z_image_type = type("ZImageTokenizer", (), {"__module__": "comfy.text_encoders.z_image"})
 
-    assert encoder_helpers.is_klein_vl_text_encoder(
-        types.SimpleNamespace(tokenizer=klein_type())
-    )
-    assert not encoder_helpers.is_klein_vl_text_encoder(
-        types.SimpleNamespace(tokenizer=z_image_type())
-    )
+    assert encoder_helpers.is_klein_vl_text_encoder(types.SimpleNamespace(tokenizer=klein_type()))
+    assert not encoder_helpers.is_klein_vl_text_encoder(types.SimpleNamespace(tokenizer=z_image_type()))
 
 
 def test_consensus_off_returns_reference_and_fractional_weights_stay_finite():
@@ -3925,7 +4034,10 @@ def test_consensus_off_returns_reference_and_fractional_weights_stay_finite():
     off, _ = encoder_helpers.blend_text_vectors({"a": first, "b": second}, {"blend_preset": "off"})
     assert off is first
     blended, _ = encoder_helpers.blend_text_vectors(
-        {"a": first, "b": second},
+        {
+            "a": first,
+            "b": second
+        },
         {
             "blend_preset": "custom",
             "blend_method": "consensus",
@@ -3967,8 +4079,14 @@ def test_common_prefix_is_preserved_before_power_blend():
     first = torch.cat([prefix, torch.tensor([[1.0, 0.0], [0.0, 1.0]])])[None]
     second = torch.cat([prefix, torch.tensor([[0.8, 0.2], [0.2, 0.8]])])[None]
     blended, _ = encoder_helpers.blend_text_vectors(
-        {"a": first, "b": second},
-        {"blend_preset": "power_blend", "preserve_common_prefix": True},
+        {
+            "a": first,
+            "b": second
+        },
+        {
+            "blend_preset": "power_blend",
+            "preserve_common_prefix": True
+        },
         device=first.device,
         compute_dtype=torch.float32,
     )
@@ -3980,9 +4098,16 @@ def test_common_prefix_is_not_scaled_in_linear_mode():
     first = torch.tensor([[[2.0, 3.0], [1.0, 0.0]]])
     second = torch.tensor([[[2.0, 3.0], [3.0, 2.0]]])
     blended, _ = encoder_helpers.blend_text_vectors(
-        {"a": first, "b": second},
-        {"blend_preset": "custom", "blend_method": "linear", "global_scale": 2.0,
-         "preserve_common_prefix": True},
+        {
+            "a": first,
+            "b": second
+        },
+        {
+            "blend_preset": "custom",
+            "blend_method": "linear",
+            "global_scale": 2.0,
+            "preserve_common_prefix": True
+        },
         device=first.device,
         compute_dtype=torch.float32,
     )
@@ -4003,11 +4128,22 @@ def test_position_bias_does_not_bypass_cosine_alignment_threshold():
     first = torch.tensor([[[1.0, 0.0], [0.0, 1.0]]])
     second = torch.tensor([[[0.0, 1.0], [1.0, 0.0]]])
     blended, _ = encoder_helpers.blend_text_vectors(
-        {"a": first, "b": second},
-        {"blend_preset": "custom", "blend_method": "consensus", "consensus_type": "mean",
-         "alignment_method": "similarity", "alignment_threshold": 0.9,
-         "similarity_threshold": -1.0, "power_alpha": 1.0, "position_weight": 1.0,
-         "rescale_norm": False, "global_scale": 1.0},
+        {
+            "a": first,
+            "b": second
+        },
+        {
+            "blend_preset": "custom",
+            "blend_method": "consensus",
+            "consensus_type": "mean",
+            "alignment_method": "similarity",
+            "alignment_threshold": 0.9,
+            "similarity_threshold": -1.0,
+            "power_alpha": 1.0,
+            "position_weight": 1.0,
+            "rescale_norm": False,
+            "global_scale": 1.0
+        },
         device=first.device,
         compute_dtype=torch.float32,
     )
@@ -4048,10 +4184,16 @@ def test_consensus_node_passes_original_tensors_to_blender(monkeypatch):
 
     output = UC_ConditioningConsensusBlend.execute(
         {
-            "conditioning_1": [[first, {"pooled_output": first_pooled}]],
-            "conditioning_2": [[second, {"pooled_output": torch.zeros(1, 3)}]],
+            "conditioning_1": [[first, {
+                "pooled_output": first_pooled
+            }]],
+            "conditioning_2": [[second, {
+                "pooled_output": torch.zeros(1, 3)
+            }]],
         },
-        {"blend_preset": "baseline"},
+        {
+            "blend_preset": "baseline"
+        },
     ).result[0]
 
     assert seen["sequence"] is first
@@ -4061,9 +4203,7 @@ def test_consensus_node_passes_original_tensors_to_blender(monkeypatch):
 
 
 @pytest.mark.skipif(
-    encoder_helpers.comfy.model_management.is_device_cpu(
-        encoder_helpers.comfy.model_management.get_torch_device()
-    ),
+    encoder_helpers.comfy.model_management.is_device_cpu(encoder_helpers.comfy.model_management.get_torch_device()),
     reason="No accelerator backend is selected",
 )
 def test_consensus_accelerator_compute_does_not_change_cpu_output_placement():
@@ -4085,7 +4225,9 @@ def test_consensus_accelerator_compute_does_not_change_cpu_output_placement():
 
 
 def test_contextual_weighting_does_not_scale_pooled_output():
+
     class Clip:
+
         @staticmethod
         def tokenize(text, **kwargs):
             return {"fake": [[(ord(char), 1.0) for char in text]]}
@@ -4109,12 +4251,11 @@ def test_contextual_weight_syntax_clean_text_matches_encoder_input():
 
 
 def test_contextual_weight_syntax_preserves_backslash_escaped_parentheses():
-    assert encoder_helpers.strip_contextual_weight_syntax(r"pop culture \(Overwatch\) and \(banana\)") == (
-        "pop culture (Overwatch) and (banana)"
-    )
+    assert encoder_helpers.strip_contextual_weight_syntax(r"pop culture \(Overwatch\) and \(banana\)") == ("pop culture (Overwatch) and (banana)")
 
 
 def test_advanced_visual_text_only_path_preserves_custom_system_prompt():
+
     class Clip:
         tokenized_text = None
 
@@ -4151,6 +4292,7 @@ def test_advanced_visual_text_only_path_preserves_custom_system_prompt():
 
 
 def test_advanced_visual_image_only_path_uses_anti_stripping_template(monkeypatch):
+
     class Clip:
         tokenized_text = None
 
@@ -4163,9 +4305,7 @@ def test_advanced_visual_image_only_path_uses_anti_stripping_template(monkeypatc
         def encode_from_tokens_scheduled(tokens):
             return [[torch.ones(1, 1, 1), {}]]
 
-    monkeypatch.setattr(
-        encoder_nodes, "prepare_vlm_image", lambda image, _resolution: image
-    )
+    monkeypatch.setattr(encoder_nodes, "prepare_vlm_image", lambda image, _resolution: image)
 
     UC_AdvancedVisualConditioningEncode.execute(
         Clip(),
@@ -4175,9 +4315,7 @@ def test_advanced_visual_image_only_path_uses_anti_stripping_template(monkeypatc
         image_inputs={"image_1": torch.ones(1, 2, 2, 3)},
     )
 
-    assert Clip.tokenized_text.startswith(
-        "<|im_start|>user\n<|im_end|>\n<|im_start|>system\n<|im_end|>"
-    )
+    assert Clip.tokenized_text.startswith("<|im_start|>user\n<|im_end|>\n<|im_start|>system\n<|im_end|>")
     assert "Describe the image by detailing" not in Clip.tokenized_text
     assert "<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>" in Clip.tokenized_text
 
@@ -4230,6 +4368,7 @@ def test_advanced_visual_semantic_anchor_is_disabled_by_default(monkeypatch):
 
 
 def test_advanced_visual_semantic_anchor_preserves_inline_image_numbers(monkeypatch):
+
     class Clip:
         cond_stage_model = object()
         tokenized_text = None
@@ -4360,7 +4499,10 @@ def test_temporal_fusion_encodes_multiple_references_with_ref_image_size_none_an
         width=64,
         height=64,
         length=22,
-        reference_images={"reference_image_1": ref1, "reference_image_2": ref2},
+        reference_images={
+            "reference_image_1": ref1,
+            "reference_image_2": ref2
+        },
         ref_image_size="none",
         media_config=media_config,
         enable_caching="disabled",
@@ -4368,11 +4510,7 @@ def test_temporal_fusion_encodes_multiple_references_with_ref_image_size_none_an
     conditioning, latent = out.args
     assert len(conditioning) == 1
     assert conditioning[0][0].shape[0] == 1
-    images_tokenized = [
-        call.get("images")
-        for call in clip.tokenize_calls
-        if call.get("images") is not None
-    ]
+    images_tokenized = [call.get("images") for call in clip.tokenize_calls if call.get("images") is not None]
     assert any(len(imgs) == 2 for imgs in images_tokenized)
 
 
@@ -4384,9 +4522,7 @@ def test_build_context_attention_bias_raw_tokens_and_ranges():
     assert encoder_helpers.build_context_attention_bias(None, cond_tensor, image_strength=1.0) is None
 
     # 2. Visual ranges fallback
-    bias = encoder_helpers.build_context_attention_bias(
-        None, cond_tensor, image_strength=2.0, visual_ranges={"a": (2, 6)}
-    )
+    bias = encoder_helpers.build_context_attention_bias(None, cond_tensor, image_strength=2.0, visual_ranges={"a": (2, 6)})
     assert bias is not None
     assert bias.shape == (1, 10)
     expected_weight = math.log(2.0)
@@ -4395,15 +4531,11 @@ def test_build_context_attention_bias_raw_tokens_and_ranges():
     assert torch.allclose(bias[:, 6:], torch.zeros(1, 4))
 
     # 3. Suppressed strength (0.5)
-    bias_half = encoder_helpers.build_context_attention_bias(
-        None, cond_tensor, image_strength=0.5, visual_ranges={"a": (2, 6)}
-    )
+    bias_half = encoder_helpers.build_context_attention_bias(None, cond_tensor, image_strength=0.5, visual_ranges={"a": (2, 6)})
     assert torch.allclose(bias_half[:, 2:6], torch.full((1, 4), math.log(0.5)))
 
     # 4. Zero strength (-100.0)
-    bias_zero = encoder_helpers.build_context_attention_bias(
-        None, cond_tensor, image_strength=0.0, visual_ranges={"a": (2, 6)}
-    )
+    bias_zero = encoder_helpers.build_context_attention_bias(None, cond_tensor, image_strength=0.0, visual_ranges={"a": (2, 6)})
     assert torch.allclose(bias_zero[:, 2:6], torch.full((1, 4), -100.0))
 
 
@@ -4421,11 +4553,10 @@ def test_advanced_visual_conditioning_encode_image_strength_schema_and_metadata(
     assert consensus_inputs["image_strength"].default == 1.0
 
     # Test execution with image_strength attaching context_attention_bias
-    monkeypatch.setattr(
-        encoder_nodes, "find_visual_token_range", lambda *_args, **_kwargs: (1, 4)
-    )
+    monkeypatch.setattr(encoder_nodes, "find_visual_token_range", lambda *_args, **_kwargs: (1, 4))
 
     class _DummyClip:
+
         def tokenize(self, text, **kwargs):
             return {"qwen_vl": [[(1, None), (151655, None), (151655, None), (151655, None), (5, None)]]}
 
@@ -4470,11 +4601,13 @@ def test_advanced_visual_conditioning_outputs_latent():
     assert schema.outputs[1].display_name == "latent"
 
     class MockVae:
+
         @staticmethod
         def encode(samples):
             return {"samples": torch.zeros(1, 4, samples.shape[1] // 8, samples.shape[2] // 8)}
 
     class DummyClip:
+
         @staticmethod
         def tokenize(prompt, **_kwargs):
             return {"t5": [[(1, 1.0)]]}
@@ -4508,5 +4641,3 @@ def test_advanced_visual_conditioning_outputs_latent():
     assert isinstance(latent, dict)
     assert "samples" in latent
     assert torch.is_tensor(latent["samples"])
-
-
