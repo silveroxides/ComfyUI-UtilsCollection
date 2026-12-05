@@ -98,7 +98,9 @@ the user that it must be installed before continuing.
   naming.
 - Write node `description`s, input/output `tooltip`s, `node_metadata.py`
   (`DESCRIPTIONS` and `EXTRA_ALIASES`), `README.md`, and guide-node prose in
-  plain, practical, jargon-free language for workflow users.
+  plain, practical, jargon-free language for workflow users. These copy rules
+  govern wording and tooltips only—never whether a parameter or control should
+  exist.
 - Explain what a node or control does to the generation or workflow, when to
   connect optional inputs, what the default value provides, and the practical
   effect of raising, lowering, or disabling a setting.
@@ -121,10 +123,16 @@ the user that it must be installed before continuing.
   arithmetic hacks verbatim (e.g. toy sliders, arbitrary multipliers, or private
   inter-node socket couplings like naming an audio output `guide`).
 - Every input and output must be derived from first principles: single responsibility,
-  purposeful naming (`audio_guide` or `conditioning`), and zero redundant parameters
-  (e.g., MiniMax H3 is strictly 24 fps and operates on the `17k + 5` frame grid; never
-  expose redundant `fps` or manual frame count calculations when they can be derived
-  from `latent` or standard `length`).
+  purposeful naming (`audio_guide` or `conditioning`), and zero redundant parameters.
+  "Zero redundant parameters" applies strictly to values deterministically
+  derivable from existing inputs or fixed model invariants (e.g., MiniMax H3 is
+  strictly 24 fps and operates on the `17k + 5` frame grid; never expose redundant
+  `fps` or manual frame count calculations when they can be derived from `latent`
+  or standard `length`).
+- Never hide arbitrary, non-derivable thresholds, magic constants, or silent
+  drop/clipping heuristics inside backend helpers. Either derive the cutoff
+  deterministically from existing inputs or model invariants, or expose an
+  explicit, documented node input with a sensible default.
 - When porting external functionality, design the node to match established
   repository conventions and ComfyUI architecture, not the source repository's
   private internal coupling.
