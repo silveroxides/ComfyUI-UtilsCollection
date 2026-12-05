@@ -153,7 +153,26 @@ function resolveConnectedImageDimensions(node, inputName = "image") {
 }
 
 function updatePreview(node, backendValue) {
-  if (node.__ucH3ReferenceVideo) {
+  if (node.__ucH3ReferenceVideo || node.__ucH3RefVideoSegments) {
+    if (node.__ucH3RefVideoSegments && !backendValue) {
+      const segCount = widgetIsLinked(node, "segment_count") ? null : Number(widgetValue(node, "segment_count") ?? 0);
+      if (segCount === 1) {
+        const range = h3ReferenceFrameRange(
+          widgetIsLinked(node, "start_at_timestamp") ? null : Number(widgetValue(node, "start_at_timestamp")),
+          widgetIsLinked(node, "duration_seconds") ? null : Number(widgetValue(node, "duration_seconds")),
+          node.__ucH3SourceSeconds ?? null,
+          1,
+          0,
+        );
+        node.__ucResolutionPreview = `start frame ${range.start ?? "…"} · end frame ${range.end ?? "…"} · ${range.length ?? "…"} frames${range.padding ? ` (${range.padding} padded)` : ""}`;
+      } else {
+        const startTs = widgetIsLinked(node, "start_at_timestamp") ? null : Number(widgetValue(node, "start_at_timestamp"));
+        const startFrame = startTs !== null && Number.isFinite(startTs) && startTs >= 0 ? Math.round(startTs * 24) : null;
+        node.__ucResolutionPreview = `start frame ${startFrame ?? "…"} · ${segCount !== null && segCount > 0 ? `${segCount} seg` : "auto seg"}`;
+      }
+      fitPreview(node);
+      return;
+    }
     const range = backendValue ?? h3ReferenceFrameRange(
       widgetIsLinked(node, "start_at_timestamp") ? null : Number(widgetValue(node, "start_at_timestamp")),
       widgetIsLinked(node, "duration_seconds") ? null : Number(widgetValue(node, "duration_seconds")),
@@ -161,7 +180,9 @@ function updatePreview(node, backendValue) {
       widgetIsLinked(node, "segment_count") ? null : Number(widgetValue(node, "segment_count") ?? 0),
       widgetIsLinked(node, "segment_index") ? null : Number(widgetValue(node, "segment_index") ?? 0),
     );
-    node.__ucResolutionPreview = `start frame ${range.start ?? "…"} · end frame ${range.end ?? "…"} · ${range.length ?? "…"} frames${range.padding ? ` (${range.padding} padded)` : ""}`;
+    const dimsPart = range.width && range.height ? `${range.width}×${range.height} · ` : "";
+    const segPart = range.segments ? `${range.segments} seg · ` : "";
+    node.__ucResolutionPreview = `${dimsPart}start frame ${range.start ?? "…"} · end frame ${range.end ?? "…"} · ${segPart}${range.length ?? "…"} frames${range.padding ? ` (${range.padding} padded)` : ""}`;
     fitPreview(node);
     return;
   }
@@ -279,18 +300,18 @@ app.registerExtension({
     const onExecuted = nodeType.prototype.onExecuted;
     nodeType.prototype.onExecuted = function (message) {
       onExecuted?.apply(this, arguments);
-      if (this.__ucH3ReferenceVideo) {
+      if (this.__ucH3ReferenceVideo || this.__ucH3RefVideoSegments) {
         const range = message?.h3_reference_range?.[0];
         if (range) {
           this.__ucH3SourceSeconds = range.source_seconds;
-          updatePreview(this, { start: range.start_frame, end: range.source_end_frame ?? range.start_frame + range.length - 1, length: range.length, padding: range.padded_frames ?? 0 });
+          updatePreview(this, { start: range.start_frame, end: range.source_end_frame ?? range.start_frame + range.length - 1, length: range.length, padding: range.padded_frames ?? 0, segments: range.segment_count, width: range.width, height: range.height });
         }
         return;
       }
       updatePreview(this, message?.resolution);
     };
 
-    if (["UC_MiniMaxH3RefVid", "UC_VideoResolutionAndLengthPicker"].includes(nodeData.name)) {
+    if (["UC_MiniMaxH3RefVid", "UC_H3RefVideoSegments", "UC_VideoResolutionAndLengthPicker"].includes(nodeData.name)) {
       const onConnectionsChange = nodeType.prototype.onConnectionsChange;
       nodeType.prototype.onConnectionsChange = function (type, slot) {
         const result = onConnectionsChange?.apply(this, arguments);

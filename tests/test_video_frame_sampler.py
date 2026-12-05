@@ -615,7 +615,7 @@ def test_h3_reference_components_round_seconds_and_preserve_audio_start():
     assert shifted_video.get_components().images is shifted_frames
     assert float(shifted_frames[0].mean()) == pytest.approx(16 / 99, abs=1e-6)
     assert torch.all(shifted_audio["waveform"][..., 0] > 0.5)
-    assert shifted.ui == {"h3_reference_range": [{"start_frame": 39, "length": 56, "source_seconds": 10.0}]}
+    assert shifted.ui == {"h3_reference_range": [{"start_frame": 39, "length": 56, "source_seconds": 10.0, "width": shifted.result[2], "height": shifted.result[3]}]}
     remaining = utils_nodes.UC_MiniMaxH3RefVid.execute(video, megapixels=0.01, start_at_timestamp=1.0)
     assert remaining.result[4] == 209
     assert remaining.result[5].get_components().images is remaining.result[0]
@@ -1235,6 +1235,11 @@ def test_h3_cache_caps_high_fps_unscaled_resolution_and_byte_budget(tmp_path, mo
     # Subsequent call with cache_large_clips=False still reuses the existing disk cache.
     reused = image_helpers.cached_h3_reference_components(image_helpers.InputImpl.VideoFromFile(str(source)), 0.0, cache_large_clips=False)
     assert isinstance(reused.images, image_helpers.CachedVideoFrames)
+
+    # Windowed VideoFromFile decode when start_at_timestamp > 0 skips prefix and preserves source frame coordinates.
+    win_out = video_nodes.UC_H3RefVideoSegments.execute(image_helpers.InputImpl.VideoFromFile(str(source)), megapixels=0.0, start_at_timestamp=0.5, segment_count=1, enable_whisper=False)
+    assert win_out.ui["h3_reference_range"][0]["start_frame"] == 12
+    assert float(win_out.args[0][0][0].mean()) == pytest.approx(float(stored.images[12].mean()), abs=2e-2)
 
     # Directory pruning evicts oldest cache files above MAX_VIDEO_CACHE_TOTAL_BYTES.
     v4_dir = uncached_dir / "utilscollection_video_components" / "v4"

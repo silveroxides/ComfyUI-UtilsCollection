@@ -53,7 +53,7 @@ def resize_pose_map(image, width, height):
         return image
     interpolation = cv2.INTER_AREA if width + height < sum(image.shape[:2]) else cv2.INTER_LANCZOS4
     if interpolation == cv2.INTER_AREA and image.ndim == 3 and image.shape[2] > 4:
-        return np.concatenate([resize_pose_map(image[..., start : start + 4], width, height) for start in range(0, image.shape[2], 4)], axis=2)
+        return np.concatenate([resize_pose_map(image[..., start:start + 4], width, height) for start in range(0, image.shape[2], 4)], axis=2)
     result = cv2.resize(image, (int(width), int(height)), interpolation=interpolation)
     return result[..., None] if result.ndim == 2 and image.ndim == 3 else result
 
@@ -286,8 +286,8 @@ def restore_body_maps(heatmap, paf, body_input, frame):
 
 def estimate_hand_jobs(patcher, jobs, frames, people, batch_size, forward, threshold=0.05):
     for start in range(0, len(jobs), batch_size):
-        chunk = jobs[start : start + batch_size]
-        crops = [cv2.GaussianBlur(frames[frame][y : y + size, x : x + size], (0, 0), 0.8) for frame, person, side, (x, y, size) in chunk]
+        chunk = jobs[start:start + batch_size]
+        crops = [cv2.GaussianBlur(frames[frame][y:y + size, x:x + size], (0, 0), 0.8) for frame, person, side, (x, y, size) in chunk]
         average = np.zeros((len(chunk), 128, 128, 22), dtype=np.float32)
         for side_length in (184, 368, 552, 736):
             inputs = [resize_pose_map(crop, side_length, side_length) for crop in crops]
@@ -302,8 +302,8 @@ def estimate_hand_jobs(patcher, jobs, frames, people, batch_size, forward, thres
 
 def estimate_face_jobs(patcher, jobs, frames, people, batch_size, forward, threshold=0.05):
     for start in range(0, len(jobs), batch_size):
-        chunk = jobs[start : start + batch_size]
-        inputs = [resize_pose_map(frames[frame][y : y + size, x : x + size], 384, 384) for frame, person, (x, y, size) in chunk]
+        chunk = jobs[start:start + batch_size]
+        inputs = [resize_pose_map(frames[frame][y:y + size, x:x + size], 384, 384) for frame, person, (x, y, size) in chunk]
         heatmaps = forward(patcher, inputs)
         for heatmap, (frame, person, box) in zip(heatmaps, chunk):
             height, width = frames[frame].shape[:2]
@@ -355,7 +355,7 @@ def run_openpose_batch(
     progress = comfy.utils.ProgressBar(len(images))
     for start in range(0, len(images), batch_size):
         comfy.model_management.throw_exception_if_processing_interrupted()
-        frames, body_inputs, (target_height, target_width) = prepare_pose_frames(images[start : start + batch_size], resolution)
+        frames, body_inputs, (target_height, target_width) = prepare_pose_frames(images[start:start + batch_size], resolution)
         pafs, heatmaps = forward(models["body"], body_inputs)
         people, hand_jobs, face_jobs, chunk_boxes = [], [], [], []
         for frame_index, (frame, body_input, heatmap, paf) in enumerate(zip(frames, body_inputs, heatmaps, pafs)):
@@ -401,14 +401,14 @@ def dwpose_detector_input(frame):
     ratio = min(640 / height, 640 / width)
     resized = cv2.resize(frame, (int(width * ratio), int(height * ratio)), interpolation=cv2.INTER_LINEAR)
     padded = np.full((640, 640, 3), 114, dtype=np.uint8)
-    padded[: resized.shape[0], : resized.shape[1]] = resized
+    padded[:resized.shape[0], :resized.shape[1]] = resized
     return padded.astype(np.float32), ratio
 
 
-def decode_dwpose_boxes(prediction, ratio, classes=(0,), detection_threshold=0.3, nms_threshold=0.45):
+def decode_dwpose_boxes(prediction, ratio, classes=(0, ), detection_threshold=0.3, nms_threshold=0.45):
     grids, strides = [], []
     for stride in (8, 16, 32):
-        y, x = np.mgrid[: 640 // stride, : 640 // stride]
+        y, x = np.mgrid[:640 // stride, :640 // stride]
         grids.append(np.stack((x, y), axis=-1).reshape(-1, 2))
         strides.append(np.full((x.size, 1), stride))
     grid, stride = np.concatenate(grids), np.concatenate(strides)
@@ -614,7 +614,7 @@ def run_dwpose_batch(
     for start in range(0, len(images), batch_size):
         comfy.model_management.throw_exception_if_processing_interrupted()
         frames = []
-        for image in images[start : start + batch_size]:
+        for image in images[start:start + batch_size]:
             pixels = (image[..., :3].detach().cpu().numpy().clip(0, 1) * 255).astype(np.uint8)
             model_pixels = pixels if animal else pixels[..., ::-1]
             frames.append(cv2.resize(model_pixels, (width, height), interpolation=cv2.INTER_CUBIC if factor > 1 else cv2.INTER_AREA))
@@ -625,14 +625,14 @@ def run_dwpose_batch(
         jobs, people = [], [[] for frame in frames]
         chunk_boxes = [[] for frame in frames]
         for index, (frame, prediction, ratio) in enumerate(zip(frames, detections, ratios)):
-            for box in decode_dwpose_boxes(prediction, ratio, range(14, 24) if animal else (0,), detection_threshold, nms_threshold):
+            for box in decode_dwpose_boxes(prediction, ratio, range(14, 24) if animal else (0, ), detection_threshold, nms_threshold):
                 crop, center, scale = prepare_dwpose_crop(frame, box, (256, 256) if animal else (288, 384))
                 jobs.append((index, crop, center, scale))
                 chunk_boxes[index].append(box)
         if jobs and "pose" not in models:
             models["pose"] = loader("pose")
         for offset in range(0, len(jobs), batch_size):
-            chunk = jobs[offset : offset + batch_size]
+            chunk = jobs[offset:offset + batch_size]
             crops = [item[1] for item in chunk]
             x, y = forward(models["pose"], crops)
             for item, simcc_x, simcc_y in zip(chunk, x, y):
@@ -664,13 +664,13 @@ def render_densepose_frame(result, height, width, cmap="viridis"):
     for index, box in enumerate(boxes.detach().cpu().tolist()):
         x, y = int(box[0]), int(box[1])
         box_width, box_height = max(1, int(box[2] - box[0])), max(1, int(box[3] - box[1]))
-        foreground = torch.nn.functional.interpolate(coarse[index : index + 1], (box_height, box_width), mode="bilinear", align_corners=False).argmax(1)[0] > 0
-        labels = torch.nn.functional.interpolate(fine[index : index + 1], (box_height, box_width), mode="bilinear", align_corners=False).argmax(1)[0]
+        foreground = torch.nn.functional.interpolate(coarse[index:index + 1], (box_height, box_width), mode="bilinear", align_corners=False).argmax(1)[0] > 0
+        labels = torch.nn.functional.interpolate(fine[index:index + 1], (box_height, box_width), mode="bilinear", align_corners=False).argmax(1)[0]
         labels = (labels * foreground).detach().cpu().numpy()
         left, top, right, bottom = max(0, x), max(0, y), min(width, x + box_width), min(height, y + box_height)
         if right <= left or bottom <= top:
             continue
-        labels = labels[top - y : bottom - y, left - x : right - x]
+        labels = labels[top - y:bottom - y, left - x:right - x]
         color = cv2.applyColorMap((labels.astype(np.float32) * (255 / 24)).clip(0, 255).astype(np.uint8), cv2.COLORMAP_VIRIDIS if cmap == "viridis" else cv2.COLORMAP_PARULA)[..., ::-1]
         region = canvas[top:bottom, left:right]
         mask = labels > 0
@@ -694,7 +694,7 @@ def run_densepose_batch(images, resolution=0, batch_size=2, cmap="viridis", *, l
     progress = comfy.utils.ProgressBar(len(images))
     for start in range(0, len(images), batch_size):
         frames = []
-        for image in images[start : start + batch_size]:
+        for image in images[start:start + batch_size]:
             pixels = (image[..., :3].detach().cpu().numpy().clip(0, 1) * 255).astype(np.uint8)
             frames.append(cv2.resize(pixels, (width, height), interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA))
         predictions = forward(patcher, frames, score_threshold=score_threshold, detection_nms_threshold=detection_nms_threshold, max_detections=max_detections, rpn_pre_nms_topk=rpn_pre_nms_topk, rpn_post_nms_topk=rpn_post_nms_topk, rpn_nms_threshold=rpn_nms_threshold)
@@ -747,12 +747,12 @@ def letterbox_yolo_batch(images_nhwc, imgsz=640, stride=32):
     return nchw.contiguous(), [(ratio, left, top, bottom, right, orig_size)] * len(images_nhwc)
 
 
-def decode_yolo_predictions(prediction, proto, pad_meta, labels=("object",), confidence_threshold=0.3, nms_threshold=0.45, max_detections=300, use_segm=True):
+def decode_yolo_predictions(prediction, proto, pad_meta, labels=("object", ), confidence_threshold=0.3, nms_threshold=0.45, max_detections=300, use_segm=True):
     ratio, left, top, bottom, right, (orig_h, orig_w) = pad_meta
     nc = max(1, len(labels))
     extra = max(0, prediction.shape[0] - 4 - nc)
     transposed = prediction.transpose(0, 1)
-    max_scores, class_ids = transposed[:, 4 : 4 + nc].max(dim=1)
+    max_scores, class_ids = transposed[:, 4:4 + nc].max(dim=1)
     valid = max_scores > confidence_threshold
     if not valid.any():
         return []
@@ -762,7 +762,7 @@ def decode_yolo_predictions(prediction, proto, pad_meta, labels=("object",), con
         transposed, scores, class_ids = transposed[order], scores[order], class_ids[order]
     cx, cy, bw, bh = transposed[:, :4].unbind(dim=1)
     boxes_pad = torch.stack((cx - bw * 0.5, cy - bh * 0.5, cx + bw * 0.5, cy + bh * 0.5), dim=1)
-    mask_coeffs = transposed[:, 4 + nc : 4 + nc + extra]
+    mask_coeffs = transposed[:, 4 + nc:4 + nc + extra]
     keep = torchvision_nms(boxes_pad + class_ids.unsqueeze(1).float() * 7680.0, scores, nms_threshold)[:max_detections]
     boxes_pad, scores, class_ids, mask_coeffs = boxes_pad[keep], scores[keep], class_ids[keep], mask_coeffs[keep]
 
@@ -784,9 +784,9 @@ def decode_yolo_predictions(prediction, proto, pad_meta, labels=("object",), con
         cropped_proto = raw_masks * ((rx >= px1) & (rx < px2) & (ry >= py1) & (ry < py2))
         results = []
         for start in range(0, len(boxes_np), 16):
-            sub_proto = cropped_proto[start : start + 16]
+            sub_proto = cropped_proto[start:start + 16]
             upsampled = torch.nn.functional.interpolate(sub_proto.unsqueeze(1), size=(pad_h, pad_w), mode="bilinear", align_corners=False).squeeze(1)
-            unpadded = (upsampled > 0.0).float()[:, top : pad_h - bottom, left : pad_w - right]
+            unpadded = (upsampled > 0.0).float()[:, top:pad_h - bottom, left:pad_w - right]
             scaled = torch.nn.functional.interpolate(unpadded.unsqueeze(1), size=(orig_h, orig_w), mode="bilinear", align_corners=False).squeeze(1)
             scaled_u8 = (scaled > 0.5).to(torch.uint8).cpu().numpy()
             for offset in range(len(sub_proto)):
@@ -830,7 +830,7 @@ def _local_detection_mask(det, height, width, dilation=0):
     px1, py1, px2, py2 = max(0, ix1 - pad), max(0, iy1 - pad), min(width, ix2 + pad), min(height, iy2 + pad)
     local = np.zeros((py2 - py1, px2 - px1), dtype=np.float32)
     crop_u8 = det.get("mask_crop")
-    local[iy1 - py1 : iy2 - py1, ix1 - px1 : ix2 - px1] = 1.0 if crop_u8 is None else crop_u8.astype(np.float32)
+    local[iy1 - py1:iy2 - py1, ix1 - px1:ix2 - px1] = 1.0 if crop_u8 is None else crop_u8.astype(np.float32)
     if dilation != 0:
         local = dilate_yolo_mask(local, dilation)
     return px1, py1, px2, py2, local
@@ -881,11 +881,11 @@ def _filter_allowed_labels(labels_spec):
 
 def _iter_yolo_batch(patcher, images, forward, threshold=0.3, nms_threshold=0.45, max_detections=300, batch_size=5, use_segm=True, progress=None):
     imgsz = getattr(patcher.model, "imgsz", 640)
-    labels = getattr(patcher.model, "labels", ("object",))
+    labels = getattr(patcher.model, "labels", ("object", ))
     use_segm = bool(use_segm and getattr(patcher.model, "task", "bbox") == "segm")
     for start in range(0, len(images), batch_size):
         comfy.model_management.throw_exception_if_processing_interrupted()
-        chunk = images[start : start + batch_size]
+        chunk = images[start:start + batch_size]
         batch_tensor, metas = letterbox_yolo_batch(chunk, imgsz=imgsz)
         raw_out = forward(patcher, batch_tensor)
         preds, protos = raw_out if isinstance(raw_out, tuple) else (raw_out, None)
@@ -1015,7 +1015,7 @@ def _detections_to_segs(frame_tensor, detections, dilation=0, crop_factor=3.0, d
                 px1, py1, px2, py2, local = region
                 ox1, oy1, ox2, oy2 = max(px1, cx1), max(py1, cy1), min(px2, cx2), min(py2, cy2)
                 if ox2 > ox1 and oy2 > oy1:
-                    cropped_mask[oy1 - cy1 : oy2 - cy1, ox1 - cx1 : ox2 - cx1] = local[oy1 - py1 : oy2 - py1, ox1 - px1 : ox2 - px1]
+                    cropped_mask[oy1 - cy1:oy2 - cy1, ox1 - cx1:ox2 - cx1] = local[oy1 - py1:oy2 - py1, ox1 - px1:ox2 - px1]
             items.append(SEG(frame_tensor[:, cy1:cy2, cx1:cx2, :], cropped_mask, det["confidence"], crop_region, bbox, det["label"], None))
     segs = ((height, width), items)
     if detailer_hook is not None and hasattr(detailer_hook, "post_detection"):
@@ -1053,7 +1053,7 @@ class UCBBoxDetector:
         height, width = frames.shape[1], frames.shape[2]
         items = []
         for index, detections in enumerate(_iter_yolo_batch(self.patcher, frames, self.forward, threshold=threshold, nms_threshold=nms_threshold, max_detections=max_detections, batch_size=chunk_size, use_segm=self.use_segm, progress=progress)):
-            items.extend(_detections_to_segs(frames[index : index + 1], detections, dilation=dilation, crop_factor=crop_factor, drop_size=drop_size)[1])
+            items.extend(_detections_to_segs(frames[index:index + 1], detections, dilation=dilation, crop_factor=crop_factor, drop_size=drop_size)[1])
         segs = ((height, width), items)
         if detailer_hook is not None and hasattr(detailer_hook, "post_detection"):
             segs = detailer_hook.post_detection(segs)
@@ -1485,7 +1485,7 @@ def _write_components(path, key, frames, shape, audio, rate, storage, source_sec
             del batch_items
         if audio is not None and audio.get("waveform") is not None:
             writer.write_batch([("audio", audio["waveform"].detach().cpu().to(torch.float32).contiguous())])
-    _prune_video_component_cache(path.parent.parent, keep_paths=(path,))
+    _prune_video_component_cache(path.parent.parent, keep_paths=(path, ))
 
 
 def _resolve_h3_dimensions(source_width: int, source_height: int, megapixels: float) -> tuple[int, int]:
@@ -1665,7 +1665,7 @@ def _decode_h3_batches(video, megapixels, audio_file, details, stopped):
                                 graph.configure()
                                 align_graph = graph, src, sink
                             align_graph[1].push(frame)
-                            pixels = np.ascontiguousarray(align_graph[2].pull().to_ndarray(format=image_format)[: frame.height, : frame.width])
+                            pixels = np.ascontiguousarray(align_graph[2].pull().to_ndarray(format=image_format)[:frame.height, :frame.width])
                         else:
                             pixels = frame.to_ndarray(format=image_format)
                         rotation = _rotation_quadrant(frame)
@@ -1677,7 +1677,7 @@ def _decode_h3_batches(video, megapixels, audio_file, details, stopped):
                                 crop_resolved = True
                             if crop_rect is not None:
                                 x, y, crop_width, crop_height = crop_rect
-                                pixels = np.ascontiguousarray(pixels[y : y + crop_height, x : x + crop_width])
+                                pixels = np.ascontiguousarray(pixels[y:y + crop_height, x:x + crop_width])
                         pixels = pixels[..., :3]
                         tensor = torch.from_numpy(pixels)
                         if staging is None:
@@ -1714,7 +1714,7 @@ def _decode_h3_batches(video, megapixels, audio_file, details, stopped):
                             samples = samples[..., skip:]
                             has_audio = True
                         if duration:
-                            samples = samples[..., : max(0, int(duration * audio_stream.sample_rate) - details["samples"])]
+                            samples = samples[..., :max(0, int(duration * audio_stream.sample_rate) - details["samples"])]
                         details["sample_rate"] = int(audio_stream.sample_rate) if audio_stream.sample_rate else 1
                         details["channels"] = samples.shape[0]
                         details["samples"] += samples.shape[1]
@@ -1859,7 +1859,7 @@ def _write_streamed_h3_components(path, key, video, megapixels, storage):
             if details.get("source_seconds") is not None:
                 metadata["source_seconds"] = repr(float(details["source_seconds"]))
 
-        _prune_video_component_cache(path.parent.parent, keep_paths=(path,))
+        _prune_video_component_cache(path.parent.parent, keep_paths=(path, ))
         audio_desc = f"{details['sample_rate']}Hz ({details.get('samples', 0)} samples)" if details.get("sample_rate") else "none"
         logging.info("[VideoComponents] Cached %d frame(s) at %dx%d (%s fps, storage=%s, audio=%s) -> %s", shape[0], shape[2], shape[1], details["rate"], storage_type, audio_desc, path.name)
 
@@ -2133,7 +2133,7 @@ def prepare_h3_reference_components(components, megapixels: float, duration_seco
         start_sample = round(start_frame / 24 * sample_rate) - round(window_start_frame / 24 * sample_rate)
         if segment_end is not None:
             sample_count = (round(segment_end / 24 * sample_rate) - round(window_start_frame / 24 * sample_rate)) - start_sample
-        audio_samples = soundtrack["waveform"][..., start_sample : start_sample + sample_count]
+        audio_samples = soundtrack["waveform"][..., start_sample:start_sample + sample_count]
         if sample_rate != 32000 and audio_samples.numel():
             audio_samples = torchaudio.functional.resample(audio_samples, sample_rate, 32000)
         audio_samples = audio_samples[..., :audio_window]
@@ -2141,7 +2141,7 @@ def prepare_h3_reference_components(components, megapixels: float, duration_seco
         audio_samples = torch.nn.functional.pad(audio_samples, (0, aligned_samples - audio_samples.shape[-1]))
     else:
         audio_samples = torch.zeros(1, 2, aligned_samples)
-    preview = {"start_frame": start_frame, "length": frame_count, "source_seconds": effective_source_seconds}
+    preview = {"start_frame": start_frame, "length": frame_count, "source_seconds": effective_source_seconds, "width": int(output_width), "height": int(output_height)}
     if segment_end is not None:
         preview.update(source_end_frame=segment_end - 1, padded_frames=frame_count - (segment_end - start_frame))
     if continuation_media is not None:
@@ -2229,7 +2229,7 @@ def _covariance_shape(values: np.ndarray) -> tuple[np.ndarray, np.ndarray, float
 
 def _symmetric_matrix_power(matrix: np.ndarray, power: float) -> np.ndarray:
     values, vectors = np.linalg.eigh(matrix)
-    values = np.maximum(values, 1e-5) ** power
+    values = np.maximum(values, 1e-5)**power
     return (vectors * values) @ vectors.T
 
 
@@ -2467,7 +2467,7 @@ def mask_to_bounding_box(mask: torch.Tensor, invert: bool = False, image: torch.
     x_min = int(nonzero[:, -1].min().item())
     x_max = int(nonzero[:, -1].max().item())
     bounding_box = {"x": x_min, "y": y_min, "width": x_max - x_min + 1, "height": y_max - y_min + 1}
-    cropped_image = image[:, y_min : y_max + 1, x_min : x_max + 1, :] if image is not None else None
+    cropped_image = image[:, y_min:y_max + 1, x_min:x_max + 1, :] if image is not None else None
     return bounding_box, cropped_image
 
 
@@ -2501,7 +2501,7 @@ def _robidoux_kernel(radius_squared: torch.Tensor) -> torch.Tensor:
     sqrt_two = math.sqrt(2.0)
     radius = torch.sqrt(radius_squared.clamp_min(0.0))
     inner = radius_squared * (-3.0 * radius + (45739.0 + 7164.0 * sqrt_two) / 10319.0) + (-8926.0 - 14328.0 * sqrt_two) / 10319.0
-    outer = (radius + (-103.0 - 36.0 * sqrt_two) / (7.0 + 72.0 * sqrt_two)) * (radius - 2.0) ** 2
+    outer = (radius + (-103.0 - 36.0 * sqrt_two) / (7.0 + 72.0 * sqrt_two)) * (radius - 2.0)**2
     return torch.where(radius_squared < 1.0, inner, torch.where(radius_squared < 4.0, outer, 0.0))
 
 
@@ -2720,7 +2720,7 @@ def parse_video_timestamp(value) -> Fraction:
                 raise ValueError("minute component must be below 60")
             if seconds >= 60:
                 raise ValueError("second component must be below 60")
-            result = Fraction(hours * 3600 + minutes * 60 + seconds) + Fraction(milliseconds, 10 ** len(colon_parts[-1]))
+            result = Fraction(hours * 3600 + minutes * 60 + seconds) + Fraction(milliseconds, 10**len(colon_parts[-1]))
             if result < 0:
                 raise ValueError("timestamp must not be negative")
             return result
@@ -2737,7 +2737,7 @@ def parse_video_timestamp(value) -> Fraction:
             fractional = Fraction(0)
             if fraction:
                 digits = fraction[1:]
-                fractional = Fraction(int(digits), 10 ** len(digits))
+                fractional = Fraction(int(digits), 10**len(digits))
             result = Fraction(hours * 3600 + minutes * 60 + seconds) + fractional
         else:
             try:
@@ -3012,9 +3012,7 @@ def _select_keyframe_records(records: Sequence[VideoFrameRecord], maximum_frames
     return _evenly_thin(spaced, maximum_frames, single_from_end=False)
 
 
-def _select_video_frame_records_and_timestamps(
-    records: Sequence[VideoFrameRecord], strategy: str, maximum_frames: int, include_zero_time: bool, minimum_spacing_seconds: float, keyframe_stride: int, timestamp_format: str | None, focus_areas: int = 0, focus_one: float = 0.5, focus_two: float = 0.5, focus_three: float = 0.5
-) -> tuple[list[VideoFrameRecord], list[Fraction]]:
+def _select_video_frame_records_and_timestamps(records: Sequence[VideoFrameRecord], strategy: str, maximum_frames: int, include_zero_time: bool, minimum_spacing_seconds: float, keyframe_stride: int, timestamp_format: str | None, focus_areas: int = 0, focus_one: float = 0.5, focus_two: float = 0.5, focus_three: float = 0.5) -> tuple[list[VideoFrameRecord], list[Fraction]]:
     if strategy not in VIDEO_FRAME_SAMPLING_STRATEGIES:
         raise ValueError(f"Unsupported video-frame sampling strategy: {strategy}")
     if maximum_frames < 0:
@@ -3083,7 +3081,7 @@ def decode_selected_video_frames(video, records: Sequence[VideoFrameRecord], sou
         raise ValueError("Selected video frames have inconsistent image dimensions.")
 
     image_batch = torch.stack(ordered_images, dim=0)
-    image_list = [image_batch[index : index + 1] for index in range(image_batch.shape[0])]
+    image_list = [image_batch[index:index + 1] for index in range(image_batch.shape[0])]
     return image_batch, image_list
 
 
@@ -3208,7 +3206,7 @@ def _timeline_input_images(image_inputs) -> list[torch.Tensor]:
             continue
         if not torch.is_tensor(value) or value.ndim != 4 or value.shape[0] < 1:
             raise ValueError("Images to Video Timeline inputs must be nonempty BHWC IMAGE batches.")
-        images.extend(value[index : index + 1] for index in range(value.shape[0]))
+        images.extend(value[index:index + 1] for index in range(value.shape[0]))
     if not images:
         raise ValueError("Images to Video Timeline requires at least one connected image.")
     return images
@@ -3230,7 +3228,7 @@ def _timeline_image_outputs(image_inputs, resize_images: bool) -> tuple[torch.Te
             image = resize_nchw(image.movedim(-1, 1), first_width, first_height, method).movedim(1, -1)
         normalized.append(image)
     image_batch = torch.cat(normalized, dim=0)
-    return image_batch, [image_batch[index : index + 1] for index in range(image_batch.shape[0])]
+    return image_batch, [image_batch[index:index + 1] for index in range(image_batch.shape[0])]
 
 
 def _truncated_normal_quantile(quantile: float, center: float) -> float:
@@ -3283,9 +3281,7 @@ def focused_timeline_timestamps(count: int, duration: float, focus_areas: int, f
     return timestamps
 
 
-def images_to_video_timeline(
-    image_inputs, duration: float, focus_areas: int, focus_one: float, focus_two: float, focus_three: float, last_image_is_final: bool, resize_images: bool, timestamp_format: str, timeline_style: str, timeline_text_structure: str, structured_timeline_text_structure: str, index_offset: int = 0
-) -> SampledVideoFrames:
+def images_to_video_timeline(image_inputs, duration: float, focus_areas: int, focus_one: float, focus_two: float, focus_three: float, last_image_is_final: bool, resize_images: bool, timestamp_format: str, timeline_style: str, timeline_text_structure: str, structured_timeline_text_structure: str, index_offset: int = 0) -> SampledVideoFrames:
     """Normalize supplied images and assign their manual video timeline timestamps."""
     duration = h3_video_length_from_seconds(duration) / 24
     image_batch, image_list = _timeline_image_outputs(image_inputs, resize_images)
@@ -3366,13 +3362,13 @@ def stitch_image_grid(images: Sequence[torch.Tensor] | torch.Tensor, max_images_
             if isinstance(item, torch.Tensor):
                 if item.ndim == 4:
                     for b in range(item.shape[0]):
-                        flat_images.append(item[b : b + 1])
+                        flat_images.append(item[b:b + 1])
                 elif item.ndim == 3:
                     flat_images.append(item.unsqueeze(0))
     elif isinstance(images, torch.Tensor):
         if images.ndim == 4:
             for b in range(images.shape[0]):
-                flat_images.append(images[b : b + 1])
+                flat_images.append(images[b:b + 1])
         elif images.ndim == 3:
             flat_images.append(images.unsqueeze(0))
 
@@ -3398,7 +3394,7 @@ def stitch_image_grid(images: Sequence[torch.Tensor] | torch.Tensor, max_images_
             sys.path.insert(0, comfy_root)
         from comfy_extras.nodes_images import ImageStitch
 
-    rows_images = [flat_images[i : i + max_cols] for i in range(0, len(flat_images), max_cols)]
+    rows_images = [flat_images[i:i + max_cols] for i in range(0, len(flat_images), max_cols)]
 
     stitched_rows: list[torch.Tensor] = []
     for row in rows_images:
@@ -3420,9 +3416,7 @@ def _as_option_list(value, default):
     return [value]
 
 
-def stitch_image_grid_inputs(
-    images: Sequence[torch.Tensor] | torch.Tensor, max_images_per_row: Sequence[int] | int = 4, max_rows: Sequence[int] | int = 0, match_image_size: Sequence[bool] | bool = True, spacing_width: Sequence[int] | int = 0, spacing_color: Sequence[str] | str = "white", as_list: Sequence[bool] | bool = False
-) -> list[torch.Tensor]:
+def stitch_image_grid_inputs(images: Sequence[torch.Tensor] | torch.Tensor, max_images_per_row: Sequence[int] | int = 4, max_rows: Sequence[int] | int = 0, match_image_size: Sequence[bool] | bool = True, spacing_width: Sequence[int] | int = 0, spacing_color: Sequence[str] | str = "white", as_list: Sequence[bool] | bool = False) -> list[torch.Tensor]:
     combine_list = bool(as_list[0]) if isinstance(as_list, (list, tuple)) and as_list else (False if isinstance(as_list, (list, tuple)) else bool(as_list))
     if combine_list:
         return [stitch_image_grid(images=images, max_images_per_row=max_images_per_row, max_rows=max_rows, match_image_size=match_image_size, spacing_width=spacing_width, spacing_color=spacing_color)]
@@ -3438,17 +3432,14 @@ def stitch_image_grid_inputs(
     color_list = _as_option_list(spacing_color, "white")
     max_len = max(len(image_items), len(cols_list), len(rows_list), len(match_list), len(width_list), len(color_list))
 
-    return [
-        stitch_image_grid(
-            images=image_items[i if len(image_items) > i else -1],
-            max_images_per_row=cols_list[i if len(cols_list) > i else -1],
-            max_rows=rows_list[i if len(rows_list) > i else -1],
-            match_image_size=match_list[i if len(match_list) > i else -1],
-            spacing_width=width_list[i if len(width_list) > i else -1],
-            spacing_color=color_list[i if len(color_list) > i else -1],
-        )
-        for i in range(max_len)
-    ]
+    return [stitch_image_grid(
+        images=image_items[i if len(image_items) > i else -1],
+        max_images_per_row=cols_list[i if len(cols_list) > i else -1],
+        max_rows=rows_list[i if len(rows_list) > i else -1],
+        match_image_size=match_list[i if len(match_list) > i else -1],
+        spacing_width=width_list[i if len(width_list) > i else -1],
+        spacing_color=color_list[i if len(color_list) > i else -1],
+    ) for i in range(max_len)]
 
 
 def split_image_batch_into_batches(images: torch.Tensor, batch_size: int) -> list[torch.Tensor]:
@@ -3461,7 +3452,7 @@ def split_image_batch_into_batches(images: torch.Tensor, batch_size: int) -> lis
         return []
     size = max(1, int(batch_size))
     total = images.shape[0]
-    return [images[i : i + size] for i in range(0, total, size)]
+    return [images[i:i + size] for i in range(0, total, size)]
 
 
 DEPTH_ANYTHING_PATCH_SIZE = 14
@@ -3512,7 +3503,7 @@ def preprocess_depth_anything_batch(images_bhwc: torch.Tensor, process_res: int 
         if (final_h, final_w) != (scaled_h, scaled_w):
             top = (scaled_h - final_h) // 2
             left = (scaled_w - final_w) // 2
-            nchw = nchw[:, :, top : top + final_h, left : left + final_w]
+            nchw = nchw[:, :, top:top + final_h, left:left + final_w]
 
     mean = torch.tensor(_IMAGENET_MEAN, dtype=nchw.dtype, device=nchw.device).view(1, 3, 1, 1)
     std = torch.tensor(_IMAGENET_STD, dtype=nchw.dtype, device=nchw.device).view(1, 3, 1, 1)

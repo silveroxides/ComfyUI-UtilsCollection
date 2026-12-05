@@ -54,7 +54,7 @@ class UC_MiniMaxH3RefVid(io.ComfyNode):
                 MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Optional output from MiniMax H3 Clip Continuation Load. When connected, continuation frames and audio replace or prepend the opening segment frames before reference preparation and Whisper transcription."),
                 io.Float.Input(
                     "megapixels",
-                    default=0.5,
+                    default=0.5625,
                     min=0.0,
                     max=4.0,
                     step=0.0125,
@@ -93,7 +93,7 @@ class UC_MiniMaxH3RefVid(io.ComfyNode):
         )
 
     @classmethod
-    def IS_CHANGED(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, whisper_model=None, timestamp_format="00.000s", enable_whisper=True, segment_count=0, segment_index=0, continuation_media=None, cache_large_clips=False):
+    def IS_CHANGED(cls, video, megapixels=0.5625, duration_seconds=0.0, start_at_timestamp=0.0, whisper_model=None, timestamp_format="00.000s", enable_whisper=True, segment_count=0, segment_index=0, continuation_media=None, cache_large_clips=False):
         video_hash = video_source_hash(video) or id(video)
         continuation_id = ""
         if continuation_media is not None:
@@ -108,7 +108,7 @@ class UC_MiniMaxH3RefVid(io.ComfyNode):
         return f"{video_hash}:{megapixels}:{duration_seconds}:{start_at_timestamp}:{timestamp_format}:{enable_whisper}:{segment_count}:{segment_index}:{id(whisper_model)}:{continuation_id}:{cache_large_clips}"
 
     @classmethod
-    def execute(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, whisper_model=None, timestamp_format="00.000s", enable_whisper=True, segment_count=0, segment_index=0, continuation_media=None, cache_large_clips=False):
+    def execute(cls, video, megapixels=0.5625, duration_seconds=0.0, start_at_timestamp=0.0, whisper_model=None, timestamp_format="00.000s", enable_whisper=True, segment_count=0, segment_index=0, continuation_media=None, cache_large_clips=False):
         components = None
         if type(video) is InputImpl.VideoFromFile:
             try:

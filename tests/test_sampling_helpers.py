@@ -344,9 +344,11 @@ def test_node_schema():
     assert out_w == 120
     assert out_h == 60
 
-    # Test UC_H3RefVideoSegments.execute returns durations list
+    # Test UC_H3RefVideoSegments.execute returns durations list and UI range preview
     seg_out = UC_H3RefVideoSegments.execute(vid, megapixels=0.0, segment_count=1, enable_whisper=False)
     assert len(seg_out.args) == 10
+    assert seg_out.ui == {"h3_reference_range": [{"start_frame": 0, "source_end_frame": 23, "length": 39, "padded_frames": 15, "source_seconds": 1.0, "segment_count": 1, "width": 120, "height": 60}]}
+    assert UC_H3RefVideoSegments.IS_CHANGED(vid, overlap_duration="0.92s (22 frames)") != UC_H3RefVideoSegments.IS_CHANGED(vid, overlap_duration="0.21s (5 frames)")
     durations = seg_out.args[9]
     assert isinstance(durations, list)
     assert durations == [float(l) / 24.0 for l in seg_out.args[4]]

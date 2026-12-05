@@ -755,7 +755,7 @@ def _detect_h3_scene_cuts(window_imgs: torch.Tensor) -> list[tuple[int, float]]:
     return cuts
 
 
-def _snap_h3_cut_to_neighbor_scene_cut(source_frames: Any, source_rate: float, source_count: int, curr: int, base_end: int, total_frames: int, ov_frames: int, snap_radius: int, remaining_after: int = 0) -> int:
+def _snap_h3_cut_to_neighbor_scene_cut(source_frames: Any, source_rate: float, source_count: int, curr: int, base_end: int, total_frames: int, ov_frames: int, snap_radius: int, remaining_after: int = 0, window_start_frame: int = 0) -> int:
     """Choose among {base_end - 17, base_end, base_end + 17} the H3 grid boundary closest to a scene cut within snap_radius."""
     if snap_radius <= 0 or base_end >= total_frames:
         return base_end
@@ -779,7 +779,7 @@ def _snap_h3_cut_to_neighbor_scene_cut(source_frames: Any, source_rate: float, s
     if scan_end <= scan_start + 1:
         return base_end
 
-    scan_indices = [min(max(0, round(pos * source_rate / 24)), source_count - 1) for pos in range(scan_start, scan_end + 1)]
+    scan_indices = [min(max(0, round((pos - window_start_frame) * source_rate / 24)), source_count - 1) for pos in range(scan_start, scan_end + 1)]
     window_imgs = source_frames[scan_indices]
     if not torch.is_tensor(window_imgs) or window_imgs.ndim != 4 or window_imgs.shape[0] < 3:
         return base_end
@@ -803,19 +803,43 @@ def _snap_h3_cut_to_neighbor_scene_cut(source_frames: Any, source_rate: float, s
     return best_choice[3] if best_choice is not None else base_end
 
 
-def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5, duration_seconds: float = 0.0, start_at_timestamp: float = 0.0, segment_count: int = 0, overlap_frames: int = 22, whisper_model: Any = None, timestamp_format: str = "00.000s", enable_whisper: bool = True, *, return_trim_metadata: bool = False, cache_large_clips: bool = False, trim_video_list_overlap: bool = False, scene_cut_snap: Any = "disabled"):
+def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5, duration_seconds: float = 0.0, start_at_timestamp: float = 0.0, segment_count: int = 0, overlap_frames: int = 22, whisper_model: Any = None, timestamp_format: str = "00.000s", enable_whisper: bool = True, *, return_trim_metadata: bool = False, return_preview: bool = False, cache_large_clips: bool = False, trim_video_list_overlap: bool = False, scene_cut_snap: Any = "disabled"):
     """Split reference video components across sequential H3 windows with exact overlap and trailing-padding tracking."""
+
+    from comfy_api.latest import InputImpl
 
     from .image_helpers import _bounded_h3_cpu_threads, cached_h3_reference_components, h3_video_length_from_seconds
     from .model_helpers import transcribe_reference_audio
     from .sampling_helpers import h3_snap_frame_count
 
     with _bounded_h3_cpu_threads():
-        components = cached_h3_reference_components(video, megapixels, cache_large_clips=cache_large_clips)
+        components = None
+        window_start_frame = 0
+        full_source_seconds = None
+        if start_at_timestamp > 0 and type(video) is InputImpl.VideoFromFile:
+            try:
+                full_source_seconds = float(video.get_duration())
+                full_total_frames = max(1, round(full_source_seconds * 24))
+                start_offset_candidate = max(0, round(float(start_at_timestamp) * 24))
+                if start_offset_candidate >= full_total_frames:
+                    raise ValueError("Start timestamp rounds past the end of the reference video.")
+                start_sec = start_offset_candidate / 24.0
+                dur_sec = max(1, full_total_frames - start_offset_candidate) / 24.0
+                windowed_video = InputImpl.VideoFromFile(video.get_stream_source(), start_time=start_sec, duration=dur_sec)
+                components = cached_h3_reference_components(windowed_video, megapixels, cache_long_window=True, cache_large_clips=cache_large_clips)
+                window_start_frame = start_offset_candidate
+            except ValueError:
+                raise
+            except Exception:
+                components = None
+                window_start_frame = 0
+                full_source_seconds = None
+        if components is None:
+            components = cached_h3_reference_components(video, megapixels, cache_large_clips=cache_large_clips)
         source_frames = components.images
         source_rate = float(components.frame_rate)
         source_count = source_frames.shape[0]
-        source_seconds = getattr(source_frames, "source_seconds", None)
+        source_seconds = full_source_seconds if full_source_seconds is not None else getattr(source_frames, "source_seconds", None)
         if source_seconds is None:
             source_seconds = source_count / source_rate
         total_frames = max(1, round(source_seconds * 24))
@@ -851,7 +875,7 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
             else:
                 base_end = min(total_frames, curr + window_frames)
                 rem_after = max(0, int(segment_count) - len(windows) - 1) if segment_count > 0 else 0
-                real_end = _snap_h3_cut_to_neighbor_scene_cut(source_frames, source_rate, source_count, curr, base_end, total_frames, ov_frames, snap_radius, remaining_after=rem_after)
+                real_end = _snap_h3_cut_to_neighbor_scene_cut(source_frames, source_rate, source_count, curr, base_end, total_frames, ov_frames, snap_radius, remaining_after=rem_after, window_start_frame=window_start_frame)
                 if real_end != base_end:
                     snapped_cuts.append((base_end, real_end))
             real_len = max(1, real_end - curr)
@@ -877,16 +901,17 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
 
         for f_start, real_end, seg_length, seg_overlap, padded_frames in tqdm(windows, desc="Preparing H3 Video Segments", unit="seg"):
             frame_positions = [min(pos, max(f_start, real_end - 1)) for pos in range(f_start, f_start + seg_length)]
-            frame_indices = [min(max(0, round(pos * source_rate / 24)), source_count - 1) for pos in frame_positions]
+            local_positions = [pos - window_start_frame for pos in frame_positions]
+            frame_indices = [min(max(0, round(pos * source_rate / 24)), source_count - 1) for pos in local_positions]
             frames = source_frames[frame_indices]
 
             audio_window = round(seg_length / 24 * 32000)
             aligned_samples = ((audio_window + 799) // 800) * 800
             if soundtrack is not None and soundtrack.get("waveform") is not None and soundtrack["waveform"].numel() > 0:
                 sr = int(soundtrack["sample_rate"])
-                start_sample = round(f_start / 24 * sr)
-                end_sample = round(real_end / 24 * sr)
-                audio_samples = soundtrack["waveform"][..., start_sample:max(start_sample, end_sample)]
+                start_sample = max(0, round((f_start - window_start_frame) / 24 * sr))
+                end_sample = max(start_sample, round((real_end - window_start_frame) / 24 * sr))
+                audio_samples = soundtrack["waveform"][..., start_sample:end_sample]
                 if sr != 32000 and audio_samples.numel():
                     audio_samples = torchaudio.functional.resample(audio_samples, sr, 32000)
                 audio_samples = audio_samples[..., :audio_window]
@@ -940,8 +965,22 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
         f" | scene_cut_snap=±{snap_radius}f (snapped={snapped_cuts})" if snap_radius > 0 else "",
     )
 
+    preview = {
+        "start_frame": int(windows[0][0]) if windows else 0,
+        "source_end_frame": int(windows[-1][1] - 1) if windows else 0,
+        "length": int(sum(int(x) for x in length_list)),
+        "padded_frames": int(sum(trim_trailing_list)),
+        "source_seconds": float(source_seconds),
+        "segment_count": len(windows),
+        "width": int(out_w),
+        "height": int(out_h),
+    }
     if return_trim_metadata:
+        if return_preview:
+            return (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, str(ov_frames), trim_trailing_list, preview)
         return (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, str(ov_frames), trim_trailing_list)
+    if return_preview:
+        return frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, preview
     return frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list
 
 

@@ -339,8 +339,15 @@ class UC_H3RefVideoSegments(io.ComfyNode):
         )
 
     @classmethod
+    def IS_CHANGED(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, segment_count=0, overlap_duration="0.92s (22 frames)", whisper_model=None, timestamp_format="00.000s", enable_whisper=True, cache_large_clips=False, trim_video_list_overlap=False, scene_cut_snap="disabled"):
+        from ..helpers.image_helpers import video_source_hash
+
+        video_hash = video_source_hash(video) or id(video)
+        return f"{video_hash}:{megapixels}:{duration_seconds}:{start_at_timestamp}:{segment_count}:{overlap_duration}:{id(whisper_model)}:{timestamp_format}:{enable_whisper}:{cache_large_clips}:{trim_video_list_overlap}:{scene_cut_snap}"
+
+    @classmethod
     def execute(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, segment_count=0, overlap_duration="0.92s (22 frames)", whisper_model=None, timestamp_format="00.000s", enable_whisper=True, cache_large_clips=False, trim_video_list_overlap=False, scene_cut_snap="disabled") -> io.NodeOutput:
         of = parse_h3_seconds_option(overlap_duration, 22)
-        frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list = split_h3_video_components_into_segments(video, megapixels, duration_seconds, start_at_timestamp, segment_count, of, whisper_model, timestamp_format, enable_whisper, return_trim_metadata=True, cache_large_clips=cache_large_clips, trim_video_list_overlap=trim_video_list_overlap, scene_cut_snap=scene_cut_snap)
+        frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, preview = split_h3_video_components_into_segments(video, megapixels, duration_seconds, start_at_timestamp, segment_count, of, whisper_model, timestamp_format, enable_whisper, return_trim_metadata=True, return_preview=True, cache_large_clips=cache_large_clips, trim_video_list_overlap=trim_video_list_overlap, scene_cut_snap=scene_cut_snap)
         durations = [float(length) / 24.0 for length in length_list]
-        return io.NodeOutput(frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, durations)
+        return io.NodeOutput(frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, durations, ui={"h3_reference_range": [preview]})
