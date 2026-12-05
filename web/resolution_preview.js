@@ -194,6 +194,12 @@ function updatePreview(node, backendValue) {
     const length = h3VideoLengthFromSeconds(raw);
     const snapped = length / 24;
     node.__ucResolutionPreview = `${snapped.toFixed(2)} s · ${length} frames`;
+  } else if (node.__ucH3Megapixels) {
+    if (widgetIsLinked(node, "megapixels")) return;
+    const raw = Number(widgetValue(node, "megapixels"));
+    const clamped = Math.min(16, Math.max(0, Number.isFinite(raw) ? raw : 0.5625));
+    const snapped = Number((Math.round(clamped / 0.0125) * 0.0125).toFixed(4));
+    node.__ucResolutionPreview = `${snapped.toFixed(4)} MP`;
   } else {
     let ratio = ratioFromValue(widgetValue(node, "aspect_ratio"));
     if (node.__ucVideoLengthPicker) {
@@ -232,7 +238,7 @@ function updatePreview(node, backendValue) {
 app.registerExtension({
   name: "ComfyUI.UtilsCollection.ResolutionPreview",
   async beforeRegisterNodeDef(nodeType, nodeData) {
-    if (!["UC_ResolutionSelectorExtended", "UC_VideoResolutionSelector", "UC_VideoResolutionAndLengthPicker", "UC_MiniMaxH3RefVid", "UC_H3RefVideoSegments", "UC_H3VideoDuration"].includes(nodeData.name)) return;
+    if (!["UC_ResolutionSelectorExtended", "UC_VideoResolutionSelector", "UC_VideoResolutionAndLengthPicker", "UC_MiniMaxH3RefVid", "UC_H3RefVideoSegments", "UC_H3VideoDuration", "UC_H3Megapixels"].includes(nodeData.name)) return;
 
     const computeSize = nodeType.prototype.computeSize;
     nodeType.prototype.computeSize = function (out) {
@@ -255,7 +261,21 @@ app.registerExtension({
       this.__ucH3ReferenceVideo = nodeData.name === "UC_MiniMaxH3RefVid";
       this.__ucH3RefVideoSegments = nodeData.name === "UC_H3RefVideoSegments";
       this.__ucH3VideoDuration = nodeData.name === "UC_H3VideoDuration";
+      this.__ucH3Megapixels = nodeData.name === "UC_H3Megapixels";
       this.__ucResolutionPreview = "";
+      if (this.__ucH3Megapixels) {
+        const mpWidget = this.widgets?.find((w) => w.name === "megapixels");
+        if (mpWidget) {
+          const originalCallback = mpWidget.callback;
+          mpWidget.callback = function (value) {
+            const num = Number(value);
+            const clamped = Math.min(16, Math.max(0, Number.isFinite(num) ? num : 0.5625));
+            const snapped = Number((Math.round(clamped / 0.0125) * 0.0125).toFixed(4));
+            mpWidget.value = snapped;
+            originalCallback?.call(this, snapped);
+          };
+        }
+      }
       if (this.__ucVideoLengthPicker || this.__ucVideoResolutionSelector || this.__ucH3ReferenceVideo || this.__ucH3RefVideoSegments || this.__ucH3VideoDuration) {
         const allowZeroDuration = this.__ucH3ReferenceVideo || this.__ucH3RefVideoSegments;
         const durationWidget = this.widgets?.find((w) => w.name === "duration_seconds");

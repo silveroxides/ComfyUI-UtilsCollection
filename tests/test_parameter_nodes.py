@@ -87,6 +87,17 @@ def test_h3_video_duration_node_snaps_to_h3_grid():
     assert output.ui == {"resolution": ("5.17 s · 124 frames", )}
 
 
+def test_h3_megapixels_node_snaps_to_step():
+    schema = parameter_nodes.UC_H3Megapixels.define_schema()
+    assert schema.node_id == "UC_H3Megapixels"
+    assert all(inp.tooltip for inp in schema.inputs)
+    assert all(out.tooltip for out in schema.outputs)
+
+    output = parameter_nodes.UC_H3Megapixels.execute(megapixels=0.56)
+    assert output.result == (0.5625, )
+    assert output.ui == {"resolution": ("0.5625 MP", )}
+
+
 def test_regular_resolution_selector_returns_resolution_preview():
     output = parameter_nodes.UC_ResolutionSelectorExtended.execute(
         aspect_ratio=AspectRatio.WIDESCREEN_H,

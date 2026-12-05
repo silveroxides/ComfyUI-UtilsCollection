@@ -135,6 +135,38 @@ class UC_H3VideoDuration(io.ComfyNode):
         return io.NodeOutput(snapped_seconds, length, ui={"resolution": (f"{snapped_seconds:.2f} s · {length} frames", )})
 
 
+class UC_H3Megapixels(io.ComfyNode):
+    """Provides a megapixel value stepped by 0.0125 MP for MiniMax H3 resolution and reference nodes."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="UC_H3Megapixels",
+            display_name="H3 Megapixels",
+            category="utilities",
+            description="Outputs a megapixel target stepped in 0.0125 MP increments to align cleanly with standard aspect ratios and 32-pixel multiples on H3 video and resolution nodes.",
+            inputs=[
+                io.Float.Input(
+                    "megapixels",
+                    default=0.5625,
+                    min=0.0,
+                    max=16.0,
+                    step=0.0125,
+                    tooltip="Target frame size in megapixels. Default is 0.5625 MP, minimum is 0.0 MP (preserves source aspect ratio on reference video nodes), and each step changes by 0.0125 MP.",
+                ),
+            ],
+            outputs=[
+                io.Float.Output("megapixels", tooltip="Snapped megapixel value in 0.0125 MP steps, ready to connect to megapixels on H3 video and resolution nodes."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, megapixels: float = 0.5625) -> io.NodeOutput:
+        clamped = min(16.0, max(0.0, float(megapixels)))
+        snapped = round(round(clamped / 0.0125) * 0.0125, 4)
+        return io.NodeOutput(snapped, ui={"resolution": (f"{snapped:.4f} MP", )})
+
+
 class UC_ImageScaleAndResolutionPicker(io.ComfyNode):
     upscale_methods = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos"]
     crop_methods = ["disabled", "center"]
