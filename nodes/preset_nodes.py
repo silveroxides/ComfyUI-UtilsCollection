@@ -11,6 +11,7 @@ def escape_prompt_parentheses(text, enabled=False):
 
 
 class UC_SystemMessagePresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -50,6 +51,7 @@ class UC_SystemMessagePresets(io.ComfyNode):
 
 
 class UC_InstructPromptPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -79,6 +81,7 @@ class UC_InstructPromptPresets(io.ComfyNode):
 
 
 class UC_BonusPromptPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -108,6 +111,7 @@ class UC_BonusPromptPresets(io.ComfyNode):
 
 
 class UC_LegacyPromptPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -136,7 +140,38 @@ class UC_LegacyPromptPresets(io.ComfyNode):
         return io.NodeOutput(escape_prompt_parentheses(legacy_prompt, escape_parentheses))
 
 
+class UC_LegacyPromptVideoPresets(io.ComfyNode):
+
+    @classmethod
+    def get_presets(cls):
+        presets = {}
+        for name in dir(presets_video_collection):
+            if name.startswith("LEGACY_PROMPT_"):
+                val = getattr(presets_video_collection, name)
+                if isinstance(val, str):
+                    presets[name.replace("LEGACY_PROMPT_", "")] = val
+        return presets
+
+    @classmethod
+    def define_schema(cls):
+        presets = cls.get_presets()
+        return io.Schema(
+            node_id="UC_LegacyPromptVideoPresets",
+            category="advanced/text",
+            display_name="Legacy Prompt Video Presets",
+            inputs=[io.Combo.Input("preset", display_name="legacy_prompt_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a legacy video prompt preset."), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
+            outputs=[io.String.Output(display_name="legacy_prompt", tooltip="The selected legacy video prompt text.")],
+        )
+
+    @classmethod
+    def execute(cls, preset, escape_parentheses=False) -> io.NodeOutput:
+        presets_dict = cls.get_presets()
+        legacy_prompt = presets_dict.get(preset, "")
+        return io.NodeOutput(escape_prompt_parentheses(legacy_prompt, escape_parentheses))
+
+
 class UC_SystemMessageVideoPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -176,6 +211,7 @@ class UC_SystemMessageVideoPresets(io.ComfyNode):
 
 
 class UC_InstructPromptVideoPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -205,6 +241,7 @@ class UC_InstructPromptVideoPresets(io.ComfyNode):
 
 
 class UC_BonusPromptVideoPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -234,6 +271,7 @@ class UC_BonusPromptVideoPresets(io.ComfyNode):
 
 
 class UC_EditTargetPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -262,7 +300,38 @@ class UC_EditTargetPresets(io.ComfyNode):
         return io.NodeOutput(escape_prompt_parentheses(edit_target_prompt, escape_parentheses))
 
 
+class UC_EditTargetVideoPresets(io.ComfyNode):
+
+    @classmethod
+    def get_presets(cls):
+        presets = {}
+        for name in dir(presets_video_collection):
+            if name.startswith("BONUS_PROMPT_EDIT_TARGET_"):
+                val = getattr(presets_video_collection, name)
+                if isinstance(val, str):
+                    presets[name.replace("BONUS_PROMPT_EDIT_TARGET_", "")] = val
+        return presets
+
+    @classmethod
+    def define_schema(cls):
+        presets = cls.get_presets()
+        return io.Schema(
+            node_id="UC_EditTargetVideoPresets",
+            category="advanced/text",
+            display_name="Edit Target Video Presets",
+            inputs=[io.Combo.Input("preset", display_name="edit_target_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video edit target preset."), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
+            outputs=[io.String.Output(display_name="edit_target_prompt", tooltip="The selected video edit target prompt text.")],
+        )
+
+    @classmethod
+    def execute(cls, preset, escape_parentheses=False) -> io.NodeOutput:
+        presets_dict = cls.get_presets()
+        edit_target_prompt = presets_dict.get(preset, "")
+        return io.NodeOutput(escape_prompt_parentheses(edit_target_prompt, escape_parentheses))
+
+
 class UC_EditOpPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -291,7 +360,38 @@ class UC_EditOpPresets(io.ComfyNode):
         return io.NodeOutput(escape_prompt_parentheses(edit_op_prompt, escape_parentheses))
 
 
+class UC_EditOpVideoPresets(io.ComfyNode):
+
+    @classmethod
+    def get_presets(cls):
+        presets = {}
+        for name in dir(presets_video_collection):
+            if name.startswith("INSTRUCT_PROMPT_EDIT_OP_"):
+                val = getattr(presets_video_collection, name)
+                if isinstance(val, str):
+                    presets[name.replace("INSTRUCT_PROMPT_EDIT_OP_", "")] = val
+        return presets
+
+    @classmethod
+    def define_schema(cls):
+        presets = cls.get_presets()
+        return io.Schema(
+            node_id="UC_EditOpVideoPresets",
+            category="advanced/text",
+            display_name="Edit Operation Video Presets",
+            inputs=[io.Combo.Input("preset", display_name="edit_op_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video edit operation preset."), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
+            outputs=[io.String.Output(display_name="edit_op_prompt", tooltip="The selected video edit operation prompt text.")],
+        )
+
+    @classmethod
+    def execute(cls, preset, escape_parentheses=False) -> io.NodeOutput:
+        presets_dict = cls.get_presets()
+        edit_op_prompt = presets_dict.get(preset, "")
+        return io.NodeOutput(escape_prompt_parentheses(edit_op_prompt, escape_parentheses))
+
+
 class UC_CameraShotPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         presets = {}
@@ -311,6 +411,36 @@ class UC_CameraShotPresets(io.ComfyNode):
             display_name="Camera Shot Presets",
             inputs=[io.Combo.Input("preset", display_name="camera_shot_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
             outputs=[io.String.Output(display_name="camera_shot_prompt")],
+        )
+
+    @classmethod
+    def execute(cls, preset, escape_parentheses=False) -> io.NodeOutput:
+        presets_dict = cls.get_presets()
+        camera_shot_prompt = presets_dict.get(preset, "")
+        return io.NodeOutput(escape_prompt_parentheses(camera_shot_prompt, escape_parentheses))
+
+
+class UC_CameraShotVideoPresets(io.ComfyNode):
+
+    @classmethod
+    def get_presets(cls):
+        presets = {}
+        for name in dir(presets_video_collection):
+            if name.startswith("INSTRUCT_PROMPT_CAMERA_SHOT_"):
+                val = getattr(presets_video_collection, name)
+                if isinstance(val, str):
+                    presets[name.replace("INSTRUCT_PROMPT_CAMERA_SHOT_", "")] = val
+        return presets
+
+    @classmethod
+    def define_schema(cls):
+        presets = cls.get_presets()
+        return io.Schema(
+            node_id="UC_CameraShotVideoPresets",
+            category="advanced/text",
+            display_name="Camera Shot Video Presets",
+            inputs=[io.Combo.Input("preset", display_name="camera_shot_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video camera shot preset."), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
+            outputs=[io.String.Output(display_name="camera_shot_prompt", tooltip="The selected video camera shot prompt text.")],
         )
 
     @classmethod

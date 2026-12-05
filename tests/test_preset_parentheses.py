@@ -4,7 +4,6 @@ import types
 
 import pytest
 
-
 CUSTOM_NODE_ROOT = pathlib.Path(__file__).parents[1]
 PACKAGE_NAME = "utils_collection_preset_test"
 package = types.ModuleType(PACKAGE_NAME)
@@ -12,7 +11,6 @@ package.__path__ = [str(CUSTOM_NODE_ROOT)]
 sys.modules.setdefault(PACKAGE_NAME, package)
 
 from utils_collection_preset_test.nodes import preset_nodes, scheduler_nodes
-
 
 PRESET_NODES = (
     preset_nodes.UC_SystemMessagePresets,
@@ -22,9 +20,13 @@ PRESET_NODES = (
     preset_nodes.UC_InstructPromptVideoPresets,
     preset_nodes.UC_BonusPromptVideoPresets,
     preset_nodes.UC_LegacyPromptPresets,
+    preset_nodes.UC_LegacyPromptVideoPresets,
     preset_nodes.UC_EditTargetPresets,
+    preset_nodes.UC_EditTargetVideoPresets,
     preset_nodes.UC_EditOpPresets,
+    preset_nodes.UC_EditOpVideoPresets,
     preset_nodes.UC_CameraShotPresets,
+    preset_nodes.UC_CameraShotVideoPresets,
 )
 
 
@@ -47,6 +49,10 @@ def test_preset_parenthesis_escaping_is_optional_and_idempotent():
         preset_nodes.UC_SystemMessageVideoPresets,
         preset_nodes.UC_InstructPromptVideoPresets,
         preset_nodes.UC_BonusPromptVideoPresets,
+        preset_nodes.UC_EditTargetVideoPresets,
+        preset_nodes.UC_EditOpVideoPresets,
+        preset_nodes.UC_CameraShotVideoPresets,
+        preset_nodes.UC_LegacyPromptVideoPresets,
     ),
 )
 def test_video_preset_node_input_order_remains_compatible(node):
@@ -82,17 +88,18 @@ def test_preset_widget_labels_are_unique_and_descriptive():
         preset_nodes.UC_InstructPromptVideoPresets: "instruct_video_styles_preset",
         preset_nodes.UC_BonusPromptVideoPresets: "bonus_video_styles_preset",
         preset_nodes.UC_LegacyPromptPresets: "legacy_prompt_preset",
+        preset_nodes.UC_LegacyPromptVideoPresets: "legacy_prompt_video_preset",
         preset_nodes.UC_EditTargetPresets: "edit_target_preset",
+        preset_nodes.UC_EditTargetVideoPresets: "edit_target_video_preset",
         preset_nodes.UC_EditOpPresets: "edit_op_preset",
+        preset_nodes.UC_EditOpVideoPresets: "edit_op_video_preset",
         preset_nodes.UC_CameraShotPresets: "camera_shot_preset",
+        preset_nodes.UC_CameraShotVideoPresets: "camera_shot_video_preset",
         preset_nodes.UC_UnifiedPresets: "styles_preset",
         scheduler_nodes.Ideogram4SchedulerPreset: "ideogram4_scheduler_preset",
     }
 
-    actual = {
-        node: node.define_schema().inputs[0].display_name
-        for node in expected
-    }
+    actual = {node: node.define_schema().inputs[0].display_name for node in expected}
     assert actual == expected
     assert len(set(actual.values())) == len(actual)
     assert all(node.define_schema().inputs[0].id == "preset" for node in expected)
