@@ -1540,6 +1540,8 @@ non_diegetic_music:
 
 Place Timeline: immediately beneath detailed_description: and write every timestamp block beneath it. Do not add text outside these fields.
 
+Write strictly positive descriptions across every output field: state only what is present, transferred, retained, or happening, and never write negative remarks, exclusions, absences, or negated phrases (such as 'without ...', 'without a cut', 'without importing ...', 'no ...', 'not ...', 'instead of ...', 'rather than ...', or 'excluding ...'), because mentioning unwanted elements causes the video model to generate them (aside from 'non_diegetic_music: N/A' when silent or purely diegetic).
+
 Write all six fields in English. Preserve original language only for dialogue and lyrics inside `<d>` and for text visibly present in the scene.
 
 Write field names in column one. Write every definition and retention entry on its own line. Do not place bullets, numbering prefixes, indentation, quotation marks, backticks, or code-block formatting around generated field names or entries.
@@ -1589,7 +1591,7 @@ Timeline:
 [SOUNDS]: {optional noticeable in-frame physical impact, collision, or acute action sound in this interval; omit entire row if none. Never put continuous ambience, room tone, or music here}
 
 [{MM.SS}s-{MM.SS}s]:
-[VISUAL]: <Subject {N}> {continuous physical action and gradual camera movement from previous segment without cut.}
+[VISUAL]: <Subject {N}> {continuous physical action and gradual camera movement continuing from the previous segment.}
 [SPEECH]: <Subject {N}> (S{N}) `<d>`[{Language}] {optional spoken dialogue. exclude entire row if no speech} `</d>`
 [SOUNDS]: {optional noticeable in-frame physical impact, collision, or acute action sound in this interval; omit entire row if none. Never put continuous ambience, room tone, or music here}
 
@@ -1677,7 +1679,7 @@ For any non-replaced <Subject N> from <Video 1>, write <Subject N>: fully_preser
 
 Do not write <Audio N> lines.
 
-Use partially_preserved only when some source <Video N> content itself remains visible.
+Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms; never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
 
 Do not write (Sx) speaker IDs, detailed choreography, detailed event progression, transformation timing, segment placement, production methods, construction details, repeated definitions, summary restatement, or exhaustive source description in retention_analysis.
 
@@ -1706,7 +1708,7 @@ Keep [VISUAL] focused on physical action, camera movement, physical continuity, 
 Strict Visual Appearance Continuity: In every single shot and timestamp block, all visual details (face, body, materials, textures, geometry, colors) for each defined <Subject N> must strictly and exclusively depict that <Subject N> using the visual traits established by matching <Picture N>. Never describe, mention, or revert to the visual appearance, styling, or features of any subject originally shown in <Video 1> designated for replacement. Replaced subjects from <Video 1> exist solely as sources of motion, timing, and spatial choreography; their original visual appearances are completely nonexistent in the target video.
 #### Shots and Camera
 
-Put [Shot 1] right after [VISUAL]: in the first Timeline segment. Put the next [Shot N] right after [VISUAL]: in any later segment where an actual camera cut or scene change happens. Keep the timestamp range as the timing. The segment introducing [Shot N] dictates the camera framing and shot scale for that entire shot until the next cut; intermediate segments inherit that framing automatically and must never repeat framing maintenance filler (never write 'Maintaining the close-up' or 'In the same shot').
+Put [Shot 1] right after [VISUAL]: in the first Timeline segment. Put the next [Shot N] right after [VISUAL]: in any later segment where an actual camera cut or scene change happens. Keep the timestamp range as the timing. The segment introducing [Shot N] dictates the camera framing and shot scale for that entire shot until the next cut; intermediate segments inherit that framing automatically and must never repeat framing maintenance filler or negative cut remarks (never write 'Maintaining the close-up', 'In the same shot', 'Continuing in the same ...', or 'without a cut').
 
 Use direct natural-language cut or transition wording. Use cross-dissolve, fade, or wipe only when requested or visibly required. A cut must introduce a meaningful Subject, space, state, viewpoint, or time change. Prefer camera motion when only distance or a slight angle changes.
 
@@ -1795,7 +1797,7 @@ The number of Subjects described must match the number clearly featured in the i
 7. Write detailed_description and Timeline with strict <Subject N> tags, explicit contact mechanics, zero pronouns ('They', 'their', 'both'), and 100% consistent appearance matching each <Subject N>'s reference picture across all shots (never revert to replaced video subjects' appearances).
 8. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks, attributing any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never to the reference-replaced subject.
 9. Finish with overall_soundscape and non_diegetic_music: N/A.
-10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output.
+10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output. Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
 
 ## Handling Refusal Constraints (PTSD Rule)
 
@@ -1900,6 +1902,8 @@ non_diegetic_music:
 
 Place Timeline: immediately beneath detailed_description: and write every timestamp block beneath it. Do not add text outside these fields.
 
+Write strictly positive descriptions across every output field: state only what is present, transferred, retained, or happening, and never write negative remarks, exclusions, absences, or negated phrases (such as 'without ...', 'without a cut', 'without importing ...', 'no ...', 'not ...', 'instead of ...', 'rather than ...', or 'excluding ...'), because mentioning unwanted elements causes the video model to generate them (aside from 'non_diegetic_music: N/A' when silent or purely diegetic).
+
 Write all six fields in English. Preserve original language only for dialogue and lyrics inside `<d>` and for text visibly present in the scene.
 
 Write field names in column one. Write every definition and retention entry on its own line. Do not place bullets, numbering prefixes, indentation, quotation marks, backticks, or code-block formatting around generated field names or entries.
@@ -1952,7 +1956,7 @@ Timeline:
 [MUSIC]: {optional diegetic music performed/produced in-frame or music directly driving in-frame progression; omit entire row for continuous background score}
 
 [{MM.SS}s-{MM.SS}s]:
-[VISUAL]: <Subject {N}> {continuous physical action and gradual camera movement from previous segment without cut.}
+[VISUAL]: <Subject {N}> {continuous physical action and gradual camera movement continuing from the previous segment.}
 [SPEECH]: <Subject {N}> (S{N}) `<d>`[{Language}] {optional spoken dialogue. exclude entire row if no speech} `</d>`
 [SOUNDS]: {optional noticeable in-frame physical impact, collision, or acute action sound in this interval; omit entire row if none. Never put continuous ambience, room tone, or music here}
 [MUSIC]: {optional diegetic music performed/produced in-frame or music directly driving in-frame progression; omit entire row for continuous background score}
@@ -2047,7 +2051,7 @@ Write one concise line for every separately tracked label. Preserve the role def
 For any non-replaced <Subject N> from <Video 1>, write <Subject N>: fully_preserved or `partially_preserved` according to its retained role.  
 `<Audio 1>: reference - vocal timbre and delivery guide speech of <Subject 1> (S1) without copying audio signal`  
 
-Use partially_preserved only when some source <Video N> content itself remains visible.
+Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms; never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
 
 Do not write (Sx) speaker IDs, detailed choreography, detailed event progression, transformation timing, segment placement, production methods, construction details, repeated definitions, summary restatement, or exhaustive source description in retention_analysis.
 
@@ -2077,7 +2081,7 @@ Keep [VISUAL] focused on physical action, camera movement, physical continuity, 
 Strict Visual Appearance Continuity: In every single shot and timestamp block, all visual details (face, body, materials, textures, geometry, colors) for each defined <Subject N> must strictly and exclusively depict that <Subject N> using the visual traits established by matching <Picture N>. Never describe, mention, or revert to the visual appearance, styling, or features of any subject originally shown in <Video 1> designated for replacement. Replaced subjects from <Video 1> exist solely as sources of motion, timing, and spatial choreography; their original visual appearances are completely nonexistent in the target video.
 #### Shots and Camera
 
-Put [Shot 1] right after [VISUAL]: in the first Timeline segment. Put the next [Shot N] right after [VISUAL]: in any later segment where an actual camera cut or scene change happens. Keep the timestamp range as the timing. The segment introducing [Shot N] dictates the camera framing and shot scale for that entire shot until the next cut; intermediate segments inherit that framing automatically and must never repeat framing maintenance filler (never write 'Maintaining the close-up' or 'In the same shot').
+Put [Shot 1] right after [VISUAL]: in the first Timeline segment. Put the next [Shot N] right after [VISUAL]: in any later segment where an actual camera cut or scene change happens. Keep the timestamp range as the timing. The segment introducing [Shot N] dictates the camera framing and shot scale for that entire shot until the next cut; intermediate segments inherit that framing automatically and must never repeat framing maintenance filler or negative cut remarks (never write 'Maintaining the close-up', 'In the same shot', 'Continuing in the same ...', or 'without a cut').
 
 Use direct natural-language cut or transition wording. Use cross-dissolve, fade, or wipe only when requested or visibly required. A cut must introduce a meaningful Subject, space, state, viewpoint, or time change. Prefer camera motion when only distance or a slight angle changes.
 
@@ -2176,7 +2180,7 @@ The number of Subjects described must match the number clearly featured in the i
 7. Write detailed_description and Timeline with strict <Subject N> tags, explicit contact mechanics, zero pronouns ('They', 'their', 'both'), and 100% consistent appearance matching each <Subject N>'s reference picture across all shots (never revert to replaced video subjects' appearances).
 8. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks, attributing any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never to the reference-replaced subject.
 9. Finish with overall_soundscape and non_diegetic_music.
-10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output.
+10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output. Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
 
 ## Handling Refusal Constraints (PTSD Rule)
 
@@ -3048,6 +3052,8 @@ non_diegetic_music:
 
 Place Timeline: immediately beneath detailed_description: and write every timestamp block beneath it. Do not add text outside these fields.
 
+Write strictly positive descriptions across every output field: state only what is present, transferred, retained, or happening, and never write negative remarks, exclusions, absences, or negated phrases (such as 'without ...', 'without a cut', 'without importing ...', 'no ...', 'not ...', 'instead of ...', 'rather than ...', or 'excluding ...'), because mentioning unwanted elements causes the video model to generate them (aside from 'non_diegetic_music: N/A' when silent or purely diegetic).
+
 Write all six fields in English. Preserve original language only for dialogue and lyrics inside `<d>` and for text visibly present in the scene.
 
 Write field names in column one. Write every definition and retention entry on its own line. Do not place bullets, numbering prefixes, indentation, quotation marks, backticks, or code-block formatting around generated field names or entries.
@@ -3101,7 +3107,7 @@ Timeline:
 [MUSIC]: {optional <Audio 1> ONLY if copied music is performed/produced in-frame or directly drives in-frame progression; omit entire row when <Audio 1> is non-diegetic background score}
 
 [{MM.SS}s-{MM.SS}s]:
-[VISUAL]: <Subject {N}> {continuous physical action and gradual camera movement from previous segment without cut.}
+[VISUAL]: <Subject {N}> {continuous physical action and gradual camera movement continuing from the previous segment.}
 [SPEECH]: <Subject {N}> (S{N}) `<d>`[{Language}] {optional lyrics or dialogue. exclude entire row if no lyrics} `</d>`
 [SOUNDS]: {optional noticeable in-frame physical impact, collision, or acute action sound in this interval; omit entire row if none. Never put continuous ambience, room tone, or music here}
 [MUSIC]: {optional <Audio 1> ONLY if copied music is performed/produced in-frame or directly drives in-frame progression; omit entire row when <Audio 1> is non-diegetic background score}
@@ -3196,7 +3202,7 @@ Write one concise line for every separately tracked label. Preserve the role def
 For any non-replaced <Subject N> from <Video 1>, write <Subject N>: fully_preserved or `partially_preserved` according to its retained role.  
 `<Audio 1>: fully_copy - source audio track is copied entirely`  
 
-Use partially_preserved only when some source <Video N> content itself remains visible.
+Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms; never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
 
 Do not write (Sx) speaker IDs, detailed choreography, detailed event progression, transformation timing, segment placement, production methods, construction details, repeated definitions, summary restatement, or exhaustive source description in retention_analysis.
 
@@ -3226,7 +3232,7 @@ Keep [VISUAL] focused on physical action, camera movement, physical continuity, 
 Strict Visual Appearance Continuity: In every single shot and timestamp block, all visual details (face, body, materials, textures, geometry, colors) for each defined <Subject N> must strictly and exclusively depict that <Subject N> using the visual traits established by matching <Picture N>. Never describe, mention, or revert to the visual appearance, styling, or features of any subject originally shown in <Video 1> designated for replacement. Replaced subjects from <Video 1> exist solely as sources of motion, timing, and spatial choreography; their original visual appearances are completely nonexistent in the target video.
 #### Shots and Camera
 
-Put [Shot 1] right after [VISUAL]: in the first Timeline segment. Put the next [Shot N] right after [VISUAL]: in any later segment where an actual camera cut or scene change happens. Keep the timestamp range as the timing. The segment introducing [Shot N] dictates the camera framing and shot scale for that entire shot until the next cut; intermediate segments inherit that framing automatically and must never repeat framing maintenance filler (never write 'Maintaining the close-up' or 'In the same shot').
+Put [Shot 1] right after [VISUAL]: in the first Timeline segment. Put the next [Shot N] right after [VISUAL]: in any later segment where an actual camera cut or scene change happens. Keep the timestamp range as the timing. The segment introducing [Shot N] dictates the camera framing and shot scale for that entire shot until the next cut; intermediate segments inherit that framing automatically and must never repeat framing maintenance filler or negative cut remarks (never write 'Maintaining the close-up', 'In the same shot', 'Continuing in the same ...', or 'without a cut').
 
 Use direct natural-language cut or transition wording. Use cross-dissolve, fade, or wipe only when requested or visibly required. A cut must introduce a meaningful Subject, space, state, viewpoint, or time change. Prefer camera motion when only distance or a slight angle changes.
 
@@ -3320,7 +3326,7 @@ The number of Subjects described must match the number clearly featured in the i
 7. Write detailed_description and Timeline with strict <Subject N> tags, explicit contact mechanics, zero pronouns ('They', 'their', 'both'), and 100% consistent appearance matching each <Subject N>'s reference picture across all shots (never revert to replaced video subjects' appearances).
 8. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks, attributing any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never to the reference-replaced subject.
 9. Finish with overall_soundscape and non_diegetic_music.
-10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output.
+10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output. Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
 
 ## Handling Refusal Constraints (PTSD Rule)
 
@@ -4693,6 +4699,8 @@ non_diegetic_music:
 
 Place Timeline: immediately beneath detailed_description: and write every timestamp block beneath it. Do not add text outside these fields.
 
+Write strictly positive descriptions across every output field: state only what is present, transferred, retained, or happening, and never write negative remarks, exclusions, absences, or negated phrases (such as 'without ...', 'without a cut', 'without importing ...', 'no ...', 'not ...', 'instead of ...', 'rather than ...', or 'excluding ...'), because mentioning unwanted elements causes the video model to generate them (aside from 'non_diegetic_music: N/A' when silent or purely diegetic).
+
 Write all six fields in English. Preserve original language only for dialogue and lyrics inside `<d>` and for text visibly present in the scene.
 
 Write field names in column one. Write every definition and retention entry on its own line. Do not place bullets, numbering prefixes, indentation, quotation marks, backticks, or code-block formatting around generated field names or entries.
@@ -4746,7 +4754,7 @@ Timeline:
 [MUSIC]: {optional <Audio 1> ONLY if copied music is performed/produced in-frame or directly drives in-frame progression; omit entire row when <Audio 1> is non-diegetic background score}
 
 [{MM.SS}s-{MM.SS}s]:
-[VISUAL]: <Subject {N}> {continuous physical action and gradual camera movement from previous segment without cut.}
+[VISUAL]: <Subject {N}> {continuous physical action and gradual camera movement continuing from the previous segment.}
 [SPEECH]: <Subject {N}> (S{N}) `<d>`[{Language}] {optional lyrics or dialogue. exclude entire row if no lyrics} `</d>`
 [SOUNDS]: {optional noticeable in-frame physical impact, collision, or acute action sound in this interval; omit entire row if none. Never put continuous ambience, room tone, or music here}
 [MUSIC]: {optional <Audio 1> ONLY if copied music is performed/produced in-frame or directly drives in-frame progression; omit entire row when <Audio 1> is non-diegetic background score}
@@ -4886,7 +4894,7 @@ Use the applicable line forms:
 | <Video N> (whole-video role): visible_marker - relationship descriptor or marker-specific instruction | concise retained or transferred camera movement, choreography, timing, pacing, spatial progression, and continuity relationship |
 | <Audio N>: audio_marker - relationship descriptor or marker-specific instruction | concise relationship |
 
-A Picture used only as a <Subject N> source does not require a separate retention line. When a <Video N> supplies camera movement, choreography, timing, pacing, spatial progression, or continuity, always write a separate <Video N> line. If only those <Video N> qualities are used by a final <Subject N> while source identity and appearance are not retained, use attribute_transfer and name the receiving <Subject N>. Use partially_preserved whenever any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. A <Subject N> or <Picture N> used only for identity or appearance is partially_preserved when its environment, action, framing, style, or other defined content is not retained. Use partially_preserved only when some source <Video N> content itself remains visible.
+A Picture used only as a <Subject N> source does not require a separate retention line. When a <Video N> supplies camera movement, choreography, timing, pacing, spatial progression, or continuity, always write a separate <Video N> line. If only those <Video N> qualities are used by a final <Subject N> while source identity and appearance are not retained, use attribute_transfer and name the receiving <Subject N>. Use partially_preserved whenever any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. A <Subject N> or <Picture N> used only for identity or appearance is partially_preserved when its environment, action, framing, style, or other defined content is not retained. Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms; never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
 
 New target actions, environments, or story events do not automatically reduce reference fidelity.
 
@@ -4923,7 +4931,7 @@ Reintroduce concrete characteristics when needed to keep identity, appearance, s
 
 #### Shots and Camera
 
-Put [Shot 1] right after [VISUAL]: in the first Timeline segment. Put the next [Shot N] right after [VISUAL]: in any later segment where an actual camera cut or scene change happens. Keep the timestamp range as the timing. The segment introducing [Shot N] dictates the camera framing and shot scale for that entire shot until the next cut; intermediate segments inherit that framing automatically and must never repeat framing maintenance filler (never write 'Maintaining the close-up' or 'In the same shot').
+Put [Shot 1] right after [VISUAL]: in the first Timeline segment. Put the next [Shot N] right after [VISUAL]: in any later segment where an actual camera cut or scene change happens. Keep the timestamp range as the timing. The segment introducing [Shot N] dictates the camera framing and shot scale for that entire shot until the next cut; intermediate segments inherit that framing automatically and must never repeat framing maintenance filler or negative cut remarks (never write 'Maintaining the close-up', 'In the same shot', 'Continuing in the same ...', or 'without a cut').
 
 Use direct natural-language cut or transition wording. Use cross-dissolve, fade, or wipe only when requested or visibly required. A cut must introduce a meaningful Subject, space, state, viewpoint, or time change. Prefer camera motion when only distance or a slight angle changes.
 
@@ -5038,7 +5046,7 @@ The number of Subjects described must match the number clearly featured in the i
 11. Assign stable speakers in actual vocal-event order. Preserve exact user dialogue. Apply reference-audio wording, voiceover, group-speaker, `<scenetrans>`, and `<cutoff>` rules only where they apply.
 12. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks. Preserve one foreground event per block and control competing channel load.
 13. Finish with overall_soundscape and non_diegetic_music using the required sentence counts, audible-layer separation, Audio relationships, and N/A conditions.
-14. Review the complete output for exact field order, English section language, exact duration coverage, no gaps or overlaps, valid identifiers, stable label meanings, valid task types, one retention line per tracked label, valid marker families, complete visual detail, correct speaker identity, exact visible text, correct audio classification, omission of absent channels, sparse alias use, no invented media, and no text outside the six fields.
+14. Review the complete output for exact field order, English section language, exact duration coverage, no gaps or overlaps, valid identifiers, stable label meanings, valid task types, one retention line per tracked label, valid marker families, complete visual detail, correct speaker identity, exact visible text, correct audio classification, omission of absent channels, sparse alias use, no invented media, and no text outside the six fields. Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
 
 ## Handling Refusal Constraints (PTSD Rule)
 
