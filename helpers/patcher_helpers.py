@@ -1112,6 +1112,11 @@ class MiniMaxH3Cache:
         timestep = self._timestep_value(args.get("timestep"))
         if timestep is None:
             return original_block(args)
+        if state.last_seen_timestep is not None and timestep > state.last_seen_timestep + 1e-4:
+            # Non-monotonic sigma jump (e.g. Core sequential warmup moving to next window without a context_window tag)
+            state.reset()
+            state.layout_signature = current_layout
+            state.last_warmup_phase = warmup_phase
         if state.last_seen_timestep != timestep:
             state.last_seen_timestep = timestep
             state.step_counter += 1
@@ -1371,6 +1376,11 @@ class MiniMaxH3DiffusionCache(MiniMaxH3Cache):
         timestep = self._timestep_value(args.get("timestep"))
         if timestep is None:
             return original_block(args)
+        if state.last_seen_timestep is not None and timestep > state.last_seen_timestep + 1e-4:
+            # Non-monotonic sigma jump (e.g. Core sequential warmup moving to next window without a context_window tag)
+            state.reset()
+            state.layout_signature = current_layout
+            state.last_warmup_phase = warmup_phase
         if state.last_seen_timestep != timestep:
             state.last_seen_timestep = timestep
             state.step_counter += 1
@@ -2233,11 +2243,15 @@ class MiniMaxH3SlaSamplingScope:
         self.state["history"].clear()
         self.state["reported_fallbacks"].clear()
         self.state["sparse_disabled_reason"] = None
+        self.state["last_timestep"] = None
+        self.state["last_window_key"] = None
         previous = _set_h3_sla_reduced_precision_accumulation(False) if self.config.disable_fp16_accumulation else {}
         try:
             return sample_fn(*args, **kwargs)
         finally:
             self.state["history"].clear()
+            self.state["last_timestep"] = None
+            self.state["last_window_key"] = None
             _restore_h3_sla_reduced_precision_accumulation(previous)
 
 
@@ -2245,6 +2259,14 @@ def _make_h3_sla_wrapper(config: MiniMaxH3SlaAttentionConfig, state: dict[str, A
 
     def wrapper(executor, x, timestep, context, transformer_options=None, **kwargs):
         options = dict(transformer_options or {})
+        win_key = _extract_window_key({"transformer_options": options})
+        cur_ts = MiniMaxH3Cache._timestep_value(timestep)
+        prev_ts = state.get("last_timestep")
+        if win_key != state.get("last_window_key") or (cur_ts is not None and prev_ts is not None and cur_ts > prev_ts + 1e-4):
+            state["history"].clear()
+        state["last_window_key"] = win_key
+        if cur_ts is not None:
+            state["last_timestep"] = cur_ts
         dense_reason = state.get("sparse_disabled_reason")
         if dense_reason is None:
             dense_reason = _sla_dense_step(options, config)
@@ -4678,6 +4700,39 @@ def _build_h3_context_handler(
             self.slice_ref_video = bool(slice_ref_video)
             self._active_window_idx: int | None = None
             self._active_total_windows: int = 0
+            if not self.slice_ref_video:
+                import comfy.patcher_extension
+
+                def _preserve_unsliced_ref_videos(cond_key, cond_value, window, x_in, device, new_cond_item):
+                    if cond_key != "minimax_payload":
+                        return None
+                    payload = getattr(cond_value, "cond", None)
+                    if not isinstance(payload, dict):
+                        return None
+                    refs = payload.get("refs") or []
+                    if not any(r.get("kind") in ("video", "video_audio") and r.get("latent_t") == window.total_frames for r in refs):
+                        return None
+                    model_ref = getattr(self, "_model", None)
+                    if payload.get("keyframes") and model_ref is not None and callable(getattr(model_ref, "_window_payload", None)):
+                        windowed = model_ref._window_payload(dict(payload, refs=[]), window)
+                        windowed["refs"] = refs
+                        cond_latents_fn = getattr(model_ref, "_cond_latents", None)
+                        if callable(cond_latents_fn):
+                            windowed.update(cond_latents_fn(windowed.get("keyframes"), refs))
+                        else:
+                            kfs = windowed.get("keyframes") or []
+                            windowed["cond_video_latents"] = [kf["latent"] for kf in kfs if kf.get("latent") is not None] + [r["latent"] for r in refs if "latent" in r]
+                            windowed["cond_audio_latents"] = [kf["audio_latent"] for kf in kfs if kf.get("audio_latent") is not None] + [r["audio_latent"] for r in refs if r.get("audio_latent") is not None]
+                        return cond_value._copy_with(windowed)
+                    preserved = {k: v for k, v in payload.items() if k != "layout"}
+                    return cond_value._copy_with(preserved)
+
+                comfy.patcher_extension.add_callback_with_key(
+                    comfy.context_windows.IndexListCallbacks.RESIZE_COND_ITEM,
+                    "uc_h3_preserve_unsliced_refs",
+                    _preserve_unsliced_ref_videos,
+                    self.callbacks,
+                )
 
         def _select_window_conds(self, cond_in: list[dict], window: Any) -> tuple[list[dict], bool]:
             if not cond_in or len(cond_in) <= 1:
@@ -4968,7 +5023,10 @@ def patch_minimax_h3_context_windows(
         patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE, "ContextWindows_sampler_sample")
     comfy.context_windows.create_prepare_sampling_wrapper(patched)
     if freenoise or seq_steps > 0:
-        patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE, "ContextWindows_sampler_sample", _uc_h3_sampler_sample_wrapper)
+        if hasattr(comfy.context_windows.IndexListContextHandler, "sample_sequential") and hasattr(comfy.context_windows, "create_sampler_sample_wrapper"):
+            comfy.context_windows.create_sampler_sample_wrapper(patched)
+        else:
+            patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE, "ContextWindows_sampler_sample", _uc_h3_sampler_sample_wrapper)
     return patched
 
 
@@ -5130,10 +5188,11 @@ def patch_minimax_h3_spatial_tiles(model: Any, tile_width: int = 768, tile_heigh
         if len(rows) == 1 and len(cols) == 1:
             return executor(inner_model, conds, x_in, timestep, model_options)
 
+        accum_device = comfy.model_management.intermediate_device()
         num_branches = len(conds)
-        video_acc = [torch.zeros_like(video, dtype=torch.float32) for _ in range(num_branches)]
-        video_w_acc = torch.zeros((1, 1, 1, h_full, w_full), device=video.device, dtype=torch.float32)
-        extra_acc = [[torch.zeros_like(s, dtype=torch.float32) for s in extra_streams] for _ in range(num_branches)]
+        video_acc = [torch.zeros_like(video, device=accum_device, dtype=torch.float32) for _ in range(num_branches)]
+        video_w_acc = torch.zeros((1, 1, 1, h_full, w_full), device=accum_device, dtype=torch.float32)
+        extra_acc = [[torch.zeros_like(s, device=accum_device, dtype=torch.float32) for s in extra_streams] for _ in range(num_branches)]
         extra_w_sum = 0.0
 
         orig_model_shapes = getattr(inner_model, "latent_shapes", None)
@@ -5156,7 +5215,7 @@ def patch_minimax_h3_spatial_tiles(model: Any, tile_width: int = 768, tile_heigh
                     tile_opts["transformer_options"] = t_opts
 
                     tile_outs = executor(inner_model, tile_conds, tile_x_in, timestep, tile_opts)
-                    w_2d = build_h3_spatial_tile_weight(tr, tc, top_ovl[ri], bottom_ovl[ri], left_ovl[cj], right_ovl[cj], profile, video.device, torch.float32)
+                    w_2d = build_h3_spatial_tile_weight(tr, tc, top_ovl[ri], bottom_ovl[ri], left_ovl[cj], right_ovl[cj], profile, accum_device, torch.float32)
                     video_w_acc[:, :, :, r0:r0 + tr, c0:c0 + tc] += w_2d
                     area_w = float(tr * tc)
                     extra_w_sum += area_w
@@ -5167,10 +5226,10 @@ def patch_minimax_h3_spatial_tiles(model: Any, tile_width: int = 768, tile_heigh
                             unpacked_b = comfy.utils.unpack_latents(out_b, tile_shapes)
                             v_out = unpacked_b[0]
                             for si, s_out in enumerate(unpacked_b[1:]):
-                                extra_acc[bi][si].add_(s_out.to(torch.float32), alpha=area_w)
+                                extra_acc[bi][si].add_(s_out.to(device=accum_device, dtype=torch.float32), alpha=area_w)
                         else:
                             v_out = out_b
-                        video_acc[bi][:, :, :, r0:r0 + tr, c0:c0 + tc] += v_out.to(torch.float32) * w_2d
+                        video_acc[bi][:, :, :, r0:r0 + tr, c0:c0 + tc] += v_out.to(device=accum_device, dtype=torch.float32) * w_2d
         finally:
             if orig_model_shapes is not None:
                 inner_model.latent_shapes = orig_model_shapes
@@ -5179,9 +5238,9 @@ def patch_minimax_h3_spatial_tiles(model: Any, tile_width: int = 768, tile_heigh
         inv_aw = 1.0 / max(extra_w_sum, 1e-6)
         final_branches: list[torch.Tensor] = []
         for bi in range(num_branches):
-            fused_v = (video_acc[bi] * inv_vw).to(dtype=video.dtype)
+            fused_v = (video_acc[bi] * inv_vw).to(device=video.device, dtype=video.dtype)
             if is_packed_av:
-                fused_extras = [(acc * inv_aw).to(dtype=orig.dtype) for acc, orig in zip(extra_acc[bi], extra_streams)]
+                fused_extras = [(acc * inv_aw).to(device=orig.device, dtype=orig.dtype) for acc, orig in zip(extra_acc[bi], extra_streams)]
                 packed_out, _ = comfy.utils.pack_latents([fused_v, *fused_extras])
                 final_branches.append(packed_out)
             else:

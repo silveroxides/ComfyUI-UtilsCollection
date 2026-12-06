@@ -407,6 +407,34 @@ def strip_stale_keyframes(cond: Any) -> list[Any]:
     return out
 
 
+def slice_chunk_ref_videos(cond: Any, v0: int, v1: int, a0: int, a1: int, total_v: int) -> Any:
+    """Slice full-length MiniMax H3 reference videos (matching total_v) to the active chunk range."""
+    if not isinstance(cond, list) or (v0 == 0 and v1 == total_v):
+        return cond
+    out = []
+    for item in cond:
+        if isinstance(item, (list, tuple)) and len(item) == 2 and isinstance(item[1], dict):
+            refs = item[1].get("minimax_refs")
+            if refs and any(blk.get("kind") in ("video", "video_audio") and blk.get("latent_t") == total_v for blk in refs):
+                new_refs = []
+                for blk in refs:
+                    if blk.get("kind") in ("video", "video_audio") and blk.get("latent_t") == total_v:
+                        sliced_lat = blk["latent"][:, :, v0:v1]
+                        updated = dict(blk, latent=sliced_lat, latent_t=sliced_lat.shape[2])
+                        if updated.get("ref_audio_t") and updated.get("audio_latent") is not None:
+                            sliced_aud = updated["audio_latent"][..., a0:a1]
+                            updated.update(audio_latent=sliced_aud if sliced_aud.shape[-1] else None, ref_audio_t=sliced_aud.shape[-1])
+                        new_refs.append(updated)
+                    else:
+                        new_refs.append(blk)
+                d = dict(item[1])
+                d["minimax_refs"] = new_refs
+                out.append([item[0], d])
+                continue
+        out.append(item)
+    return out
+
+
 def build_carry_noise_mask(sub_v: torch.Tensor, sub_a: Optional[torch.Tensor], carried_v: int, carried_a: int, strength_v: float, strength_a: float, master_mask_v: Optional[torch.Tensor], master_mask_a: Optional[torch.Tensor], v0: int, v1: int, a0: int, a1: int) -> Any:
     """Build nested carry noise mask ensuring previous chunk tail is preserved."""
     vm = torch.ones([sub_v.shape[0], 1] + list(sub_v.shape[2:]), dtype=torch.float32, device=sub_v.device)
@@ -606,7 +634,7 @@ def start_sampling_loop(
 
         cond_idx = min(i, len(cond_list) - 1)
         raw_cond = cond_list[cond_idx]
-        chunk_cond = strip_stale_keyframes(raw_cond)
+        chunk_cond = slice_chunk_ref_videos(strip_stale_keyframes(raw_cond), v0, v1, a0, a1, total_v)
 
         frame0 = h3_frame_at_latent(v0)
         chunk_g = prepare_chunk_guider(guider, chunk_cond, frame0=frame0)

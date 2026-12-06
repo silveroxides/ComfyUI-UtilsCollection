@@ -125,11 +125,36 @@ def test_prepare_chunk_guider_isolation():
 
 
 def test_strip_stale_keyframes():
+    from utils_collection_sampling_test.helpers.sampling_helpers import slice_chunk_ref_videos
+
     cond = [[torch.zeros([1, 10, 64]), {"minimax_keyframes": [{"fake": 1}], "keep_me": "yes"}], [torch.zeros([1, 10, 64]), {"other": 123}]]
     stripped = strip_stale_keyframes(cond)
     assert "minimax_keyframes" not in stripped[0][1]
     assert stripped[0][1]["keep_me"] == "yes"
     assert stripped[1][1]["other"] == 123
+
+    # Full-length video_audio ref slices to chunk bounds; short image ref stays intact
+    ref_cond = [[torch.zeros([1, 10, 64]), {
+        "minimax_refs": [
+            {
+                "kind": "video_audio",
+                "latent": torch.randn(1, 4, 12, 2, 2),
+                "latent_t": 12,
+                "audio_latent": torch.randn(1, 2, 2, 24),
+                "ref_audio_t": 24
+            },
+            {
+                "kind": "image",
+                "latent": torch.randn(1, 4, 2, 2, 2),
+                "latent_t": 2
+            },
+        ]
+    }]]
+    sliced = slice_chunk_ref_videos(ref_cond, 5, 12, 10, 24, 12)
+    assert sliced[0][1]["minimax_refs"][0]["latent_t"] == 7
+    assert sliced[0][1]["minimax_refs"][0]["ref_audio_t"] == 14
+    assert sliced[0][1]["minimax_refs"][1]["latent_t"] == 2
+    assert ref_cond[0][1]["minimax_refs"][0]["latent_t"] == 12
 
 
 def test_start_sampling_loop_mock():

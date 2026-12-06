@@ -751,6 +751,38 @@ def test_cache_isolates_and_skips_across_context_windows():
     assert torch.allclose(joint_out, torch.full((1, 8), 6.0001), atol=1e-4)
     assert warm_cache.step_counter == 2
 
+    # Non-monotonic timestep jump without context_window tag (Core sequential warmup moving to window 1) resets both caches
+    core_seq_cache = _cache(max_steps=4, start=0.0, end=1.0)
+    core_seq_calls = []
+
+    def core_seq_orig(args):
+        core_seq_calls.append(float(args["timestep"].item()))
+        return {"img": args["img"] + (10.0 if len(core_seq_calls) == 1 else 50.0)}
+
+    c_img = torch.ones((1, 8))
+    assert torch.allclose(core_seq_cache({"img": c_img, "timestep": torch.tensor([1000.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {}}, {"original_block": core_seq_orig})["img"], torch.full((1, 8), 11.0))
+    assert torch.allclose(core_seq_cache({"img": c_img + 0.0001, "timestep": torch.tensor([800.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {}}, {"original_block": core_seq_orig})["img"], torch.full((1, 8), 11.0001), atol=1e-4)
+    # Timestep jumps back up to 1000.0 (next warmup window): must reset and RUN instead of leaking window 0 residual
+    win1_out = core_seq_cache({"img": c_img + 0.0001, "timestep": torch.tensor([1000.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {}}, {"original_block": core_seq_orig})["img"]
+    assert core_seq_calls == [1000.0, 1000.0]
+    assert torch.allclose(win1_out, torch.full((1, 8), 51.0001), atol=1e-4)
+    assert core_seq_cache.step_counter == 1
+
+    diff_cache = patcher_helpers.MiniMaxH3DiffusionCache(preset="custom", composition_cutoff=1.0, detail_protection=0.0, drift_tolerance=2.0, max_noise_span=0.5, device="cpu", verbose=False)
+    diff_cache.begin(torch.tensor([1.0, 0.8, 0.6, 0.0]))
+    diff_calls = []
+
+    def diff_orig(args):
+        diff_calls.append(float(args["timestep"].item()))
+        return {"img": args["img"] + (10.0 if len(diff_calls) == 1 else 70.0)}
+
+    diff_cache({"img": c_img, "timestep": torch.tensor([1000.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {}}, {"original_block": diff_orig})
+    diff_cache({"img": c_img + 0.0001, "timestep": torch.tensor([800.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {}}, {"original_block": diff_orig})
+    diff_win1 = diff_cache({"img": c_img + 0.0001, "timestep": torch.tensor([1000.0]), "cache_ranges": ((0, 4), ), "block_count": 2, "transformer_options": {}}, {"original_block": diff_orig})["img"]
+    assert diff_calls == [1000.0, 1000.0]
+    assert torch.allclose(diff_win1, torch.full((1, 8), 71.0001), atol=1e-4)
+    assert diff_cache.step_counter == 1
+
 
 def test_diffusion_cache_schema_exposes_physical_controls():
     schema = patcher_nodes.UC_MiniMaxH3DiffusionCache.define_schema()
@@ -1856,6 +1888,7 @@ def test_minimax_h3_context_patcher_option_parsing():
 def test_minimax_h3_context_patcher_execution_and_grid_snapping():
     import comfy.conds
     import comfy.context_windows
+    import comfy.model_base
     import comfy.utils
 
     class FakePatcher:
@@ -1948,10 +1981,39 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
             edges = [round(i * total_a / total_v) for i in range(total_v + 1)]
             return [primary_indices, [a for k in primary_indices for a in range(edges[k], edges[k + 1])]]
 
+        def _cond_latents(self, keyframes, refs):
+            keyframes, refs = keyframes or [], refs or []
+            return {
+                "cond_video_latents": [kf["latent"] for kf in keyframes if kf.get("latent") is not None] + [r["latent"] for r in refs if "latent" in r],
+                "cond_audio_latents": [kf["audio_latent"] for kf in keyframes if kf.get("audio_latent") is not None] + [r["audio_latent"] for r in refs if r.get("audio_latent") is not None],
+            }
+
+        def _window_payload(self, payload, window):
+            # Mirror Core 6905872e3: slices both keyframes and full-length video/video_audio refs
+            audio_window = window.get_window_for_modality(1) if getattr(window, "modality_windows", None) else None
+            a0, a1 = (audio_window.index_list[0], audio_window.index_list[-1] + 1) if audio_window is not None else (0, 0)
+            keyframes = [dict(kf, resolved_frame_index=0) for kf in (payload.get("keyframes") or [])]
+            refs = []
+            for blk in payload.get("refs") or []:
+                if blk["kind"] in ("video", "video_audio") and blk["latent_t"] == window.total_frames:
+                    latent = window.get_tensor(blk["latent"])
+                    blk = dict(blk, latent=latent, latent_t=latent.shape[2])
+                    if blk.get("ref_audio_t") and audio_window is not None:
+                        audio = blk["audio_latent"][..., a0:a1]
+                        blk.update(audio_latent=audio if audio.shape[-1] else None, ref_audio_t=audio.shape[-1])
+                refs.append(blk)
+            out = {k: v for k, v in payload.items() if k != "layout"}
+            out["keyframes"] = keyframes
+            out["refs"] = refs
+            out.update(self._cond_latents(keyframes, refs))
+            return out
+
         def resize_cond_for_context_window(self, cond_key, cond_value, window, x_in, device, retain_index_list=None):
+            if cond_key == "minimax_payload" and (cond_value.cond.get("keyframes") or any(r["kind"] in ("video", "video_audio") and r["latent_t"] == window.total_frames for r in cond_value.cond.get("refs") or [])):
+                return cond_value._copy_with(self._window_payload(cond_value.cond, window))
             return None
 
-        def _denoise_mask_conds(self, denoise_mask, latent_shapes):
+        def denoise_mask_conds(self, denoise_mask, latent_shapes):
             return {"denoise_mask": comfy.conds.CONDRegular(denoise_mask)}
 
     vid = torch.randn(1, 4, 12, 2, 2)  # 12 video latents -> 2 windows: [0..6], [5..11]
@@ -1977,7 +2039,9 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
             },
         ]
     }
-    cond_item = {"model_conds": {"latent_shapes": comfy.conds.CONDConstant(shapes), "minimax_payload": comfy.conds.CONDConstant(payload)}}
+    payload_cls = getattr(comfy.model_base, "MiniMaxH3Payload", comfy.conds.CONDConstant)
+    payload["layout"] = "stale_layout_sentinel"
+    cond_item = {"model_conds": {"latent_shapes": comfy.conds.CONDConstant(shapes), "minimax_payload": payload_cls(payload)}}
     guider = types.SimpleNamespace(inner_model=FakeH3Model(shapes), conds={"positive": [cond_item]})
     sigmas = torch.tensor([1.0, 0.75, 0.5, 0.25, 0.0])
 
@@ -2018,14 +2082,27 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
     # Joint finish runs remaining sigmas[2:] with context_handler restored
     assert calls[2]["has_handler"] is True and calls[2]["sigmas_len"] == 3
 
-    # slice_ref_video=False leaves full-length ref untouched
+    # slice_ref_video=False leaves full-length ref untouched even when Core unconditionally slices refs,
+    # preserves MiniMaxH3Payload type, drops stale layout, and still windows keyframes when present
     out_noslice = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=22, context_overlap=5, slice_ref_video=False, enabled=True)
     noslice_handler = out_noslice.args[0].model_options["context_handler"]
     noslice_handler._model = FakeH3Model(shapes)
     win0 = comfy.context_windows.IndexListContextWindow(list(range(0, 7)), dim=2, total_frames=12, context_overlap=2)
     win1 = comfy.context_windows.IndexListContextWindow(list(range(5, 12)), dim=2, total_frames=12, context_overlap=2)
     resized_noslice = noslice_handler.get_resized_cond([cond_item], vid, win0)
-    assert resized_noslice[0]["model_conds"]["minimax_payload"].cond["refs"][0]["latent_t"] == 12
+    noslice_mp = resized_noslice[0]["model_conds"]["minimax_payload"]
+    assert isinstance(noslice_mp, payload_cls)
+    assert noslice_mp.cond["refs"][0]["latent_t"] == 12
+    assert "layout" not in noslice_mp.cond
+
+    payload_with_kf = dict(payload, keyframes=[{"resolved_frame_index": 5, "latent": torch.randn(1, 4, 2, 2, 2)}])
+    cond_with_kf = {"model_conds": {"latent_shapes": comfy.conds.CONDConstant(shapes), "minimax_payload": payload_cls(payload_with_kf)}}
+    resized_kf_noslice = noslice_handler.get_resized_cond([cond_with_kf], vid, win0)
+    kf_mp = resized_kf_noslice[0]["model_conds"]["minimax_payload"]
+    assert isinstance(kf_mp, payload_cls)
+    assert kf_mp.cond["refs"][0]["latent_t"] == 12
+    assert kf_mp.cond["keyframes"][0]["resolved_frame_index"] == 0
+    assert len(kf_mp.cond["cond_video_latents"]) == 3
 
     # Tagged per-window conditionings preserve all multi-entry timestep ranges sharing a window plus global entries,
     # even when split_conds_to_windows=True (no double-splitting or dropping)
