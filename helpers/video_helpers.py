@@ -803,7 +803,22 @@ def _snap_h3_cut_to_neighbor_scene_cut(source_frames: Any, source_rate: float, s
     return best_choice[3] if best_choice is not None else base_end
 
 
-def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5, duration_seconds: float = 0.0, start_at_timestamp: float = 0.0, segment_count: int = 0, overlap_frames: int = 22, whisper_model: Any = None, timestamp_format: str = "00.000s", enable_whisper: bool = True, *, return_trim_metadata: bool = False, return_preview: bool = False, cache_large_clips: bool = False, trim_video_list_overlap: bool = False, scene_cut_snap: Any = "disabled"):
+def _suppress_close_scene_cuts(cuts: list[tuple[int, float]], min_gap_frames: int, total_frames: int | None = None) -> list[tuple[int, float]]:
+    """Filter cuts closer than min_gap_frames to segment edges or each other, keeping the strongest peak in each gap window."""
+    if min_gap_frames <= 0:
+        return list(cuts)
+    candidates = cuts if total_frames is None else [(f, s) for f, s in cuts if min_gap_frames <= f <= total_frames - min_gap_frames]
+    if min_gap_frames <= 1 or len(candidates) <= 1:
+        return list(candidates)
+    kept: list[tuple[int, float]] = []
+    for cut_frame, score in sorted(candidates, key=lambda item: (-item[1], item[0])):
+        if all(abs(cut_frame - existing_frame) >= min_gap_frames for existing_frame, _ in kept):
+            kept.append((cut_frame, score))
+    kept.sort(key=lambda item: item[0])
+    return kept
+
+
+def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5, duration_seconds: float = 0.0, start_at_timestamp: float = 0.0, segment_count: int = 0, overlap_frames: int = 22, whisper_model: Any = None, timestamp_format: str = "00.000s", enable_whisper: bool = True, *, return_trim_metadata: bool = False, return_preview: bool = False, cache_large_clips: bool = False, trim_video_list_overlap: bool = False, scene_cut_snap: Any = "disabled", return_scene_cuts: bool = False, scene_cut_min_gap_seconds: float = 0.71):
     """Split reference video components across sequential H3 windows with exact overlap and trailing-padding tracking."""
 
     from comfy_api.latest import InputImpl
@@ -897,6 +912,9 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
         video_list = []
         transcript_list = []
         trim_trailing_list = []
+        scene_cuts_list = []
+        raw_scene_cuts_total = 0
+        kept_scene_cuts_total = 0
         soundtrack = components.audio
 
         for f_start, real_end, seg_length, seg_overlap, padded_frames in tqdm(windows, desc="Preparing H3 Video Segments", unit="seg"):
@@ -947,10 +965,24 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
             video_list.append(prep_video)
             transcript_list.append(t_audio)
             trim_trailing_list.append(int(padded_frames))
+            if return_scene_cuts:
+                real_video_len = max(0, int(video_frames.shape[0]) - int(padded_frames))
+                if real_video_len >= 3:
+                    raw_cuts = [(cut_frame, score) for cut_frame, score in _detect_h3_scene_cuts(video_frames[:real_video_len]) if 0 < cut_frame < real_video_len]
+                    min_gap_frames = max(0, round(max(0.0, float(scene_cut_min_gap_seconds)) * 24.0))
+                    filtered_cuts = _suppress_close_scene_cuts(raw_cuts, min_gap_frames, total_frames=real_video_len)
+                    raw_scene_cuts_total += len(raw_cuts)
+                    kept_scene_cuts_total += len(filtered_cuts)
+                    seg_cuts = [round(cut_frame / 24.0, 3) for cut_frame, _ in filtered_cuts]
+                else:
+                    seg_cuts = []
+                scene_cuts_list.append(json.dumps(seg_cuts, separators=(",", ":")))
 
     has_src_audio = soundtrack is not None and soundtrack.get("waveform") is not None and soundtrack["waveform"].numel() > 0
+    min_gap_f_log = max(0, round(max(0.0, float(scene_cut_min_gap_seconds)) * 24.0))
+    scene_cuts_log = f" | scene_cuts=[{', '.join(scene_cuts_list)}] (min_gap={float(scene_cut_min_gap_seconds):.2f}s/{min_gap_f_log}f, raw={raw_scene_cuts_total}->kept={kept_scene_cuts_total})" if return_scene_cuts else ""
     logging.info(
-        "[UC_H3RefVideoSegments] Source %d frame(s) (%.2fs at %.2f fps) -> %d segment(s) at %dx%d | lengths=%s | overlap=%d frame(s) | padded=%s | audio=%s%s%s",
+        "[UC_H3RefVideoSegments] Source %d frame(s) (%.2fs at %.2f fps) -> %d segment(s) at %dx%d | lengths=%s | overlap=%d frame(s) | padded=%s | audio=%s%s%s%s",
         source_count,
         source_seconds,
         source_rate,
@@ -963,6 +995,7 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
         "32kHz" if has_src_audio else "silence-filled",
         " | video_list_overlap=trimmed" if trim_video_list_overlap and ov_frames > 0 else "",
         f" | scene_cut_snap=±{snap_radius}f (snapped={snapped_cuts})" if snap_radius > 0 else "",
+        scene_cuts_log,
     )
 
     preview = {
@@ -977,11 +1010,16 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
     }
     if return_trim_metadata:
         if return_preview:
-            return (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, str(ov_frames), trim_trailing_list, preview)
-        return (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, str(ov_frames), trim_trailing_list)
-    if return_preview:
-        return frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, preview
-    return frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list
+            base_out = (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, str(ov_frames), trim_trailing_list, preview)
+        else:
+            base_out = (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, str(ov_frames), trim_trailing_list)
+    elif return_preview:
+        base_out = (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list, preview)
+    else:
+        base_out = (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list)
+    if return_scene_cuts:
+        return (*base_out, scene_cuts_list)
+    return base_out
 
 
 _ALLOWED_VIDEO_EXTS = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "gif", "mpg", "mpeg", "wmv", "flv", "ogv", "ts"}

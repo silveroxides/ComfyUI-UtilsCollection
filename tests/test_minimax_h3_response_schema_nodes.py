@@ -24,7 +24,20 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
 
     assert schema.node_id == "UC_MiniMaxH3VLMResponseSchemaPresets"
     assert schema.category == "advanced/text"
-    assert [inp.id for inp in schema.inputs] == ["preset", "jailbreak", "system_query", "user_query", "downstream_pictures", "downstream_videos", "downstream_audios", "audio_mode"]
+    assert [inp.id for inp in schema.inputs] == [
+        "preset",
+        "jailbreak",
+        "system_query",
+        "user_query",
+        "downstream_pictures",
+        "downstream_videos",
+        "downstream_audios",
+        "audio_mode",
+        "min_sentences_per_segment",
+        "max_sentences_per_segment",
+        "detected_scene_cuts",
+        "scene_cut_tolerance",
+    ]
     assert all(getattr(inp, "tooltip", None) for inp in schema.inputs)
     assert all(getattr(out, "tooltip", None) for out in schema.outputs)
 
@@ -116,6 +129,38 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert multi_cfg["declared_downstream_audios"] == 3 and "at most 3 audios (IDs 1..3)" in multi_instr
     assert multi_instr.index("## Structured JSON Output Contract") < multi_instr.index(paired_query) < multi_instr.index("## Final JSON Field Mapping")
     assert vlm_motion_presets.motion_system_instructions_vlm["video_timeline_minimax_h3_ref2va_general"] in multi_instr
+
+    # Optional nested visual sentence-array bounds (default flat string, partial min/max, paired, inverted clamp) & detected scene-cut schema modes.
+    flat_instr, flat_schema, flat_cfg = node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 0, "", 0.5).args
+    assert flat_schema["properties"]["timeline"]["items"]["properties"]["visual"]["type"] == "string"
+    assert flat_cfg["visual_sentence_array_mode"] is False and flat_cfg["detected_scene_cuts"] is None
+    assert '"visual":"..."' in flat_instr and "segment count is unrelated to shot count" in flat_instr.lower()
+
+    min_only_instr, min_only_schema, _ = node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 3, 0, "", 0.5).args
+    jsonschema.Draft7Validator.check_schema(min_only_schema)
+    min_vis = min_only_schema["properties"]["timeline"]["items"]["properties"]["visual"]
+    assert min_vis["type"] == "array" and min_vis["minItems"] == 3 and "maxItems" not in min_vis and min_vis["items"]["type"] == "string"
+    assert '"visual":["..."]' in min_only_instr and "at least 3" in min_only_instr
+
+    _, max_only_schema, _ = node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 5, "", 0.5).args
+    jsonschema.Draft7Validator.check_schema(max_only_schema)
+    max_vis = max_only_schema["properties"]["timeline"]["items"]["properties"]["visual"]
+    assert max_vis["type"] == "array" and "minItems" not in max_vis and max_vis["maxItems"] == 5
+
+    clamped_instr, clamped_schema, clamped_cfg = node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 6, 4, "[]", 0.5).args
+    jsonschema.Draft7Validator.check_schema(clamped_schema)
+    clamped_seg_props = clamped_schema["properties"]["timeline"]["items"]["properties"]
+    assert clamped_seg_props["visual"]["minItems"] == 6 and clamped_seg_props["visual"]["maxItems"] == 6
+    assert "is_hard_cut" not in clamped_seg_props and "shot_number" not in clamped_seg_props
+    assert clamped_cfg["detected_scene_cuts"] == [] and '"shot_number"' not in clamped_instr and "zero scene cuts" in clamped_instr.lower()
+
+    cuts_instr, cuts_schema, cuts_cfg = node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 2, 4, "[2.375, 4.5]", 0.5).args
+    jsonschema.Draft7Validator.check_schema(cuts_schema)
+    assert "is_hard_cut" in cuts_schema["properties"]["timeline"]["items"]["properties"]
+    assert cuts_cfg["detected_scene_cuts"] == [2.375, 4.5] and "2.38s, 4.50s" in cuts_instr
+
+    with pytest.raises(ValueError, match="detected_scene_cuts"):
+        node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 0, "not-a-timestamp", 0.5)
 
 
 def test_minimax_h3_json_to_prompt_contract():
@@ -564,6 +609,71 @@ def test_minimax_h3_json_to_prompt_contract():
 
     ign_prompt, _, ign_rep_str = compiler.execute(json.dumps(ma_leak), ma_cfg, "ignore", 2, 2.5).args
     assert "<Audio 3>" in ign_prompt and any("undeclared downstream media tag" in e for e in json.loads(ign_rep_str)["errors"])
+
+    # J. Nested visual sentence-array compilation + deterministic scene-cut snapping, single-shot suppression, and missed-cut warnings.
+    _, _, single_cut_cfg = coord.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 2, 4, "[]", 0.5).args
+    nested_doc = {
+        "timeline": [
+            {
+                "start_seconds": 0.0,
+                "end_seconds": 2.5,
+                "shot_number": 1,
+                "visual": ["[VISUAL]: [Shot 1] Wide shot of the rainy plaza.", "A courier steps onto the wet granite tiles."],
+            },
+            {
+                "start_seconds": 2.5,
+                "end_seconds": 5.0,
+                "is_hard_cut": True,
+                "shot_number": 2,
+                "visual": ["[Shot 2] The courier pivots smoothly toward the archway.", "Lantern light glints across the cobblestones."],
+            },
+        ],
+        "audio_channels": {
+            "overall_soundscape": "Steady rain on granite tiles.",
+            "non_diegetic_music": "N/A",
+        },
+    }
+    single_prompt, _, single_rep = compiler.execute(json.dumps(nested_doc), single_cut_cfg, "raise_error", 2, 2.5).args
+    assert "[VISUAL]: [Shot 1] Wide shot of the rainy plaza. A courier steps onto the wet granite tiles." in single_prompt
+    assert "[VISUAL]: The courier pivots smoothly toward the archway. Lantern light glints across the cobblestones." in single_prompt
+    assert "[Shot 2]" not in single_prompt and json.loads(single_rep)["warnings"] == []
+
+    # Real cut at 2.38s snaps Gemini's 2.50s boundary to 2.38s and forces [Shot 2] even when VLM omits is_hard_cut;
+    # hallucinated cut at 4.00s is suppressed; unmatched real cut at 6.50s emits a warning without corrupting segments.
+    _, _, snap_cfg = coord.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 2, 4, "[2.375, 6.5]", 0.5).args
+    snap_doc = {
+        "timeline": [
+            {
+                "start_seconds": 0.0,
+                "end_seconds": 2.5,
+                "visual": ["Opening beat one.", "Opening beat two."]
+            },
+            {
+                "start_seconds": 2.5,
+                "end_seconds": 4.0,
+                "is_hard_cut": False,
+                "visual": ["Post-cut angle one.", "Post-cut angle two."]
+            },
+            {
+                "start_seconds": 4.0,
+                "end_seconds": 5.5,
+                "is_hard_cut": True,
+                "shot_number": 2,
+                "visual": ["Continuous beat one.", "Continuous beat two."]
+            },
+        ],
+        "audio_channels": {
+            "overall_soundscape": "Quiet room tone.",
+            "non_diegetic_music": "N/A"
+        },
+    }
+    snap_prompt, _, snap_rep = compiler.execute(json.dumps(snap_doc), snap_cfg, "raise_error", 2, 2.5).args
+    snap_parsed_rep = json.loads(snap_rep)
+    assert "[00.00s-02.38s]:" in snap_prompt and "[02.38s-04.00s]:" in snap_prompt and "[04.00s-05.50s]:" in snap_prompt
+    assert "[VISUAL]: [Shot 2] Post-cut angle one. Post-cut angle two." in snap_prompt
+    assert "[VISUAL]: Continuous beat one. Continuous beat two." in snap_prompt
+    assert "[Shot 3]" not in snap_prompt
+    assert any("6.50s" in w for w in snap_parsed_rep["warnings"])
 
 
 def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():

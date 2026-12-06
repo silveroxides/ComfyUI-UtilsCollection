@@ -323,6 +323,15 @@ class UC_H3RefVideoSegments(io.ComfyNode):
                     optional=True,
                     tooltip="Optional scene-cut snapping on the H3 17-frame grid. Disabled keeps uniform division. When enabled, checks each segment cut and its two neighboring 17-frame grid boundaries (-17 and +17 frames) and moves the cut to whichever candidate has the closest visual scene cut within the selected frame tolerance, without adding intermediate padding.",
                 ),
+                io.Float.Input(
+                    "scene_cut_min_gap_seconds",
+                    default=0.71,
+                    min=0.0,
+                    max=5.0,
+                    step=0.01,
+                    optional=True,
+                    tooltip="Minimum shot duration in seconds for cuts reported in scene_cuts_list (does not affect video segmentation or scene_cut_snap). Default 0.71s matches MiniMax H3's 17-frame latent step, dropping cuts closer than this gap to segment edges and keeping only the strongest peak when two detections fall too close together. Set to 0.0 to report every raw detected cut.",
+                ),
             ],
             outputs=[
                 io.Image.Output("frames_list", is_output_list=True, tooltip="List of prepared 24 fps video frames with one batch entry per segment."),
@@ -335,19 +344,20 @@ class UC_H3RefVideoSegments(io.ComfyNode):
                 io.Combo.Output("tail_frames", options=["22", "5", "39", "56", "73", "90", "0"], tooltip="The selected overlap frame count (e.g. '22' or '0'), ready to connect directly to tail_frames on MiniMax H3 Clip Continuation Sampler."),
                 io.Int.Output("trim_trailing_frames", is_output_list=True, tooltip="Number of padded frames added at the end of each segment to fit the H3 grid (0 for full segments, positive only on the final segment when padded). Connect to trim_trailing_frames on MiniMax H3 Clip Continuation Trim to cut off the padded tail."),
                 io.Float.Output("durations", is_output_list=True, tooltip="List of segment durations in seconds at 24 fps as floating-point values."),
+                io.String.Output("scene_cuts_list", is_output_list=True, tooltip="List of detected visual scene-cut timestamps in seconds (one JSON list per segment, aligned to video_list). Connect to detected_scene_cuts on H3 VLM Schema Presets to prevent hallucinated shot cuts and snap shot transitions to real video cuts."),
             ],
         )
 
     @classmethod
-    def IS_CHANGED(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, segment_count=0, overlap_duration="0.92s (22 frames)", whisper_model=None, timestamp_format="00.000s", enable_whisper=True, cache_large_clips=False, trim_video_list_overlap=False, scene_cut_snap="disabled"):
+    def IS_CHANGED(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, segment_count=0, overlap_duration="0.92s (22 frames)", whisper_model=None, timestamp_format="00.000s", enable_whisper=True, cache_large_clips=False, trim_video_list_overlap=False, scene_cut_snap="disabled", scene_cut_min_gap_seconds=0.71):
         from ..helpers.image_helpers import video_source_hash
 
         video_hash = video_source_hash(video) or id(video)
-        return f"{video_hash}:{megapixels}:{duration_seconds}:{start_at_timestamp}:{segment_count}:{overlap_duration}:{id(whisper_model)}:{timestamp_format}:{enable_whisper}:{cache_large_clips}:{trim_video_list_overlap}:{scene_cut_snap}"
+        return f"{video_hash}:{megapixels}:{duration_seconds}:{start_at_timestamp}:{segment_count}:{overlap_duration}:{id(whisper_model)}:{timestamp_format}:{enable_whisper}:{cache_large_clips}:{trim_video_list_overlap}:{scene_cut_snap}:{scene_cut_min_gap_seconds}"
 
     @classmethod
-    def execute(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, segment_count=0, overlap_duration="0.92s (22 frames)", whisper_model=None, timestamp_format="00.000s", enable_whisper=True, cache_large_clips=False, trim_video_list_overlap=False, scene_cut_snap="disabled") -> io.NodeOutput:
+    def execute(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, segment_count=0, overlap_duration="0.92s (22 frames)", whisper_model=None, timestamp_format="00.000s", enable_whisper=True, cache_large_clips=False, trim_video_list_overlap=False, scene_cut_snap="disabled", scene_cut_min_gap_seconds=0.71) -> io.NodeOutput:
         of = parse_h3_seconds_option(overlap_duration, 22)
-        frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, preview = split_h3_video_components_into_segments(video, megapixels, duration_seconds, start_at_timestamp, segment_count, of, whisper_model, timestamp_format, enable_whisper, return_trim_metadata=True, return_preview=True, cache_large_clips=cache_large_clips, trim_video_list_overlap=trim_video_list_overlap, scene_cut_snap=scene_cut_snap)
+        frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, preview, scene_cuts_list = split_h3_video_components_into_segments(video, megapixels, duration_seconds, start_at_timestamp, segment_count, of, whisper_model, timestamp_format, enable_whisper, return_trim_metadata=True, return_preview=True, cache_large_clips=cache_large_clips, trim_video_list_overlap=trim_video_list_overlap, scene_cut_snap=scene_cut_snap, return_scene_cuts=True, scene_cut_min_gap_seconds=scene_cut_min_gap_seconds)
         durations = [float(length) / 24.0 for length in length_list]
-        return io.NodeOutput(frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, durations, ui={"h3_reference_range": [preview]})
+        return io.NodeOutput(frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, durations, scene_cuts_list, ui={"h3_reference_range": [preview]})

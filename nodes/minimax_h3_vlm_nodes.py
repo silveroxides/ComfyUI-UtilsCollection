@@ -1,3 +1,5 @@
+import logging
+
 from comfy_api.latest import io
 
 from ..helpers.minimax_h3_response_schema_helpers import MINIMAX_H3_AUDIO_MODES, build_minimax_h3_response_schema, collect_minimax_h3_vlm_presets, project_h3_instruction_for_json_schema, resolve_minimax_h3_preset_settings
@@ -144,6 +146,10 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
                 io.Int.Input("downstream_videos", default=-1, min=-1, max=32, step=1, tooltip="Maximum number of downstream reference videos MiniMax H3 will receive. Leave at -1 to follow the selected preset's natural rule (0 on standalone and first/last frame presets, 1 on attribute-transfer presets, flexible on general reference and ANY2VA presets), or set 0 to 32 to enforce an exact limit."),
                 io.Int.Input("downstream_audios", default=-1, min=-1, max=16, step=1, tooltip="Maximum number of downstream reference audio tracks MiniMax H3 will receive. Leave at -1 to follow the selected preset's natural rule (0 on no-audio presets, 1 on dedicated audio transfer presets, flexible multi-audio on general reference and ANY2VA presets), or set 0 to 16 to enforce an exact limit."),
                 io.Combo.Input("audio_mode", options=list(MINIMAX_H3_AUDIO_MODES), default="preset_default", tooltip="How downstream audio tracks should be treated. 'preset_default' follows the selected preset's built-in rule; 'none' disables audio references; 'audio_reuse' copies the source soundtrack; 'audio_reference' uses the audio track for voice timbre or style without copying the track directly."),
+                io.Int.Input("min_sentences_per_segment", default=0, min=0, max=20, step=1, optional=True, tooltip="Minimum number of visual sentences per timeline segment enforced by the response schema. Leave at 0 (default) to keep each segment's visual description as one free-form string with no sentence minimum. Set 1 or higher to switch each segment's visual field to a nested list of sentences with this minimum count."),
+                io.Int.Input("max_sentences_per_segment", default=0, min=0, max=20, step=1, optional=True, tooltip="Maximum number of visual sentences per timeline segment enforced by the response schema. Leave at 0 (default) for no upper sentence limit. Set 1 or higher to cap each segment's visual sentence list at this count; if set below min_sentences_per_segment, it is raised to match the minimum."),
+                io.String.Input("detected_scene_cuts", default="", multiline=False, optional=True, tooltip="Optional detected video scene-cut timestamps in seconds (connect scene_cuts_list from H3 Reference Video Segments (List), or enter a JSON list like '[2.38]' or '[]'). Leave empty (default) to let the VLM decide shot cuts; pass '[]' to lock the clip to a single continuous shot with no extra shot tags; pass cut timestamps to guide the VLM and snap compiled shot transitions to those real cuts."),
+                io.Float.Input("scene_cut_tolerance", default=0.5, min=0.0, max=2.0, step=0.05, optional=True, tooltip="Maximum time difference in seconds allowed when matching a VLM segment boundary to a detected scene cut. Default 0.50s handles typical 2–4 fps video sampling offsets; raise slightly for lower sampling frame rates or lower toward 0.0 for stricter timestamp matching."),
             ],
             outputs=[
                 io.String.Output("system_instruction", display_name="system_instruction", tooltip="Assembled VLM system instruction framed with the active JSON output contract and downstream media limits. Connect to your VLM or Gemini system prompt input."),
@@ -163,6 +169,10 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
         downstream_videos: int,
         downstream_audios: int,
         audio_mode: str,
+        min_sentences_per_segment: int = 0,
+        max_sentences_per_segment: int = 0,
+        detected_scene_cuts: str = "",
+        scene_cut_tolerance: float = 0.5,
     ) -> io.NodeOutput:
         base_instruction = UC_VLMSysInstrAdvPresets._assemble_instruction.__func__(cls, preset, jailbreak, system_query, user_query)
         coordinator_config = resolve_minimax_h3_preset_settings(
@@ -171,6 +181,10 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
             downstream_videos=downstream_videos,
             downstream_audios=downstream_audios,
             audio_mode=audio_mode,
+            min_sentences_per_segment=min_sentences_per_segment,
+            max_sentences_per_segment=max_sentences_per_segment,
+            detected_scene_cuts=detected_scene_cuts,
+            scene_cut_tolerance=scene_cut_tolerance,
         )
         pruned_schema = build_minimax_h3_response_schema(
             preset=preset,
@@ -178,8 +192,26 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
             downstream_videos=downstream_videos,
             downstream_audios=downstream_audios,
             audio_mode=audio_mode,
+            min_sentences_per_segment=min_sentences_per_segment,
+            max_sentences_per_segment=max_sentences_per_segment,
+            detected_scene_cuts=detected_scene_cuts,
+            scene_cut_tolerance=scene_cut_tolerance,
         )
         final_system_instruction = project_h3_instruction_for_json_schema(base_instruction, pruned_schema, coordinator_config)
+        vis_mode = f"array[min={coordinator_config['min_sentences_per_segment']},max={coordinator_config['max_sentences_per_segment']}]" if coordinator_config["visual_sentence_array_mode"] else "string"
+        det_cuts = coordinator_config["detected_scene_cuts"]
+        cuts_desc = "vlm_auto" if det_cuts is None else ("locked_single_shot" if not det_cuts else f"{det_cuts} (tol=±{coordinator_config['scene_cut_tolerance']:.2f}s)")
+        logging.info(
+            "[UC_MiniMaxH3VLMResponseSchemaPresets] preset=%s (%s) | media=P:%s/V:%s/A:%s audio=%s | visual=%s | scene_cuts=%s",
+            coordinator_config["preset"],
+            coordinator_config["envelope"],
+            "flex" if coordinator_config["declared_downstream_pictures"] is None else coordinator_config["declared_downstream_pictures"],
+            "flex" if coordinator_config["declared_downstream_videos"] is None else coordinator_config["declared_downstream_videos"],
+            "flex" if coordinator_config["declared_downstream_audios"] is None else coordinator_config["declared_downstream_audios"],
+            coordinator_config["audio_mode"],
+            vis_mode,
+            cuts_desc,
+        )
         return io.NodeOutput(final_system_instruction, pruned_schema, coordinator_config)
 
 

@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -401,12 +402,148 @@ def get_minimax_h3_preset_spec(preset: str | None) -> dict[str, Any]:
     return spec
 
 
+def _parse_detected_scene_cuts(raw: Any) -> list[float] | None:
+    """Parse optional detected scene-cut timestamps (None = inactive, [] = 0 real cuts, [t, ...] = sorted positive seconds)."""
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)):
+        items = list(raw)
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        if text.lower() in ("[]", "none"):
+            return []
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"detected_scene_cuts is not valid JSON: {exc.msg}.") from exc
+            if not isinstance(parsed, list):
+                raise ValueError("detected_scene_cuts JSON must be a list of timestamps in seconds (e.g. '[]' or '[2.38]').")
+            items = parsed
+        else:
+            items = [tok for tok in re.split(r"[\s,;]+", text) if tok]
+    else:
+        raise ValueError("detected_scene_cuts must be a JSON list string, comma-separated timestamps, or list of numbers.")
+
+    cuts: set[float] = set()
+    for item in items:
+        if isinstance(item, bool):
+            raise ValueError(f"Invalid timestamp value in detected_scene_cuts: {item!r}.")
+        try:
+            val = float(item)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid timestamp value in detected_scene_cuts: {item!r}.") from exc
+        if not math.isfinite(val) or val < 0.0:
+            raise ValueError(f"detected_scene_cuts timestamps must be finite non-negative numbers, got {item!r}.")
+        if val > 0.0:
+            cuts.add(val)
+    return sorted(cuts)
+
+
+def _normalize_h3_visual_field(raw_visual: Any) -> str:
+    """Normalize either a plain string or nested sentence list into a single visual description string."""
+    if isinstance(raw_visual, list):
+        parts: list[str] = []
+        for item in raw_visual:
+            cleaned = _H3_LEADING_CHANNEL_RE.sub("", str(item or "").strip()).strip()
+            if cleaned:
+                parts.append(cleaned)
+        return " ".join(parts)
+    return _H3_LEADING_CHANNEL_RE.sub("", str(raw_visual or "").strip()).strip()
+
+
+def _apply_detected_scene_cuts_to_segments(
+    segments: list[dict[str, Any]],
+    detected_cuts: list[float],
+    tolerance: float,
+    precision: int,
+) -> tuple[list[str], str]:
+    """Deterministically snap segment boundaries to detected scene cuts within tolerance and assign sequential [Shot N] tags."""
+    if not segments:
+        return [], ""
+    tol = max(0.0, float(tolerance))
+    strip_shot_re = re.compile(r"\s*\[Shot\s+\d+\]\s*", re.IGNORECASE)
+
+    if not detected_cuts:
+        suppressed = sum(1 for seg in segments[1:] if seg.get("has_shot"))
+        segments[0]["has_shot"] = True
+        segments[0]["shot"] = 1
+        for seg in segments[1:]:
+            seg["has_shot"] = False
+            seg["shot"] = 1
+            if "[Shot" in seg["visual"] or "[shot" in seg["visual"].lower():
+                seg["visual"] = strip_shot_re.sub(" ", seg["visual"]).strip()
+        return [], f"locked_single_shot (suppressed={suppressed})"
+
+    rounded_cuts = sorted({round(float(c), precision) for c in detected_cuts if float(c) > 0.0})
+    candidates: list[tuple[float, int, int, float]] = []
+    for c_idx, c_val in enumerate(rounded_cuts):
+        for seg_idx in range(1, len(segments)):
+            dist = abs(float(segments[seg_idx]["start"]) - c_val)
+            if dist <= tol + 1e-9:
+                candidates.append((dist, c_idx, seg_idx, c_val))
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+
+    matched_cuts: dict[int, int] = {}
+    matched_boundaries: set[int] = set()
+    snaps: list[str] = []
+    for _, c_idx, seg_idx, c_val in candidates:
+        if c_idx in matched_cuts or seg_idx in matched_boundaries:
+            continue
+        if any((c_idx < mc and seg_idx >= mi) or (c_idx > mc and seg_idx <= mi) for mc, mi in matched_cuts.items()):
+            continue
+        prev_start = float(segments[seg_idx - 1]["start"])
+        curr_end = float(segments[seg_idx]["end"])
+        if not (prev_start < c_val < curr_end):
+            continue
+        orig_boundary = float(segments[seg_idx]["start"])
+        segments[seg_idx - 1]["end"] = c_val
+        segments[seg_idx]["start"] = c_val
+        matched_cuts[c_idx] = seg_idx
+        matched_boundaries.add(seg_idx)
+        snaps.append(f"{orig_boundary:.{precision}f}s->{c_val:.{precision}f}s" if abs(orig_boundary - c_val) > 1e-9 else f"{c_val:.{precision}f}s")
+
+    forced = 0
+    suppressed = 0
+    segments[0]["has_shot"] = True
+    segments[0]["shot"] = 1
+    shot_counter = 1
+    for seg_idx in range(1, len(segments)):
+        had_vlm_shot = bool(segments[seg_idx].get("has_shot"))
+        if seg_idx in matched_boundaries:
+            shot_counter += 1
+            if not had_vlm_shot:
+                forced += 1
+            segments[seg_idx]["has_shot"] = True
+            segments[seg_idx]["shot"] = shot_counter
+        else:
+            if had_vlm_shot:
+                suppressed += 1
+            segments[seg_idx]["has_shot"] = False
+            segments[seg_idx]["shot"] = shot_counter
+            if "[shot" in segments[seg_idx]["visual"].lower():
+                segments[seg_idx]["visual"] = strip_shot_re.sub(" ", segments[seg_idx]["visual"]).strip()
+
+    warnings: list[str] = []
+    for c_idx, c_val in enumerate(rounded_cuts):
+        if c_idx not in matched_cuts:
+            warnings.append(f"Detected scene cut at {c_val:.{precision}f}s had no matching segment boundary within ±{tol:.2f}s tolerance.")
+    summary = f"matched=[{', '.join(snaps)}] forced={forced} suppressed={suppressed} missed={len(warnings)}"
+    return warnings, summary
+
+
 def resolve_minimax_h3_preset_settings(
     preset: str | None = None,
     downstream_pictures: int = -1,
     downstream_videos: int = -1,
     downstream_audios: int = -1,
     audio_mode: str = "preset_default",
+    min_sentences_per_segment: int = 0,
+    max_sentences_per_segment: int = 0,
+    detected_scene_cuts: Any = "",
+    scene_cut_tolerance: float = 0.5,
 ) -> dict[str, Any]:
     """Resolve effective media bounds, envelope, retention mode, and audio rules strictly from preset authority + explicit overrides."""
     spec = get_minimax_h3_preset_spec(preset)
@@ -472,6 +609,13 @@ def resolve_minimax_h3_preset_settings(
     allowed_tasks = _resolve_allowed_task_types(spec, eff_pics, eff_vids, eff_auds, eff_audio_mode)
     required_tasks = _resolve_required_task_types(spec, eff_audio_mode)
 
+    min_s = max(0, int(min_sentences_per_segment or 0))
+    max_s = max(0, int(max_sentences_per_segment or 0))
+    if min_s > 0 and max_s > 0 and max_s < min_s:
+        max_s = min_s
+    parsed_cuts = _parse_detected_scene_cuts(detected_scene_cuts)
+    cut_tol = max(0.0, float(scene_cut_tolerance if scene_cut_tolerance is not None else 0.5))
+
     resolved = dict(spec)
     resolved.update({
         "declared_downstream_pictures": eff_pics,
@@ -484,6 +628,11 @@ def resolve_minimax_h3_preset_settings(
         "has_pics": eff_pics is None or eff_pics > 0,
         "has_vids": eff_vids is None or eff_vids > 0,
         "has_audios": eff_auds is None or eff_auds > 0,
+        "min_sentences_per_segment": min_s,
+        "max_sentences_per_segment": max_s,
+        "visual_sentence_array_mode": bool(min_s > 0 or max_s > 0),
+        "detected_scene_cuts": parsed_cuts,
+        "scene_cut_tolerance": cut_tol,
     })
     return resolved
 
@@ -539,6 +688,10 @@ def build_minimax_h3_response_schema(
     downstream_videos: int = -1,
     downstream_audios: int = -1,
     audio_mode: str = "preset_default",
+    min_sentences_per_segment: int = 0,
+    max_sentences_per_segment: int = 0,
+    detected_scene_cuts: Any = "",
+    scene_cut_tolerance: float = 0.5,
 ) -> dict[str, Any]:
     """Build the exact Draft-7 JSON Schema (Gemini/Qwen proven keyword subset) matching the active MiniMax H3 preset."""
     resolved = resolve_minimax_h3_preset_settings(
@@ -547,6 +700,10 @@ def build_minimax_h3_response_schema(
         downstream_videos=downstream_videos,
         downstream_audios=downstream_audios,
         audio_mode=audio_mode,
+        min_sentences_per_segment=min_sentences_per_segment,
+        max_sentences_per_segment=max_sentences_per_segment,
+        detected_scene_cuts=detected_scene_cuts,
+        scene_cut_tolerance=scene_cut_tolerance,
     )
 
     root_props: dict[str, Any] = {}
@@ -767,19 +924,29 @@ def build_minimax_h3_response_schema(
             "minimum": 0.0,
             "description": "Segment end timestamp in elapsed seconds (final segment matches requested duration)."
         },
-        "is_hard_cut": {
-            "type": "boolean",
-            "description": "True ONLY on an instantaneous hard camera cut or discontinuous scene jump after segment 1; False/omitted on continuous camera motion."
-        },
-        "shot_number": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Sequential shot index (1 on segment 1; increment only when is_hard_cut is True)."
-        },
-        "visual": {
-            "type": "string",
-            "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active camera movement, AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment—especially across hard cuts and continuation segments after an input <Video N> ends."
-        },
+    }
+    if resolved["detected_scene_cuts"] != []:
+        seg_props["is_hard_cut"] = {"type": "boolean", "description": "True ONLY when an instantaneous hard camera cut or discontinuous scene jump is completely certain after segment 1; False or omitted on continuous camera motion. Segment count is unrelated to shot count—never mark a cut merely because a new timeline segment starts."}
+        seg_props["shot_number"] = {"type": "integer", "minimum": 1, "description": "Sequential shot index (1 on segment 1; increment ONLY when is_hard_cut is True for a certain hard camera cut—multiple contiguous segments in one continuous take share the same shot_number)."}
+
+    if resolved["visual_sentence_array_mode"]:
+        visual_schema: dict[str, Any] = {
+            "type": "array",
+            "description": "Ordered list of chronological visual sentences for this segment (one complete descriptive sentence per entry) following the active preset's density, aliasing, and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active camera movement, AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment—especially across hard cuts and continuation segments after an input <Video N> ends.",
+            "items": {
+                "type": "string",
+                "description": "One complete chronological visual sentence for this segment ending with punctuation (no '[VISUAL]:' or '[Shot N]' wrappers)."
+            },
+        }
+        if resolved["min_sentences_per_segment"] > 0:
+            visual_schema["minItems"] = int(resolved["min_sentences_per_segment"])
+        if resolved["max_sentences_per_segment"] > 0:
+            visual_schema["maxItems"] = int(resolved["max_sentences_per_segment"])
+    else:
+        visual_schema = {"type": "string", "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active camera movement, AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment—especially across hard cuts and continuation segments after an input <Video N> ends."}
+
+    seg_props.update({
+        "visual": visual_schema,
         "speech_lines": {
             "type": "array",
             "description": "Optional spoken dialogue or subject-sung vocal lines in this interval. Omit or leave empty when silent.",
@@ -797,7 +964,7 @@ def build_minimax_h3_response_schema(
             "type": "string",
             "description": "Audible music cue in this interval (compiles to '[MUSIC]: ...' in the timeline). Populate whenever music is heard or requested in the timeline—do not omit merely because audio_channels.non_diegetic_music is also filled. Avoid 'diegetic'/'non-diegetic' labels; name '<Subject N>' only when physically playing. Omit only when no music is present."
         },
-    }
+    })
     root_props["timeline"] = {
         "type": "array",
         "description": "Ordered contiguous chronological segments from 00.00s to exact requested duration with zero gaps or overlaps.",
@@ -810,14 +977,14 @@ def build_minimax_h3_response_schema(
     root_req.append("timeline")
 
     # 5. audio_channels (strictly overall_soundscape + non_diegetic_music; zero invented acoustic sub-objects).
-    soundscape_desc = "Continuous English paragraph (1-4 sentences) summarizing ambient room tone, environmental sound, physical action sounds, and nonverbal human sounds. Never include '<d>' tags. Use 'N/A' only on explicit silence."
-    music_desc = "1-3 English sentences describing background score instrumentation, tempo, rhythm, and dynamics, or 'N/A' strictly when no background music exists."
+    soundscape_desc = "Continuous English paragraph summarizing ambient room tone, environmental sound, physical action sounds, and nonverbal human sounds. Never include '<d>' tags. Use 'N/A' only on explicit silence."
+    music_desc = "English description of background score instrumentation, tempo, rhythm, and dynamics, or 'N/A' strictly when no background music exists."
     if resolved["audio_mode"] == "audio_reuse":
         soundscape_desc = "Begin with '<Audio 1>' summarizing synchronized ambient room acoustics and physical action sounds across the duration."
         music_desc = "Begin with '<Audio 1>' describing the full copied music/soundtrack throughout the video (never 'N/A')."
     elif resolved["separate_audio1_override"]:
-        soundscape_desc = "1-4 sentences summarizing ambient/physical sound, OR exact literal 'Supplied by <Audio 1>.' when reference audio is supplied separately."
-        music_desc = "1-3 sentences describing background score or 'N/A', OR exact literal 'No additional music requested.' when reference audio is supplied separately."
+        soundscape_desc = "English summary of ambient/physical sound, OR exact literal 'Supplied by <Audio 1>.' when reference audio is supplied separately."
+        music_desc = "English description of background score or 'N/A', OR exact literal 'No additional music requested.' when reference audio is supplied separately."
     music_schema: dict[str, Any] = {"type": "string", "description": music_desc}
     if resolved["music_na_required"]:
         music_schema["enum"] = ["N/A"]
@@ -869,7 +1036,11 @@ def _build_minified_h3_skeleton(schema: dict[str, Any]) -> str:
         ret_ex = {"target_type": r_props["target_type"]["enum"][0], "target_id": 1, "marker": r_props["marker"]["enum"][0], "descriptor": "..."}
         skeleton["retention_analysis"] = [ret_ex] if "retention_analysis" in req else []
     music_val = "N/A" if props["audio_channels"]["properties"]["non_diegetic_music"].get("enum") == ["N/A"] else "..."
-    timeline_ex: dict[str, Any] = {"start_seconds": 0.0, "end_seconds": 2.5, "shot_number": 1, "visual": "..."}
+    seg_schema_props = props["timeline"]["items"]["properties"]
+    timeline_ex: dict[str, Any] = {"start_seconds": 0.0, "end_seconds": 2.5}
+    if "shot_number" in seg_schema_props:
+        timeline_ex["shot_number"] = 1
+    timeline_ex["visual"] = ["..."] if seg_schema_props["visual"].get("type") == "array" else "..."
     if music_val != "N/A":
         timeline_ex["music"] = "..."
     skeleton["timeline"] = [timeline_ex]
@@ -926,12 +1097,35 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
             mapping_lines.append(f"  - `retention_analysis:` (CONDITIONAL) -> leave `retention_analysis` and `standalone_media` empty (`[]`) unless the user request explicitly names downstream media tags or Variants; when active, each item uses `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
         else:
             mapping_lines.append(f"  - `retention_analysis:` -> `retention_analysis` items: `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
+    seg_schema_props = props["timeline"]["items"]["properties"]
+    visual_is_array = seg_schema_props["visual"].get("type") == "array"
+    has_shot_fields = "shot_number" in seg_schema_props
+    shot_mapping = "\"is_hard_cut\":bool(opt),\"shot_number\":int(opt)," if has_shot_fields else ""
+    visual_mapping = "\"visual\":[str]" if visual_is_array else "\"visual\":str"
     mapping_lines.extend([
-        "  - `Timeline:` -> `timeline` items: `{\"start_seconds\":num,\"end_seconds\":num,\"is_hard_cut\":bool(opt),\"shot_number\":int(opt),\"visual\":str,\"speech_lines\":[{\"speaker_alias\":str,\"delivery_before\":str(opt),\"language\":str,\"spoken_content\":str,\"post_dialogue_note\":str(opt)}](opt),\"sounds\":str(opt),\"music\":str(opt)}` (omit `[VISUAL]:`/`[Shot N]`/`[SPEECH]:`/`<d>...</d>`/`[SOUNDS]:`/`[MUSIC]:` wrappers inside string values).",
+        f"  - `Timeline:` -> `timeline` items: `{{\"start_seconds\":num,\"end_seconds\":num,{shot_mapping}{visual_mapping},\"speech_lines\":[{{\"speaker_alias\":str,\"delivery_before\":str(opt),\"language\":str,\"spoken_content\":str,\"post_dialogue_note\":str(opt)}}](opt),\"sounds\":str(opt),\"music\":str(opt)}}` (omit `[VISUAL]:`/`[Shot N]`/`[SPEECH]:`/`<d>...</d>`/`[SOUNDS]:`/`[MUSIC]:` wrappers inside string values).",
         "  - Timeline `[MUSIC]` / `[SOUNDS]` / `[SPEECH]` requests: always honor user or preset requests for timeline music, sound, or speech cues by populating `timeline[*].music`, `timeline[*].sounds`, and `timeline[*].speech_lines` (never omit `timeline[*].music` merely because `audio_channels.non_diegetic_music` is also filled).",
         "  - `overall_soundscape:` & `non_diegetic_music:` -> `audio_channels`: `{\"overall_soundscape\":str,\"non_diegetic_music\":str}`.",
-        "- Visual & environment continuity: keep full preset prose density inside every `timeline[*].visual` string (do not compress into terse summaries), explicitly describing the surrounding setting, background elements, atmosphere, and lighting in EVERY segment—especially after an input `<Video N>` ends or across cuts—so a subject `<Picture N>` background never takes over the scene.",
+        "- Visual & environment continuity: keep full preset prose density inside every `timeline[*].visual` entry (do not compress into terse summaries), explicitly describing the surrounding setting, background elements, atmosphere, and lighting in EVERY segment—especially after an input `<Video N>` ends or across cuts—so a subject `<Picture N>` background never takes over the scene.",
     ])
+    if visual_is_array:
+        min_s = int(resolved_config.get("min_sentences_per_segment") or 0)
+        max_s = int(resolved_config.get("max_sentences_per_segment") or 0)
+        if min_s > 0 and max_s > 0:
+            bound_desc = f"{min_s} to {max_s}" if min_s != max_s else f"exactly {min_s}"
+        elif min_s > 0:
+            bound_desc = f"at least {min_s}"
+        else:
+            bound_desc = f"at most {max_s}"
+        mapping_lines.append(f"- Visual sentence list: each `timeline[*].visual` array must contain {bound_desc} chronological visual sentence(s) (one complete sentence per element, with no `[VISUAL]:` or `[Shot N]` wrappers).")
+    detected_cuts = resolved_config.get("detected_scene_cuts")
+    if detected_cuts == []:
+        mapping_lines.append("- Continuous single-shot clip: zero scene cuts were detected in this clip (`[Shot 1]` only across all segments; do not invent hard cuts or `[Shot 2+]` tags).")
+    elif isinstance(detected_cuts, list) and detected_cuts:
+        cut_labels = ", ".join(f"{float(c):.2f}s" for c in detected_cuts)
+        mapping_lines.append(f"- Detected scene-cut timestamps: align segment boundaries and hard-cut transitions (`is_hard_cut: true` + incremented `shot_number`) near [{cut_labels}], and keep all other segment transitions continuous (`is_hard_cut: false`).")
+    else:
+        mapping_lines.append("- Shot-cut discipline: segment count is unrelated to shot count; leave `is_hard_cut` false/omitted and do not increment `shot_number` unless an instantaneous hard camera cut is completely certain.")
 
     bounds_notes: list[str] = []
     pics = resolved_config["declared_downstream_pictures"]
@@ -1554,7 +1748,7 @@ def compile_h3_json_to_prompt_state(
             end_val = start_val + fallback_dur
         prev_end = end_val
 
-        visual_raw = _H3_LEADING_CHANNEL_RE.sub("", str(seg.get("visual") or "").strip()).strip()
+        visual_raw = _normalize_h3_visual_field(seg.get("visual"))
         inline_shot = _H3_LEADING_SHOT_RE.match(visual_raw)
         if inline_shot:
             visual_text = visual_raw[inline_shot.end():].strip()
@@ -1633,6 +1827,14 @@ def compile_h3_json_to_prompt_state(
             },
         })
 
+    scene_cut_warnings: list[str] = []
+    scene_cut_log_summary = ""
+    if config and config.get("detected_scene_cuts") is not None:
+        raw_cfg_cuts = _parse_detected_scene_cuts(config.get("detected_scene_cuts"))
+        if raw_cfg_cuts is not None:
+            cut_tol = max(0.0, float(config.get("scene_cut_tolerance", 0.5) if config.get("scene_cut_tolerance") is not None else 0.5))
+            scene_cut_warnings, scene_cut_log_summary = _apply_detected_scene_cuts_to_segments(segments, raw_cfg_cuts, cut_tol, precision)
+
     # Tag bound verification (honors flexible None bounds while rejecting <= 0 or > explicit max).
     if config and policy != "ignore":
         probe_texts = [d.get("raw", "") for d in definitions] + [summary_caption] + retention_lines + [overall_soundscape, non_diegetic_music]
@@ -1705,4 +1907,23 @@ def compile_h3_json_to_prompt_state(
 
     validation_cfg = dict(config) if config else {"envelope": envelope}
     report = validate_compiled_h3_prompt(compiled_prompt, validation_cfg)
+    if scene_cut_warnings:
+        report["warnings"].extend(scene_cut_warnings)
+    final_shots = max((int(seg.get("shot", 1)) for seg in segments), default=1)
+    total_dur = float(segments[-1]["end"]) if segments else 0.0
+    cut_part = f" | scene_cuts={scene_cut_log_summary}" if scene_cut_log_summary else ""
+    logging.info(
+        "[UC_MiniMaxH3JSONToPrompt] preset=%s (%s) | segments=%d (%.2fs) | shots=%d%s | valid=%s (errors=%d, warnings=%d)",
+        report["base_preset"],
+        report["envelope"],
+        len(segments),
+        total_dur,
+        final_shots,
+        cut_part,
+        report["valid"],
+        len(report["errors"]),
+        len(report["warnings"]),
+    )
+    if report["errors"] or report["warnings"]:
+        logging.warning("[UC_MiniMaxH3JSONToPrompt] Diagnostics | errors=%s | warnings=%s", report["errors"], report["warnings"])
     return compiled_prompt, prompt_state_str, json.dumps(report, ensure_ascii=False)

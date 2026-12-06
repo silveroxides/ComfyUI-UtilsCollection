@@ -332,6 +332,9 @@ def test_node_schema():
     assert seg_schema.outputs[8].is_output_list is True
     assert seg_schema.outputs[9].id == "durations"
     assert seg_schema.outputs[9].is_output_list is True
+    assert seg_schema.outputs[10].id == "scene_cuts_list"
+    assert seg_schema.outputs[10].is_output_list is True
+    assert seg_schema.outputs[10].tooltip
 
     # Test split_h3_video_components_into_segments with megapixels=0.0 preserves resolution
     import types
@@ -344,9 +347,10 @@ def test_node_schema():
     assert out_w == 120
     assert out_h == 60
 
-    # Test UC_H3RefVideoSegments.execute returns durations list and UI range preview
+    # Test UC_H3RefVideoSegments.execute returns durations list, scene_cuts_list, and UI range preview
     seg_out = UC_H3RefVideoSegments.execute(vid, megapixels=0.0, segment_count=1, enable_whisper=False)
-    assert len(seg_out.args) == 10
+    assert len(seg_out.args) == 11
+    assert seg_out.args[10] == ["[]"]
     assert seg_out.ui == {"h3_reference_range": [{"start_frame": 0, "source_end_frame": 23, "length": 39, "padded_frames": 15, "source_seconds": 1.0, "segment_count": 1, "width": 120, "height": 60}]}
     assert UC_H3RefVideoSegments.IS_CHANGED(vid, overlap_duration="0.92s (22 frames)") != UC_H3RefVideoSegments.IS_CHANGED(vid, overlap_duration="0.21s (5 frames)")
     durations = seg_out.args[9]
@@ -413,6 +417,24 @@ def test_node_schema():
     _, _, _, _, l_4f, _, _, _, trail_4f = split_h3_video_components_into_segments(vid_345, megapixels=0.0, segment_count=2, overlap_frames=5, enable_whisper=False, return_trim_metadata=True, scene_cut_snap="±4 frames (0.17s)")
     assert l_4f == [158, 192]
     assert trail_4f == [0, 0]
+
+    # Verify scene_cuts_list reports real cut timestamps aligned to video_list (and rejects single-frame flashes)
+    cut_seg_out = UC_H3RefVideoSegments.execute(vid_345, megapixels=0.0, segment_count=2, overlap_duration="0.21s (5 frames)", enable_whisper=False)
+    assert cut_seg_out.args[10] == [f"[{round(154 / 24.0, 3)}]", "[]"]
+
+    # Verify scene_cut_min_gap_seconds defaults to 0.71s (17 H3 frames), collapses close-gap detections to the strongest peak, and drops edge micro-shots
+    frames_close = torch.zeros(72, 32, 32, 3)
+    frames_close[:6, :, :, 2] = 0.60  # edge micro-shot at f6 (< 17 frames from start)
+    frames_close[6:24, :, :, 0] = 0.25  # red-tinted scene A
+    frames_close[24:30, :, :, 1] = 0.45  # brief mid-strength green transition at f24 (6 frames = 0.25s)
+    frames_close[30:, :, :, 2] = 0.95  # strong bright blue scene B at f30
+    frames_close[30:, :16, :, 0] = 0.90
+    vid_close = types.SimpleNamespace(get_components=lambda: types.SimpleNamespace(images=frames_close, frame_rate=24, audio=None))
+    raw_gap_out = UC_H3RefVideoSegments.execute(vid_close, megapixels=0.0, segment_count=1, enable_whisper=False, scene_cut_min_gap_seconds=0.0)
+    nms_gap_out = UC_H3RefVideoSegments.execute(vid_close, megapixels=0.0, segment_count=1, enable_whisper=False)
+    assert raw_gap_out.args[10] == ["[0.25,1.0,1.25]"]
+    assert nms_gap_out.args[10] == ["[1.25]"]
+    assert UC_H3RefVideoSegments.IS_CHANGED(vid_close, scene_cut_min_gap_seconds=0.0) != UC_H3RefVideoSegments.IS_CHANGED(vid_close, scene_cut_min_gap_seconds=0.71)
 
 
 def test_dmad_scheduler_exact_values():
