@@ -1356,7 +1356,20 @@ def test_minimax_h3_media_config_schema_and_payload():
     assert inputs["video_fps"].default == 2
     assert inputs["video_fps"].min == 1
     assert inputs["video_fps"].max == 24
-    assert [value.id for value in schema.inputs][-5:] == ["video_fps", "video_latent_mode", "refine_steps", "temporal_density", "temporal_fusion_method"]
+    assert [value.id for value in schema.inputs][-8:] == [
+        "video_fps",
+        "video_latent_mode",
+        "refine_steps",
+        "temporal_density",
+        "temporal_fusion_method",
+        "ref_token_pruning",
+        "prune_drop_rate",
+        "prune_vlm_tokens",
+    ]
+    assert inputs["ref_token_pruning"].default == "off"
+    assert inputs["ref_token_pruning"].optional is True
+    assert inputs["prune_drop_rate"].default == 70
+    assert inputs["prune_vlm_tokens"].default is True
     assert inputs["video_latent_mode"].default == "full video"
     assert inputs["video_latent_mode"].options == ["full video", "pooled", "refined", "off"]
     assert "video_latent_keyframes" not in inputs

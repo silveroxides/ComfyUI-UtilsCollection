@@ -424,6 +424,14 @@ def slice_chunk_ref_videos(cond: Any, v0: int, v1: int, a0: int, a1: int, total_
                         if updated.get("ref_audio_t") and updated.get("audio_latent") is not None:
                             sliced_aud = updated["audio_latent"][..., a0:a1]
                             updated.update(audio_latent=sliced_aud if sliced_aud.shape[-1] else None, ref_audio_t=sliced_aud.shape[-1])
+                        info = updated.get("uc_ref_prune")
+                        if isinstance(info, dict):
+                            keep = info.get("keep")
+                            if torch.is_tensor(keep) and keep.ndim == 3 and keep.shape[0] == total_v:
+                                sliced_keep = keep[v0:v1].clone()
+                                if sliced_keep.numel() > 0 and not sliced_keep.any():
+                                    sliced_keep.view(-1)[0] = True
+                                updated["uc_ref_prune"] = {**info, "keep": sliced_keep}
                         new_refs.append(updated)
                     else:
                         new_refs.append(blk)

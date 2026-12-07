@@ -133,7 +133,9 @@ def test_strip_stale_keyframes():
     assert stripped[0][1]["keep_me"] == "yes"
     assert stripped[1][1]["other"] == 123
 
-    # Full-length video_audio ref slices to chunk bounds; short image ref stays intact
+    # Full-length video_audio ref slices to chunk bounds (including uc_ref_prune keep mask); short image ref stays intact
+    keep_mask = torch.zeros(12, 2, 2, dtype=torch.bool)
+    keep_mask[6, 1, 0] = True
     ref_cond = [[torch.zeros([1, 10, 64]), {
         "minimax_refs": [
             {
@@ -141,7 +143,10 @@ def test_strip_stale_keyframes():
                 "latent": torch.randn(1, 4, 12, 2, 2),
                 "latent_t": 12,
                 "audio_latent": torch.randn(1, 2, 2, 24),
-                "ref_audio_t": 24
+                "ref_audio_t": 24,
+                "uc_ref_prune": {
+                    "keep": keep_mask
+                },
             },
             {
                 "kind": "image",
@@ -153,8 +158,11 @@ def test_strip_stale_keyframes():
     sliced = slice_chunk_ref_videos(ref_cond, 5, 12, 10, 24, 12)
     assert sliced[0][1]["minimax_refs"][0]["latent_t"] == 7
     assert sliced[0][1]["minimax_refs"][0]["ref_audio_t"] == 14
+    assert sliced[0][1]["minimax_refs"][0]["uc_ref_prune"]["keep"].shape == (7, 2, 2)
+    assert torch.equal(sliced[0][1]["minimax_refs"][0]["uc_ref_prune"]["keep"], keep_mask[5:12])
     assert sliced[0][1]["minimax_refs"][1]["latent_t"] == 2
     assert ref_cond[0][1]["minimax_refs"][0]["latent_t"] == 12
+    assert ref_cond[0][1]["minimax_refs"][0]["uc_ref_prune"]["keep"].shape == (12, 2, 2)
 
 
 def test_start_sampling_loop_mock():

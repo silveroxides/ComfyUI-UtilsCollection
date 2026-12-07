@@ -4625,6 +4625,25 @@ def _slice_window_tensor(window: Any, tensor: torch.Tensor) -> torch.Tensor:
     return tensor.index_select(window.dim, torch.tensor(idxs, device=tensor.device, dtype=torch.long))
 
 
+def _slice_ref_prune_mask_for_window(blk: dict[str, Any], window: Any) -> bool:
+    """Slice a 3D [T_full, H_tok, W_tok] reference token keep mask to match a temporally sliced context window."""
+    info = blk.get("uc_ref_prune")
+    if not isinstance(info, dict):
+        return False
+    keep = info.get("keep")
+    if not (torch.is_tensor(keep) and keep.ndim == 3 and keep.shape[0] == window.total_frames and len(window.index_list) < window.total_frames):
+        return False
+    idxs = window.index_list
+    if idxs and idxs[-1] - idxs[0] + 1 == len(idxs) and idxs == list(range(idxs[0], idxs[-1] + 1)):
+        sliced_keep = keep.narrow(0, idxs[0], len(idxs)).clone()
+    else:
+        sliced_keep = keep.index_select(0, torch.tensor(idxs, dtype=torch.long, device=keep.device)).clone()
+    if not sliced_keep.any():
+        sliced_keep.view(-1)[0] = True
+    blk["uc_ref_prune"] = {**info, "keep": sliced_keep}
+    return True
+
+
 def _slice_h3_ref_videos_for_window(payload: dict[str, Any], window: Any, model: Any) -> dict[str, Any] | None:
     refs_in = payload.get("refs")
     if not refs_in or len(window.index_list) >= window.total_frames:
@@ -4649,6 +4668,7 @@ def _slice_h3_ref_videos_for_window(payload: dict[str, Any], window: Any, model:
                     a1 = round((window.index_list[-1] + 1) * total_a / window.total_frames)
                     sliced_audio = updated["audio_latent"][..., a0:a1]
                     updated.update(audio_latent=sliced_audio if sliced_audio.shape[-1] else None, ref_audio_t=sliced_audio.shape[-1])
+            _slice_ref_prune_mask_for_window(updated, window)
             refs_out.append(updated)
         else:
             refs_out.append(blk)
@@ -4812,6 +4832,17 @@ def _build_h3_context_handler(
                 sliced_payload = _slice_h3_ref_videos_for_window(payload_cond.cond, window, model_ref)
                 if sliced_payload is not None:
                     model_conds["minimax_payload"] = payload_cond._copy_with(sliced_payload)
+                elif len(window.index_list) < window.total_frames:
+                    # Core 6905872e3 may have already sliced the video latent while leaving a 3D prune mask unsliced
+                    refs_cur = payload_cond.cond.get("refs") or []
+                    if any(isinstance(r.get("uc_ref_prune"), dict) and torch.is_tensor(r["uc_ref_prune"].get("keep")) and r["uc_ref_prune"]["keep"].ndim == 3 and r["uc_ref_prune"]["keep"].shape[0] == window.total_frames for r in refs_cur):
+                        updated_refs = []
+                        for r in refs_cur:
+                            r_copy = dict(r)
+                            _slice_ref_prune_mask_for_window(r_copy, window)
+                            updated_refs.append(r_copy)
+                        patched_payload = dict(payload_cond.cond, refs=updated_refs)
+                        model_conds["minimax_payload"] = payload_cond._copy_with(patched_payload)
             return resized
 
         def sample_sequential(self, executor, guider, sigmas, extra_args, callback, noise, latent_image=None, denoise_mask=None, disable_pbar=False):
@@ -5251,4 +5282,584 @@ def patch_minimax_h3_spatial_tiles(model: Any, tile_width: int = 768, tile_heigh
     wrapper_type = comfy.patcher_extension.WrappersMP.CALC_COND_BATCH
     patched.remove_wrappers_with_key(wrapper_type, MINIMAX_H3_SPATIAL_TILE_WRAPPER_KEY)
     patched.add_wrapper_with_key(wrapper_type, MINIMAX_H3_SPATIAL_TILE_WRAPPER_KEY, _spatial_tile_calc_cond_batch)
+    return patched
+
+
+MINIMAX_H3_REF_PRUNE_WRAPPER_KEY = "uc_minimax_h3_ref_token_prune"
+_H3_REF_LORA_QKV = (("attn.to_q", "q_up"), ("attn.to_k", "k_up"), ("attn.to_v", "v_up"))
+_H3_REF_LORA_DIFFUSERS_PAIRS = {
+    "attn.to_out.0": ("out_down", "out_up"),
+    "ff.net.0.proj": ("fc1_down", "fc1_up"),
+    "ff.net.2": ("fc2_down", "fc2_up"),
+}
+_H3_REF_LORA_COMFY_PAIRS = {
+    "attn.qkv_proj": ("qkv_full_down", "qkv_full_up"),
+    "attn.out_proj": ("out_down", "out_up"),
+    "mlp.fc1": ("fc1_down", "fc1_up"),
+    "mlp.fc2": ("fc2_down", "fc2_up"),
+}
+_H3_REF_LORA_FACTOR_RE = re.compile(r"^(?:base_model\.model\.)?(?:transformer\.|diffusion_model\.)?(?:transformer_blocks|blocks)\.(?P<block>\d+)\.(?P<tail>.+?)\.(?:lora_(?P<ab>[AB])|lora[._](?P<word>down|up))(?:\.default)?(?:\.weight)?$")
+_H3_REF_LORA_ALPHA_RE = re.compile(r"^(?:base_model\.model\.)?(?:transformer\.|diffusion_model\.)?(?:transformer_blocks|blocks)\.(?P<block>\d+)\.(?P<tail>.+?)\.alpha$")
+
+
+def _supports_preferred_attention() -> bool:
+    try:
+        return "preferred_attention" in inspect.signature(comfy.ldm.modules.attention.optimized_attention).parameters
+    except (AttributeError, TypeError, ValueError):
+        return hasattr(comfy.ldm.modules.attention, "ComfyAttention")
+
+
+_H3_SUPPORTS_PREFERRED_ATTN = _supports_preferred_attention()
+
+
+class MiniMaxH3RefRowLoRA(torch.nn.Module):
+    """Reference-row-only LoRA for MiniMax H3 DiT blocks using ComfyUI cast-aware linear layers."""
+
+    def __init__(self, shapes: list[dict[str, tuple[int, int]]], meta: list[dict[str, Any]], dtype: torch.dtype = torch.bfloat16) -> None:
+        super().__init__()
+        import comfy.ops
+
+        ops = comfy.ops.manual_cast
+        self.blocks = torch.nn.ModuleList()
+        for layer_shapes in shapes:
+            mod = torch.nn.ModuleDict()
+            for name, (out_f, in_f) in layer_shapes.items():
+                mod[name] = ops.Linear(in_f, out_f, bias=False, device="meta", dtype=dtype)
+            self.blocks.append(mod)
+        self.meta = meta
+        self.train(False)
+
+    def bytes(self) -> int:
+        return sum(p.numel() * p.element_size() for p in self.parameters())
+
+
+def _resolve_h3_ref_lora_scale(meta_alpha: float | None, layer_alpha: torch.Tensor | None, rank: int, strength: float) -> float:
+    if layer_alpha is not None and torch.is_tensor(layer_alpha) and layer_alpha.numel() > 0:
+        alpha = float(layer_alpha.detach().float().flatten()[0].item())
+    elif meta_alpha is not None and meta_alpha > 0.0:
+        alpha = meta_alpha
+    else:
+        alpha = float(rank)
+    return (alpha / max(1, int(rank))) * float(strength)
+
+
+def load_minimax_h3_ref_row_lora(
+    path: str,
+    strength: float,
+    num_blocks: int,
+    load_device: Any = None,
+    offload_device: Any = None,
+) -> tuple[MiniMaxH3RefRowLoRA, Any, dict[str, str]]:
+    """Stream a Diffusers or ComfyUI MiniMax H3 LoRA via UnifiedEfficientLoader into a ref-row-only ModelPatcher."""
+    from unifiedefficientloader import MemoryEfficientSafeOpen
+
+    handler = MemoryEfficientSafeOpen(path, low_memory=True)
+    try:
+        file_meta = {str(k): str(v) for k, v in (handler.metadata() or {}).items()}
+        raw_alpha = file_meta.get("lora_alpha")
+        meta_alpha = float(raw_alpha) if raw_alpha not in (None, "", "0", "0.0") else None
+
+        by_block: dict[int, dict[str, dict[str, str]]] = {}
+        alphas_by_block: dict[int, dict[str, str]] = {}
+        for key in handler.keys():
+            m = _H3_REF_LORA_FACTOR_RE.fullmatch(key)
+            if m:
+                blk_idx = int(m.group("block"))
+                if 0 <= blk_idx < num_blocks:
+                    tail = m.group("tail")
+                    factor = m.group("ab") or ("A" if m.group("word") == "down" else "B")
+                    by_block.setdefault(blk_idx, {}).setdefault(tail, {})[factor] = key
+                continue
+            am = _H3_REF_LORA_ALPHA_RE.fullmatch(key)
+            if am:
+                blk_idx = int(am.group("block"))
+                if 0 <= blk_idx < num_blocks:
+                    alphas_by_block.setdefault(blk_idx, {})[am.group("tail")] = key
+
+        if not by_block:
+            raise ValueError(f"LoRA '{os.path.basename(path)}' contains no compatible MiniMax H3 block keys.")
+
+        shapes: list[dict[str, tuple[int, int]]] = []
+        meta: list[dict[str, Any]] = []
+        sd: dict[str, torch.Tensor] = {}
+
+        for blk_idx in range(num_blocks):
+            blk_tails = by_block.get(blk_idx, {})
+            blk_alphas = alphas_by_block.get(blk_idx, {})
+            if not blk_tails:
+                shapes.append({})
+                meta.append({})
+                continue
+
+            needed_keys: list[str] = []
+            for tail, pair in blk_tails.items():
+                if "A" in pair and "B" in pair:
+                    needed_keys.append(pair["A"])
+                    needed_keys.append(pair["B"])
+                    if tail in blk_alphas:
+                        needed_keys.append(blk_alphas[tail])
+
+            loaded: dict[str, torch.Tensor] = {}
+            if needed_keys:
+                stream = handler.async_stream(needed_keys, batch_size=1, prefetch_batches=1, pin_memory=False)
+                try:
+                    for batch in stream:
+                        for k, tensor in batch:
+                            try:
+                                loaded[k] = tensor.to(dtype=torch.bfloat16).cpu().contiguous() if tensor.ndim == 2 else tensor.detach().cpu()
+                            finally:
+                                handler.mark_processed(k)
+                finally:
+                    stream.close()
+
+            w: dict[str, torch.Tensor] = {}
+            m_blk: dict[str, Any] = {}
+
+            def _get_pair(t_name: str) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+                pair = blk_tails.get(t_name)
+                if not pair or "A" not in pair or "B" not in pair:
+                    return None, None, None
+                a_t = loaded.get(pair["A"])
+                b_t = loaded.get(pair["B"])
+                alp_t = loaded.get(blk_alphas[t_name]) if t_name in blk_alphas else None
+                return a_t, b_t, alp_t
+
+            # Diffusers split Q/K/V LoRA
+            qkv_present = []
+            for slice_idx, (t_name, up_name) in enumerate(_H3_REF_LORA_QKV):
+                a_t, b_t, alp_t = _get_pair(t_name)
+                if a_t is not None and b_t is not None:
+                    qkv_present.append((slice_idx, up_name, a_t, b_t, alp_t))
+            if qkv_present:
+                w["qkv_down"] = torch.cat([a_t for _, _, a_t, _, _ in qkv_present], dim=0).contiguous()
+                m_blk["qkv"] = []
+                for slice_idx, up_name, a_t, b_t, alp_t in qkv_present:
+                    w[up_name] = b_t
+                    rank = int(a_t.shape[0])
+                    m_blk["qkv"].append((slice_idx, up_name, _resolve_h3_ref_lora_scale(meta_alpha, alp_t, rank, strength), rank))
+
+            # Diffusers direct pairs (with SwiGLU [value; gate] -> ComfyUI [gate; value] swap on ff.net.0.proj)
+            for t_name, (down_name, up_name) in _H3_REF_LORA_DIFFUSERS_PAIRS.items():
+                a_t, b_t, alp_t = _get_pair(t_name)
+                if a_t is None or b_t is None:
+                    continue
+                if t_name == "ff.net.0.proj":
+                    half = b_t.shape[0] // 2
+                    b_t = torch.cat([b_t[half:], b_t[:half]], dim=0).contiguous()
+                w[down_name] = a_t
+                w[up_name] = b_t
+                m_blk[down_name] = _resolve_h3_ref_lora_scale(meta_alpha, alp_t, int(a_t.shape[0]), strength)
+
+            # ComfyUI native pairs (when a pre-converted LoRA is provided): match comfy/lora.py by using per-layer .alpha only, never Diffusers header lora_alpha against block-diagonal fused QKV rank.
+            for t_name, (down_name, up_name) in _H3_REF_LORA_COMFY_PAIRS.items():
+                if down_name in w or (down_name == "qkv_full_down" and "qkv" in m_blk):
+                    continue
+                a_t, b_t, alp_t = _get_pair(t_name)
+                if a_t is None or b_t is None:
+                    continue
+                w[down_name] = a_t
+                w[up_name] = b_t
+                m_blk[down_name] = _resolve_h3_ref_lora_scale(None, alp_t, int(a_t.shape[0]), strength)
+
+            shapes.append({k: (int(v.shape[0]), int(v.shape[1])) for k, v in w.items()})
+            meta.append(m_blk)
+            for k, v in w.items():
+                sd[f"blocks.{blk_idx}.{k}.weight"] = v
+            loaded.clear()
+    finally:
+        handler.close()
+
+    module = MiniMaxH3RefRowLoRA(shapes, meta)
+    module.load_state_dict(sd, assign=True)
+    sd.clear()
+    resolved_load_device = load_device if load_device is not None else comfy.model_management.get_torch_device()
+    resolved_offload_device = offload_device if offload_device is not None else comfy.model_management.unet_offload_device()
+    module.device = resolved_offload_device
+    patcher_cls = getattr(comfy.model_patcher, "CoreModelPatcher", comfy.model_patcher.ModelPatcher)
+    patcher = patcher_cls(
+        module,
+        load_device=resolved_load_device,
+        offload_device=resolved_offload_device,
+    )
+    return module, patcher, file_meta
+
+
+def _h3_ref_row_spans(layout: Any) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for a, b, kind in layout.segments:
+        if kind != "ref_img" or b <= a:
+            continue
+        if spans and spans[-1][1] == a:
+            spans[-1] = (spans[-1][0], b)
+        else:
+            spans.append((a, b))
+    return spans
+
+
+def _h3_ref_lora_apply(x: torch.Tensor, down: torch.nn.Module, up: torch.nn.Module, scale: float) -> torch.Tensor:
+    return up(down(x)).mul_(scale)
+
+
+def _h3_ref_row_attention(attn: Any, x: torch.Tensor, rope_freqs: torch.Tensor | None, transformer_options: dict[str, Any], spans: list[tuple[int, int]], lw: Any, lm: dict[str, Any]) -> torch.Tensor:
+    import comfy.quant_ops
+
+    s = x.shape[0]
+    inner = attn.heads * attn.head_dim
+    qkv = attn.qkv_proj(x)
+    if "qkv" in lm:
+        for a, b in spans:
+            d = lw["qkv_down"](x[a:b])
+            off = 0
+            for slice_idx, up_name, scale, rank in lm["qkv"]:
+                qkv[a:b, slice_idx * inner:(slice_idx + 1) * inner] += lw[up_name](d[:, off:off + rank]).mul_(scale)
+                off += rank
+    elif "qkv_full_down" in lm:
+        for a, b in spans:
+            qkv[a:b] += _h3_ref_lora_apply(x[a:b], lw["qkv_full_down"], lw["qkv_full_up"], lm["qkv_full_down"])
+
+    q, k, v = qkv.split(inner, dim=-1)
+    v = v.view(s, attn.heads, attn.head_dim)
+    if rope_freqs is not None:
+        q = q.view(1, s, attn.heads, attn.head_dim)
+        k = k.view(1, s, attn.heads, attn.head_dim)
+        qw = comfy.model_management.cast_to(attn.q_norm.weight, device=x.device)
+        kw = comfy.model_management.cast_to(attn.k_norm.weight, device=x.device)
+        rot = rope_freqs.shape[-3] * 2
+        comfy.quant_ops.ck.rms_rope_split_half_(q, k, rope_freqs, qw, kw, epsilon=attn.q_norm.eps, rot_dim=rot)
+        q, k = q[0], k[0]
+    else:
+        q = attn.q_norm(q.view(s, attn.heads, attn.head_dim))
+        k = attn.k_norm(k.view(s, attn.heads, attn.head_dim))
+
+    q = comfy.ldm.modules.attention.AttentionTensorContainer(q.transpose(0, 1).unsqueeze(0))
+    k = comfy.ldm.modules.attention.AttentionTensorContainer(k.transpose(0, 1).unsqueeze(0))
+    v = comfy.ldm.modules.attention.AttentionTensorContainer(v.transpose(0, 1).unsqueeze(0))
+    extra: dict[str, Any] = {}
+    if _H3_SUPPORTS_PREFERRED_ATTN:
+        extra["preferred_attention"] = getattr(attn, "comfy_attention", None)
+    o = comfy.ldm.modules.attention.optimized_attention(q, k, v, attn.heads, mask=None, skip_reshape=True, transformer_options=transformer_options, **extra).squeeze(0)
+    out = attn.out_proj(o)
+    if "out_down" in lm:
+        for a, b in spans:
+            out[a:b] += _h3_ref_lora_apply(o[a:b], lw["out_down"], lw["out_up"], lm["out_down"])
+    return out
+
+
+def _h3_ref_row_mlp(mlp: Any, h: torch.Tensor, spans: list[tuple[int, int]], lw: Any, lm: dict[str, Any]) -> torch.Tensor:
+    import comfy.ops
+
+    h1 = mlp.fc1(h)
+    if "fc1_down" in lm:
+        for a, b in spans:
+            h1[a:b] += _h3_ref_lora_apply(h[a:b], lw["fc1_down"], lw["fc1_up"], lm["fc1_down"])
+    acts = []
+    if "fc2_down" in lm:
+        for a, b in spans:
+            gate, value = h1[a:b].chunk(2, dim=-1)
+            acts.append(F.silu(gate).mul_(value))
+    out = comfy.ops.linear_input_act(mlp.fc2, h1, "swiglu")
+    if acts:
+        for (a, b), act in zip(spans, acts):
+            out[a:b] += _h3_ref_lora_apply(act, lw["fc2_down"], lw["fc2_up"], lm["fc2_down"])
+    return out
+
+
+class _MiniMaxH3RefRowBlockPatch:
+    """Reversible double_block replacement applying ref-row-only LoRA to ref_img segments."""
+
+    def __init__(self, lora: MiniMaxH3RefRowLoRA, patcher: Any, index: int, expose_model: bool = False, prev_patch: Any = None) -> None:
+        self.lora = lora
+        self.patcher = patcher
+        self.index = index
+        self.expose_model = bool(expose_model)
+        self.prev_patch = prev_patch
+
+    def models(self) -> list[Any]:
+        return [self.patcher] if self.expose_model else []
+
+    def to(self, device_or_dtype: Any) -> _MiniMaxH3RefRowBlockPatch:
+        return self
+
+    def _run_ref_block(self, args: dict[str, Any], extra: dict[str, Any]) -> dict[str, torch.Tensor]:
+        x = args["img"]
+        layout = args["layout"]
+        spans = _h3_ref_row_spans(layout)
+        lm = self.lora.meta[self.index] if spans else {}
+        if not lm:
+            return extra["original_block"](args)
+        lw = self.lora.blocks[self.index]
+        to = args["transformer_options"]
+        block = extra.get("block") or to["uc_h3_ref_prune_blocks"][self.index]
+        t_emb, mod_segments, rope_freqs = args["t_emb"], args["mod_segments"], args["rope_freqs"]
+        shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = block.adaln_proj(t_emb)
+        h = minimax_model._mod_scale_shift(block.norm1(x), shift_msa, scale_msa, mod_segments)
+        custom_attn = args.get("attention")
+        if custom_attn is not None:
+            attn_out = custom_attn(h, rope_freqs=rope_freqs, transformer_options=to)
+        else:
+            attn_out = _h3_ref_row_attention(block.attn, h, rope_freqs, to, spans, lw, lm)
+        x = minimax_model._mod_gate(x, gate_msa, attn_out, mod_segments)
+        h = minimax_model._mod_scale_shift(block.norm2(x), shift_mlp, scale_mlp, mod_segments)
+        return {"img": minimax_model._mod_gate(x, gate_mlp, _h3_ref_row_mlp(block.mlp, h, spans, lw, lm), mod_segments)}
+
+    def __call__(self, args: dict[str, Any], extra: dict[str, Any]) -> dict[str, torch.Tensor]:
+        if self.prev_patch is not None:
+            return self.prev_patch(args, {**extra, "original_block": lambda inner_args: self._run_ref_block(inner_args, extra)})
+        return self._run_ref_block(args, extra)
+
+
+class _PrunedPackedLayout:
+    """PackedLayout-compatible view containing only kept tokens at their original 3D RoPE coordinates."""
+
+
+def _extract_h3_ref_prune_info(payload: dict[str, Any]) -> tuple[torch.Tensor | None, list[torch.Tensor | None]] | None:
+    refs = payload.get("refs") or []
+    visual_refs = [r for r in refs if r.get("kind") in ("image", "video", "video_audio")]
+    if not visual_refs:
+        return None
+    infos = [r.get("uc_ref_prune") for r in visual_refs]
+    if all(i is None for i in infos):
+        return None
+    text_rows = next((i.get("text_rows") for i in infos if isinstance(i, dict) and i.get("text_rows") is not None), None)
+    keeps = [None if not isinstance(i, dict) else i.get("keep") for i in infos]
+    return text_rows, keeps
+
+
+def build_pruned_minimax_h3_layout(
+    text_len_kept: int,
+    latent_t: int,
+    lat_h: int,
+    lat_w: int,
+    audio_t: int,
+    keyframes: Any,
+    refs: Any,
+    text_rows: torch.Tensor | None,
+    ref_keeps: list[torch.Tensor | None],
+) -> _PrunedPackedLayout:
+    """Build a pruned MiniMax H3 PackedLayout retaining original 3D RoPE coordinates for all kept tokens."""
+    full_text = text_len_kept if text_rows is None else int(text_rows.numel())
+    full = minimax_model.PackedLayout(full_text, latent_t, lat_h, lat_w, audio_t, keyframes=keyframes, refs=refs)
+    keep = torch.ones(full.seq_len, dtype=torch.bool)
+    segments: list[tuple[str, int]] = []
+    ref_i = 0
+    for a, b, kind in full.segments:
+        if kind == "text" and text_rows is not None:
+            tr = text_rows.to(torch.bool).reshape(-1)
+            if tr.numel() != b - a:
+                raise ValueError(f"Pruned text row mask length {tr.numel()} does not match full text segment length {b - a}.")
+            keep[a:b] = tr
+        elif kind == "ref_img":
+            k = ref_keeps[ref_i] if ref_i < len(ref_keeps) else None
+            ref_i += 1
+            if k is not None:
+                flat_k = k.to(torch.bool).reshape(-1)
+                if flat_k.numel() != b - a:
+                    raise ValueError(f"Reference keep mask has {flat_k.numel()} tokens for a reference segment of {b - a} tokens.")
+                keep[a:b] = flat_k
+        segments.append((kind, int(keep[a:b].sum().item())))
+
+    lay = _PrunedPackedLayout()
+    lay.seq_len = int(keep.sum().item())
+    lay.position_ids = full.position_ids[keep]
+    img_keep = keep[full.img_pos]
+    aud_keep = keep[full.audio_pos]
+    new_index = torch.cumsum(keep.long(), dim=0) - 1
+    lay.img_pos = new_index[full.img_pos[img_keep]]
+    lay.img_update = full.img_update[img_keep]
+    lay.audio_pos = new_index[full.audio_pos[aud_keep]]
+    lay.audio_update = full.audio_update[aud_keep]
+    lay.signature = (text_len_kept, latent_t, lat_h, lat_w, audio_t)
+    off = 0
+    seg_abs: list[tuple[int, int, str]] = []
+    for kind, n in segments:
+        seg_abs.append((off, off + n, kind))
+        off += n
+    lay.segments = seg_abs
+    lay.full_seq_len = full.seq_len
+    lay.cond_keep = img_keep[~full.img_update]
+    return lay
+
+
+class _MiniMaxH3RefLoraBlocksWrapper:
+    """Expose MiniMax H3 transformer blocks to chained ref-row double_block patches."""
+
+    def __call__(self, executor, x, timestep, context, transformer_options, **kwargs):
+        options = dict(transformer_options or {})
+        options["uc_h3_ref_prune_blocks"] = executor.class_obj.blocks
+        return executor(x, timestep, context, options, **kwargs)
+
+
+def is_minimax_h3_ref_row_lora(path: str, num_blocks: int) -> bool:
+    """Zero-allocation safetensors header check detecting MiniMax H3 reference-row-only LoRAs."""
+    if not path or not str(path).lower().endswith(".safetensors") or int(num_blocks) <= 0:
+        return False
+    from unifiedefficientloader import MemoryEfficientSafeOpen
+
+    try:
+        handler = MemoryEfficientSafeOpen(path, low_memory=True)
+    except Exception:
+        return False
+    try:
+        file_meta = handler.metadata() or {}
+        has_h3_block = False
+        last_block = int(num_blocks) - 1
+        last_qkv: set[str] = set()
+        for key in handler.keys():
+            m = _H3_REF_LORA_FACTOR_RE.fullmatch(key)
+            if not m:
+                continue
+            blk_idx = int(m.group("block"))
+            if 0 <= blk_idx < num_blocks:
+                has_h3_block = True
+                if blk_idx == last_block:
+                    tail = m.group("tail")
+                    if tail in ("attn.to_q", "attn.to_k", "attn.to_v"):
+                        last_qkv.add(tail)
+        if not has_h3_block:
+            return False
+        if "gazer" in file_meta or "vlm_drop" in file_meta:
+            return True
+        # Final block having K/V without Q is a distinctive signature of reference-row-only MiniMax H3 LoRAs.
+        return ("attn.to_k" in last_qkv and "attn.to_v" in last_qkv and "attn.to_q" not in last_qkv)
+    finally:
+        handler.close()
+
+
+def apply_minimax_h3_ref_row_lora(model: Any, path: str, strength: float, *, block_filter: set[int] | None = None, whitelist: bool = True) -> Any:
+    """Attach a MiniMax H3 reference-row-only LoRA to a cloned ModelPatcher via native Core lifecycles."""
+    if float(strength) == 0.0:
+        return model
+    patched = model.clone()
+    diffusion_model = patched.get_model_object("diffusion_model") if hasattr(patched, "get_model_object") else patched.model.diffusion_model
+    if not hasattr(diffusion_model, "blocks") or not isinstance(diffusion_model, minimax_model.MiniMaxH3Model):
+        raise ValueError(f"MiniMax H3 reference-row LoRA requires a MiniMax H3 diffusion model; received {type(diffusion_model).__name__}.")
+
+    lora_mod, lora_patcher, meta = load_minimax_h3_ref_row_lora(
+        path,
+        float(strength),
+        len(diffusion_model.blocks),
+        load_device=getattr(patched, "load_device", None),
+        offload_device=getattr(patched, "offload_device", None),
+    )
+    if block_filter:
+        for blk_idx in range(len(diffusion_model.blocks)):
+            matched = blk_idx in block_filter
+            if (whitelist and not matched) or (not whitelist and matched):
+                lora_mod.meta[blk_idx] = {}
+
+    if hasattr(patched, "set_additional_models"):
+        patched.set_additional_models("uc_h3_ref_row_lora", [lora_patcher])
+    existing_dit_replaces = getattr(patched, "model_options", {}).get("transformer_options", {}).get("patches_replace", {}).get("dit", {})
+    exposed = False
+    active_blocks = 0
+    for blk_idx in range(len(diffusion_model.blocks)):
+        if lora_mod.meta[blk_idx]:
+            prev = existing_dit_replaces.get(("double_block", blk_idx))
+            if isinstance(prev, _MiniMaxH3RefRowBlockPatch):
+                prev = prev.prev_patch
+            patched.set_model_patch_replace(
+                _MiniMaxH3RefRowBlockPatch(lora_mod, lora_patcher, blk_idx, expose_model=(not exposed), prev_patch=prev),
+                "dit",
+                "double_block",
+                blk_idx,
+            )
+            exposed = True
+            active_blocks += 1
+
+    wrapper_key = f"{MINIMAX_H3_REF_PRUNE_WRAPPER_KEY}_lora_blocks"
+    if hasattr(patched, "remove_wrappers_with_key"):
+        patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, wrapper_key)
+    if active_blocks > 0:
+        patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, wrapper_key, _MiniMaxH3RefLoraBlocksWrapper())
+    logging.info(
+        "[UtilsCollection MiniMax H3 Ref-Row LoRA] Loaded '%s' (%d active blocks, %.1f MiB bf16, vlm_drop=%s).",
+        os.path.basename(path),
+        active_blocks,
+        lora_mod.bytes() / (1024.0 * 1024.0),
+        meta.get("vlm_drop", "unspecified"),
+    )
+    return patched
+
+
+class _MiniMaxH3RefPruneWrapper:
+    """Reversible DIFFUSION_MODEL wrapper applying pruned layout and condition-row narrowing."""
+
+    def __init__(self) -> None:
+        self._layout_cache: dict[Any, tuple[_PrunedPackedLayout, Any, tuple[Any, ...]]] = {}
+
+    def clear_cache(self) -> None:
+        self._layout_cache.clear()
+
+    def __call__(self, executor, x, timestep, context, transformer_options, minimax_payload=None, **kwargs):
+        payload = minimax_payload or {}
+        options = dict(transformer_options or {})
+
+        info = _extract_h3_ref_prune_info(payload)
+        if info is None:
+            return executor(x, timestep, context, options, minimax_payload=minimax_payload, **kwargs)
+
+        video_x = x[0] if isinstance(x, (list, tuple)) else x
+        audio_x = x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else None
+        lat_t = int(video_x.shape[2])
+        lat_h = (int(video_x.shape[3]) + 1) // 2 * 2
+        lat_w = (int(video_x.shape[4]) + 1) // 2 * 2
+        audio_t = int(audio_x.shape[-1]) if audio_x is not None else 0
+        text_rows, keeps = info
+        kfs_sig = tuple((kf.get("resolved_frame_index"), None if kf.get("latent") is None else tuple(kf["latent"].shape), None if kf.get("audio_latent") is None else tuple(kf["audio_latent"].shape)) for kf in (payload.get("keyframes") or ()))
+        refs_sig = tuple((r.get("kind"), r.get("latent_t"), r.get("latent_h"), r.get("latent_w"), r.get("ref_audio_t")) for r in (payload.get("refs") or ()))
+        keeps_sig = tuple(None if k is None else (id(k), tuple(k.shape)) for k in keeps)
+        cache_key = (int(context.shape[1]), lat_t, lat_h, lat_w, audio_t, kfs_sig, refs_sig, None if text_rows is None else id(text_rows), keeps_sig)
+
+        cached = self._layout_cache.get(cache_key)
+        if cached is not None and cached[1] is text_rows and len(cached[2]) == len(keeps) and all(a is b for a, b in zip(cached[2], keeps)):
+            lay = cached[0]
+        else:
+            lay = build_pruned_minimax_h3_layout(int(context.shape[1]), lat_t, lat_h, lat_w, audio_t, payload.get("keyframes"), payload.get("refs"), text_rows, keeps)
+            if len(self._layout_cache) >= 8:
+                self._layout_cache.pop(next(iter(self._layout_cache)))
+            # Retain references to the small boolean keep masks while cached so Python cannot reuse their object ids.
+            self._layout_cache[cache_key] = (lay, text_rows, tuple(keeps))
+
+        new_payload = dict(payload)
+        new_payload["layout"] = lay
+        new_payload["_uc_ref_prune_cond_keep"] = lay.cond_keep
+        return executor(x, timestep, context, options, minimax_payload=new_payload, **kwargs)
+
+
+def _install_minimax_h3_ref_cond_rows_patch(patched: Any, diffusion_model: Any) -> None:
+    """Install a reversible native ModelPatcher object patch narrowing _cond_video_rows when pruned."""
+    orig = patched.get_model_object("diffusion_model._cond_video_rows") if hasattr(patched, "get_model_object") else getattr(diffusion_model, "_cond_video_rows", None)
+    if orig is None or getattr(orig, "_uc_ref_prune_wrapped", False):
+        return
+
+    def _narrowed_cond_video_rows(self_dm, p, device):
+        rows = orig(p, device)
+        if rows is None or not isinstance(p, dict):
+            return rows
+        cond_keep = p.get("_uc_ref_prune_cond_keep")
+        if cond_keep is None:
+            return rows
+        return rows[cond_keep.to(rows.device)]
+
+    _narrowed_cond_video_rows._uc_ref_prune_wrapped = True
+    patched.add_object_patch("diffusion_model._cond_video_rows", types.MethodType(_narrowed_cond_video_rows, diffusion_model))
+
+
+def patch_minimax_h3_ref_token_pruner(model: Any, enabled: bool = True) -> Any:
+    """Patch a MiniMax H3 model to drop pruned reference tokens during denoising."""
+    if not enabled:
+        return model
+
+    patched = model.clone()
+    diffusion_model = patched.get_model_object("diffusion_model") if hasattr(patched, "get_model_object") else patched.model.diffusion_model
+    if not hasattr(diffusion_model, "blocks") or not isinstance(diffusion_model, minimax_model.MiniMaxH3Model):
+        raise ValueError(f"MiniMax H3 Reference Token Pruner requires a MiniMax H3 diffusion model; received {type(diffusion_model).__name__}.")
+
+    _install_minimax_h3_ref_cond_rows_patch(patched, diffusion_model)
+    wrapper = _MiniMaxH3RefPruneWrapper()
+    if hasattr(patched, "remove_wrappers_with_key"):
+        patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_REF_PRUNE_WRAPPER_KEY)
+    patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_REF_PRUNE_WRAPPER_KEY, wrapper)
+    if hasattr(patched, "add_callback_with_key"):
+        patched.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_CLEANUP, MINIMAX_H3_REF_PRUNE_WRAPPER_KEY, lambda _mp: wrapper.clear_cache())
     return patched

@@ -201,6 +201,7 @@ class SamplingUtils(ComfyExtension):
             UC_MiniMaxH3ClipProjectionPatcher,
             UC_MiniMaxH3ContextPatcher,
             UC_MiniMaxH3SpatialTilePatcher,
+            UC_MiniMaxH3RefTokenPruner,
             UC_MiniMaxH3PDDAcc,
             UC_MiniMaxH3Cache,
             UC_MiniMaxH3DiffusionCache,

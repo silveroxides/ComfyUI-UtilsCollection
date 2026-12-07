@@ -209,6 +209,7 @@ DESCRIPTIONS = {
     "UC_MiniMaxH3LatentUpscaleLoader": "Loads a MiniMax H3 2D or 3D neural latent upscaler safetensors model from models/latent_upscale_models through Unified Efficient Loader.",
     "UC_MiniMaxH3LatentUpscale": "Upscales a MiniMax H3 video or joint audio-video latent directly in latent space by scale multiplier, pixel dimensions, or megapixels while keeping attached audio unchanged.",
     "UC_MiniMaxH3SpatialTilePatcher": "Patches a MiniMax H3 model to evaluate overlapping 2D spatial tiles at every denoising step so high-resolution video finishes within VRAM without tile seams or color drift.",
+    "UC_MiniMaxH3RefTokenPruner": "Makes MiniMax H3 skip still, unchanged, or plain areas of a reference video during generation for faster speed and lower GPU memory. Use with ref_token_pruning on MiniMax H3 Media Configurator.",
 }
 
 EXTRA_ALIASES = {
@@ -292,6 +293,7 @@ EXTRA_ALIASES = {
     "UC_MiniMaxH3LatentUpscaleLoader": ["minimax h3 latent upscaler", "h3 latent upscale loader", "minimax upscaler", "latent upscale model", "2d_conv_v1", "3d_conv_v1"],
     "UC_MiniMaxH3LatentUpscale": ["minimax h3 latent upscale", "h3 latent upscaler", "minimax video upscale", "h3 hires latent", "latent super resolution"],
     "UC_MiniMaxH3SpatialTilePatcher": ["minimax spatial tiles", "h3 tiled diffusion", "spatial tile patcher", "mmh3 split upscale", "h3 hires patcher", "tiled video upscale"],
+    "UC_MiniMaxH3RefTokenPruner": ["minimax ref prune", "h3 token pruning", "ref2va prune", "reference compression"],
     "UC_HighResolutionTilingGuide": ["tiling guide", "hires guide", "minimax upscale guide", "h3 spatial tile guide", "upscale wiring"],
     "UC_SAM3Detect": ["sam3 detect", "sam3 tiled", "sam3 segment", "sam3.1 detect", "open vocabulary segment"],
     "UC_SAM3SegmentPicker": ["sam3 picker", "segment picker", "interactive segment", "click mask", "sam3 canvas"],

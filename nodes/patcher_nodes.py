@@ -27,6 +27,7 @@ from ..helpers.patcher_helpers import (
     patch_minimax_h3_context_windows,
     patch_minimax_h3_diffusion_cache_model,
     patch_minimax_h3_pdd_model,
+    patch_minimax_h3_ref_token_pruner,
     patch_minimax_h3_spatial_tiles,
     patch_moss_image_edit_model,
     patch_unified_attention_model,
@@ -686,4 +687,29 @@ class UC_MiniMaxH3SpatialTilePatcher(io.ComfyNode):
     @classmethod
     def execute(cls, model, tile_width: int = 768, tile_height: int = 768, overlap_ratio: float = 0.25, min_tile_size: int = 256, blend_profile: str = "cosine") -> io.NodeOutput:
         patched = patch_minimax_h3_spatial_tiles(model=model, tile_width=tile_width, tile_height=tile_height, overlap_ratio=overlap_ratio, min_tile_size=min_tile_size, blend_profile=blend_profile)
+        return io.NodeOutput(patched)
+
+
+class UC_MiniMaxH3RefTokenPruner(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="UC_MiniMaxH3RefTokenPruner",
+            display_name="MiniMax H3 Reference Token Pruner",
+            category="advanced/model/patches",
+            description="Makes MiniMax H3 skip still, unchanged, or plain areas of a reference video during generation for faster speed and lower GPU memory. Use with ref_token_pruning on MiniMax H3 Media Configurator.",
+            search_aliases=["minimax ref prune", "h3 token pruning", "ref2va prune", "reference compression"],
+            inputs=[
+                io.Model.Input("model", tooltip="Your MiniMax H3 model. Connect this in your model chain alongside LoRA loaders, Context Patcher, Unified Attention Patcher, or MiniMax H3 Cache."),
+                io.Boolean.Input("enabled", default=True, optional=True, advanced=True, tooltip="On (default): skip unused parts of the reference video for faster speed and lower GPU memory. Off: bypass this node with no change."),
+            ],
+            outputs=[
+                io.Model.Output("model", display_name="model", tooltip="MiniMax H3 model ready to skip unused reference video parts. Connect to your sampler or next model node."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, model, enabled: bool = True) -> io.NodeOutput:
+        patched = patch_minimax_h3_ref_token_pruner(model=model, enabled=enabled)
         return io.NodeOutput(patched)

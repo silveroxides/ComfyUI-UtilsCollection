@@ -1,22 +1,17 @@
 import re
 from typing import Any, Sequence
-import torch
 
 import comfy.lora
 import comfy.lora_convert
 import comfy.sd
 import comfy.utils
 import folder_paths
+import torch
 from comfy_api.latest import io
 
+_TEXT_PROJECTION_KEY = ("detector.backbone.language_backbone.encoder.text_projection")
 
-_TEXT_PROJECTION_KEY = (
-    "detector.backbone.language_backbone.encoder.text_projection"
-)
-
-TRANSFORMER_BLOCK_REGEX = re.compile(
-    r"\b(transformer_blocks|single_transformer_blocks|joint_transformer_blocks|double_blocks|single_blocks|joint_blocks|blocks|layers)[._](\d+)(?=[._]|$)"
-)
+TRANSFORMER_BLOCK_REGEX = re.compile(r"\b(transformer_blocks|single_transformer_blocks|joint_transformer_blocks|double_blocks|single_blocks|joint_blocks|blocks|layers)[._](\d+)(?=[._]|$)")
 
 
 def extract_transformer_block_index(key: str) -> int | None:
@@ -39,9 +34,7 @@ def parse_block_ranges(spec: str) -> set[int]:
                     start = int(parts[0].strip())
                     end = int(parts[1].strip())
                 except ValueError as exc:
-                    raise ValueError(
-                        f"Invalid block range '{token}' in '{spec}': expected integers"
-                    ) from exc
+                    raise ValueError(f"Invalid block range '{token}' in '{spec}': expected integers") from exc
                 if start <= end:
                     result.update(range(start, end + 1))
                 else:
@@ -52,9 +45,7 @@ def parse_block_ranges(spec: str) -> set[int]:
             try:
                 result.add(int(token))
             except ValueError as exc:
-                raise ValueError(
-                    f"Invalid block number '{token}' in '{spec}': expected integer"
-                ) from exc
+                raise ValueError(f"Invalid block number '{token}' in '{spec}': expected integer") from exc
     return result
 
 
@@ -94,20 +85,9 @@ def filter_lora_patches(
         is_block = block_idx is not None
 
         if has_layer_filter:
-            stripped = (
-                key[len("diffusion_model."):]
-                if key.startswith("diffusion_model.")
-                else key
-            )
-            no_weight = (
-                stripped[:-len(".weight")]
-                if stripped.endswith(".weight")
-                else stripped
-            )
-            layer_match = any(
-                p.search(key) or p.search(stripped) or p.search(no_weight)
-                for p in patterns
-            )
+            stripped = (key[len("diffusion_model."):] if key.startswith("diffusion_model.") else key)
+            no_weight = (stripped[:-len(".weight")] if stripped.endswith(".weight") else stripped)
+            layer_match = any(p.search(key) or p.search(stripped) or p.search(no_weight) for p in patterns)
         else:
             layer_match = True
 
@@ -130,6 +110,33 @@ def filter_lora_patches(
     return filtered
 
 
+def _maybe_apply_minimax_h3_ref_row_lora(
+    model: Any,
+    lora_path: str,
+    strength: float,
+    block_filter: str = "",
+    whitelist: bool = True,
+) -> Any | None:
+    """If model is MiniMax H3 and lora_path is a reference-row-only LoRA, apply it via native ref-row patching."""
+    if model is None or not str(lora_path).lower().endswith(".safetensors"):
+        return None
+    diffusion_model = model.get_model_object("diffusion_model") if hasattr(model, "get_model_object") else getattr(getattr(model, "model", None), "diffusion_model", None)
+    if diffusion_model is None or not hasattr(diffusion_model, "blocks"):
+        return None
+    try:
+        from comfy.ldm.minimax import model as minimax_model
+    except Exception:
+        return None
+    if not isinstance(diffusion_model, minimax_model.MiniMaxH3Model):
+        return None
+    from .patcher_helpers import apply_minimax_h3_ref_row_lora, is_minimax_h3_ref_row_lora
+
+    if not is_minimax_h3_ref_row_lora(lora_path, len(diffusion_model.blocks)):
+        return None
+    parsed_blocks = parse_block_ranges(block_filter) if block_filter else None
+    return apply_minimax_h3_ref_row_lora(model, lora_path, strength, block_filter=parsed_blocks, whitelist=whitelist)
+
+
 def load_filtered_lora_for_model(
     model,
     lora_name: str,
@@ -143,6 +150,9 @@ def load_filtered_lora_for_model(
         return model, cache
 
     lora_path = folder_paths.get_full_path_or_raise("loras", lora_name)
+    ref_row_patched = _maybe_apply_minimax_h3_ref_row_lora(model, lora_path, strength_model, block_filter=block_filter, whitelist=whitelist)
+    if ref_row_patched is not None:
+        return ref_row_patched, cache
     lora = None
     lora_metadata = None
 
@@ -151,9 +161,7 @@ def load_filtered_lora_for_model(
         lora_metadata = cache[2] if len(cache) > 2 else None
 
     if lora is None:
-        lora, lora_metadata = comfy.utils.load_torch_file(
-            lora_path, safe_load=True, return_metadata=True
-        )
+        lora, lora_metadata = comfy.utils.load_torch_file(lora_path, safe_load=True, return_metadata=True)
         cache = (lora_path, lora, lora_metadata)
 
     key_map = {}
@@ -163,9 +171,7 @@ def load_filtered_lora_for_model(
     lora_converted = comfy.lora_convert.convert_lora(lora)
     loaded = comfy.lora.load_lora(lora_converted, key_map)
 
-    filtered_loaded = filter_lora_patches(
-        loaded, layer_filter, block_filter, whitelist=whitelist
-    )
+    filtered_loaded = filter_lora_patches(loaded, layer_filter, block_filter, whitelist=whitelist)
 
     new_modelpatcher = model.clone()
     new_modelpatcher.add_patches(filtered_loaded, strength_model)
@@ -184,9 +190,7 @@ def load_sam31_checkpoint(
     embedding_directory=None,
     disable_dynamic=False,
 ):
-    state_dict, metadata = comfy.utils.load_torch_file(
-        checkpoint_path, return_metadata=True
-    )
+    state_dict, metadata = comfy.utils.load_torch_file(checkpoint_path, return_metadata=True)
     state_dict.pop(_TEXT_PROJECTION_KEY, None)
     dtype_options = {"dtype": torch.float32} if precision == "fp32" else {}
     output = comfy.sd.load_state_dict_guess_config(
@@ -242,9 +246,7 @@ def load_sam31_clip_patcher(
     return clip.patcher
 
 
-def build_lora_stack_dynamic_combo(
-    depth: int = 1, max_depth: int = 15, strength_key: str = "strength_model"
-) -> io.DynamicCombo.Input:
+def build_lora_stack_dynamic_combo(depth: int = 1, max_depth: int = 15, strength_key: str = "strength_model") -> io.DynamicCombo.Input:
     sub_inputs: list[io.Input] = [
         io.Combo.Input(
             "lora_name",
@@ -266,11 +268,7 @@ def build_lora_stack_dynamic_combo(
         ),
     ]
     if depth < max_depth:
-        sub_inputs.append(
-            build_lora_stack_dynamic_combo(
-                depth + 1, max_depth=max_depth, strength_key=strength_key
-            )
-        )
+        sub_inputs.append(build_lora_stack_dynamic_combo(depth + 1, max_depth=max_depth, strength_key=strength_key))
 
     input_id = "add_lora" if depth == 1 else f"add_lora_{depth}"
     return io.DynamicCombo.Input(
@@ -284,9 +282,7 @@ def build_lora_stack_dynamic_combo(
     )
 
 
-def extract_lora_stack_entries(
-    add_lora_data: Any = None, **kwargs: Any
-) -> list[dict[str, Any]]:
+def extract_lora_stack_entries(add_lora_data: Any = None, **kwargs: Any) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
 
     # 1. Walk nested dictionary structure
@@ -317,14 +313,12 @@ def extract_lora_stack_entries(
             except (ValueError, TypeError):
                 strength_float = 1.0
 
-            entries.append(
-                {
-                    "lora_name": str(lora_name),
-                    "strength": strength_float,
-                    "strength_model": strength_float,
-                    "enabled": bool(enabled),
-                }
-            )
+            entries.append({
+                "lora_name": str(lora_name),
+                "strength": strength_float,
+                "strength_model": strength_float,
+                "enabled": bool(enabled),
+            })
 
         depth += 1
         next_key = f"add_lora_{depth}"
@@ -348,9 +342,7 @@ def extract_lora_stack_entries(
         if single_active and "lora_name" in kwargs:
             lora_name = kwargs["lora_name"]
             if lora_name:
-                strength_val = kwargs.get(
-                    "strength", kwargs.get("strength_model", 1.0)
-                )
+                strength_val = kwargs.get("strength", kwargs.get("strength_model", 1.0))
                 enabled = kwargs.get("enabled", True)
                 if isinstance(enabled, str):
                     enabled = enabled.strip().lower() in ("true", "1", "yes")
@@ -358,14 +350,12 @@ def extract_lora_stack_entries(
                     strength_float = float(strength_val)
                 except (ValueError, TypeError):
                     strength_float = 1.0
-                entries.append(
-                    {
-                        "lora_name": str(lora_name),
-                        "strength": strength_float,
-                        "strength_model": strength_float,
-                        "enabled": bool(enabled),
-                    }
-                )
+                entries.append({
+                    "lora_name": str(lora_name),
+                    "strength": strength_float,
+                    "strength_model": strength_float,
+                    "enabled": bool(enabled),
+                })
 
     return entries
 
@@ -387,20 +377,20 @@ def apply_lora_stack_to_model(
             continue
 
         lora_path = folder_paths.get_full_path_or_raise("loras", lora_name)
+        ref_row_patched = _maybe_apply_minimax_h3_ref_row_lora(model, lora_path, strength)
+        if ref_row_patched is not None:
+            model = ref_row_patched
+            continue
         cached_entry = cache.get(lora_path)
         if cached_entry is not None:
             lora, metadata = cached_entry
         else:
-            lora, metadata = comfy.utils.load_torch_file(
-                lora_path, safe_load=True, return_metadata=True
-            )
+            lora, metadata = comfy.utils.load_torch_file(lora_path, safe_load=True, return_metadata=True)
             if len(cache) >= 32:
                 cache.clear()
             cache[lora_path] = (lora, metadata)
 
-        model, _ = comfy.sd.load_lora_for_models(
-            model, None, lora, strength, 0, lora_metadata=metadata
-        )
+        model, _ = comfy.sd.load_lora_for_models(model, None, lora, strength, 0, lora_metadata=metadata)
 
     return model, cache
 
@@ -414,21 +404,14 @@ def enable_dynamic_group_link_support() -> bool:
     input is connected to an upstream link and preserves it as a valid link input.
     """
     try:
-        from comfy_api.latest._io import (
-            DYNAMIC_INPUT_LOOKUP,
-            _DynamicGroup,
-            finalize_prefix,
-            register_dynamic_input_func,
-        )
+        from comfy_api.latest._io import DYNAMIC_INPUT_LOOKUP, _DynamicGroup, finalize_prefix, register_dynamic_input_func
         from execution import is_link
 
         orig_func = DYNAMIC_INPUT_LOOKUP.get(_DynamicGroup.io_type)
         if orig_func is None or getattr(orig_func, "_supports_links", False):
             return True
 
-        def _expand_dynamic_group_with_links(
-            out_dict, live_inputs, value, input_type, curr_prefix
-        ):
+        def _expand_dynamic_group_with_links(out_dict, live_inputs, value, input_type, curr_prefix):
             finalized_prefix = finalize_prefix(curr_prefix)
             val = live_inputs.get(finalized_prefix)
             if is_link(val):
@@ -437,13 +420,10 @@ def enable_dynamic_group_link_support() -> bool:
             return orig_func(out_dict, live_inputs, value, input_type, curr_prefix)
 
         _expand_dynamic_group_with_links._supports_links = True
-        register_dynamic_input_func(
-            _DynamicGroup.io_type, _expand_dynamic_group_with_links
-        )
+        register_dynamic_input_func(_DynamicGroup.io_type, _expand_dynamic_group_with_links)
         return True
     except Exception:
         return False
 
 
 enable_dynamic_group_link_support()
-

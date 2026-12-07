@@ -375,6 +375,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_MiniMaxH3SlaAttentionConfig`
 - `UC_MiniMaxH3ContextPatcher`
 - `UC_MiniMaxH3SpatialTilePatcher`
+- `UC_MiniMaxH3RefTokenPruner`
 - `UC_MiniMaxH3PDDAcc`
 - `UC_MiniMaxH3LatentUpscaleLoader`
 - `UC_MiniMaxH3LatentUpscale`
@@ -396,6 +397,14 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_Newline`
 - `UC_LoadTextFilePath`
 - `UC_LoadTextDirectory`
+
+### MiniMax H3 reference token pruning
+
+Skip still, unchanged, or plain areas of Full Video references during MiniMax H3 generation to run faster and use less GPU memory while keeping moving subjects and detail.
+
+1. Download the converted reference-pruning LoRA from [silveroxides/MiniMax-H3_tests (codecopsd)](https://huggingface.co/silveroxides/MiniMax-H3_tests/tree/main/codecopsd) and place it in `ComfyUI/models/loras` (or your configured external `loras` folder).
+2. Load it as a LoRA on your MiniMax H3 model using `UC_LoraLoaderModelOnly` or `UC_LoraStackLoaderModelOnly` (both automatically detect and apply it strictly to reference rows).
+3. Add `UC_MiniMaxH3RefTokenPruner` to the model chain and turn on `ref_token_pruning` (`adaptive`, `fixed_rate`, or `threshold`) on `UC_MiniMaxH3MediaConfig` connected to `UC_AdvancedMiniMaxH3RefMediaImageToVideo` or `UC_AdvancedMiniMaxH3ImageToVideo`.
 
 ### MiniMax H3 PDD Acc models
 

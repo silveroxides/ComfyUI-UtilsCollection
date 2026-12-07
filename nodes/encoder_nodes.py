@@ -2887,13 +2887,68 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                 io.Int.Input("refine_steps", default=200, min=1, max=1000, step=1, optional=True, tooltip="Optimization steps for 'refined' mode. Trains the small reference latent to match source features."),
                 io.Int.Input("temporal_density", default=1, min=1, max=24, step=1, tooltip="Offset sample density used only by the experimental temporal encoders."),
                 io.Combo.Input("temporal_fusion_method", options=["consensus", "spatial"], default="consensus", tooltip="Video-block fusion used only by the experimental temporal encoders."),
+                io.Combo.Input(
+                    "ref_token_pruning",
+                    options=["off", "adaptive", "fixed_rate", "threshold"],
+                    default="off",
+                    optional=True,
+                    tooltip="Skips still, unchanged, or plain areas of a Full Video reference to save GPU memory and run faster (moving subjects and fine details are kept). Pair with MiniMax H3 Reference Token Pruner on the model. off: keep all (default). adaptive: skip at least the drop rate percent, or more on still video. fixed_rate: skip the exact drop rate percent. threshold: skip still or plain areas automatically.",
+                ),
+                io.Int.Input(
+                    "prune_drop_rate",
+                    default=70,
+                    min=5,
+                    max=95,
+                    step=1,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Percent of the reference video to skip in adaptive and fixed_rate modes. Default 70 gives faster generation and lower memory use with small quality change. Higher = faster and less memory, less detail. Lower = keeps more detail, slower and more memory.",
+                ),
+                io.Boolean.Input(
+                    "prune_vlm_tokens",
+                    default=True,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Also skips the same still video parts inside the text encoder to encode faster. On (default): faster encoding and matches pruning LoRAs. Off: text encoder reads the full reference video.",
+                ),
             ],
             outputs=[MiniMaxH3MediaConfig.Output(display_name="media_config", tooltip="Runtime media configuration for the Advanced MiniMax H3 encoder nodes.")],
         )
 
     @classmethod
-    def execute(cls, timestamps=None, timestamp_format="0.0s", structure=MINIMAX_H3_MEDIA_STRUCTURE, video_fps=2, video_latent_mode="full video", temporal_density=1, temporal_fusion_method="consensus", video_reference_resolution=256, video_latent_fps=2.0, refine_steps=100, **kwargs):
-        return io.NodeOutput(build_minimax_h3_media_config(timestamps, timestamp_format, structure, video_fps, video_latent_mode, temporal_density=temporal_density, temporal_fusion_method=temporal_fusion_method, video_reference_resolution=video_reference_resolution, video_latent_fps=video_latent_fps, refine_steps=refine_steps, **kwargs))
+    def execute(
+        cls,
+        timestamps=None,
+        timestamp_format="0.0s",
+        structure=MINIMAX_H3_MEDIA_STRUCTURE,
+        video_fps=2,
+        video_latent_mode="full video",
+        temporal_density=1,
+        temporal_fusion_method="consensus",
+        video_reference_resolution=256,
+        video_latent_fps=2.0,
+        refine_steps=100,
+        ref_token_pruning="off",
+        prune_drop_rate=70,
+        prune_vlm_tokens=True,
+        **kwargs,
+    ):
+        return io.NodeOutput(build_minimax_h3_media_config(
+            timestamps,
+            timestamp_format,
+            structure,
+            video_fps,
+            video_latent_mode,
+            temporal_density=temporal_density,
+            temporal_fusion_method=temporal_fusion_method,
+            video_reference_resolution=video_reference_resolution,
+            video_latent_fps=video_latent_fps,
+            refine_steps=refine_steps,
+            ref_token_pruning=ref_token_pruning,
+            prune_drop_rate=prune_drop_rate,
+            prune_vlm_tokens=prune_vlm_tokens,
+            **kwargs,
+        ))
 
 
 class UC_MiniMaxH3VLMGuide(io.ComfyNode):

@@ -443,7 +443,22 @@ def tokenize_minimax_h3_media_prompt(clip, text, pictures, picture_timestamps, t
     return {"qwen3vl_32b": [entries]}
 
 
-def build_minimax_h3_media_config(timestamps, timestamp_format="0.0s", structure=MINIMAX_H3_MEDIA_STRUCTURE, video_fps=2, video_latent_mode="even keyframes", video_latent_keyframes=4, temporal_density=1, temporal_fusion_method="consensus", video_reference_resolution=256, video_latent_fps=2.0, refine_steps=100):
+def build_minimax_h3_media_config(
+    timestamps,
+    timestamp_format="0.0s",
+    structure=MINIMAX_H3_MEDIA_STRUCTURE,
+    video_fps=2,
+    video_latent_mode="even keyframes",
+    video_latent_keyframes=4,
+    temporal_density=1,
+    temporal_fusion_method="consensus",
+    video_reference_resolution=256,
+    video_latent_fps=2.0,
+    refine_steps=100,
+    ref_token_pruning="off",
+    prune_drop_rate=70,
+    prune_vlm_tokens=True,
+):
     if isinstance(timestamp_format, list):
         timestamp_format = timestamp_format[0] if timestamp_format else "0.0s"
     if isinstance(structure, list):
@@ -494,6 +509,19 @@ def build_minimax_h3_media_config(timestamps, timestamp_format="0.0s", structure
         raise ValueError("MiniMax H3 temporal density must be an integer from 1 to 24.")
     if temporal_fusion_method not in ("consensus", "spatial"):
         raise ValueError("Unsupported MiniMax H3 temporal fusion method.")
+    if isinstance(ref_token_pruning, list):
+        ref_token_pruning = ref_token_pruning[0] if ref_token_pruning else "off"
+    ref_token_pruning = str(ref_token_pruning or "off").strip().lower()
+    if ref_token_pruning not in ("off", "adaptive", "fixed_rate", "threshold"):
+        raise ValueError(f"Unsupported MiniMax H3 reference token pruning mode: {ref_token_pruning}")
+    if isinstance(prune_drop_rate, list):
+        prune_drop_rate = prune_drop_rate[0] if prune_drop_rate else 70
+    if isinstance(prune_drop_rate, bool) or not isinstance(prune_drop_rate, numbers.Integral) or not 5 <= int(prune_drop_rate) <= 95:
+        raise ValueError("MiniMax H3 prune_drop_rate must be an integer percentage from 5 to 95.")
+    prune_drop_rate = int(prune_drop_rate)
+    if isinstance(prune_vlm_tokens, list):
+        prune_vlm_tokens = prune_vlm_tokens[0] if prune_vlm_tokens else True
+    prune_vlm_tokens = bool(prune_vlm_tokens)
     return {
         "schema_version": 3,
         "timestamps_seconds": tuple(timestamps),
@@ -508,6 +536,9 @@ def build_minimax_h3_media_config(timestamps, timestamp_format="0.0s", structure
         "refine_steps": refine_steps,
         "temporal_density": int(temporal_density),
         "temporal_fusion_method": temporal_fusion_method,
+        "ref_token_pruning": ref_token_pruning,
+        "prune_drop_rate": prune_drop_rate,
+        "prune_vlm_tokens": prune_vlm_tokens,
     }
 
 
@@ -3609,6 +3640,29 @@ def _minimax_h3_stage1_vae(item: dict, cache) -> dict:
     references = [{"kind": "image", "latent_h": image.shape[1] // 16, "latent_w": image.shape[2] // 16, "latent": cache.encode_vae(vae, image)} for image in prepared_references] if native_reference_mode else []
     if video_reference is not None:
         references.append(video_reference)
+
+    ref_token_pruning = str((media_config or {}).get("ref_token_pruning", "off") or "off").strip().lower()
+    prune_drop_rate = float((media_config or {}).get("prune_drop_rate", 70)) / 100.0
+    prune_vlm_tokens = bool((media_config or {}).get("prune_vlm_tokens", True))
+    prune_active = ref_token_pruning != "off" and (video_reference is None or resolved_video_latent_mode == "full video")
+    ref_prune_masks_by_id: dict[int, Any] = {}
+    if prune_active and references:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from .minimax_h3_reference_media_helpers import compute_h3_reference_prune_masks
+
+        prune_jobs = []
+        for idx, image in enumerate(prepared_references):
+            if idx < len(references) and references[idx].get("kind") == "image":
+                prune_jobs.append(("image", image[0] if image.ndim == 4 else image, references[idx]))
+        if video_reference is not None and video_frames is not None:
+            prune_jobs.append(("video", video_frames, video_reference))
+        if prune_jobs:
+            workers = max(1, min(3, len(prune_jobs)))
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="uc_h3_ref_prune") as pool:
+                futures = [(id(ref_blk), pool.submit(compute_h3_reference_prune_masks, frames, kind, ref_token_pruning, prune_drop_rate, prune_vlm_tokens)) for kind, frames, ref_blk in prune_jobs]
+                for ref_id, fut in futures:
+                    ref_prune_masks_by_id[ref_id] = fut.result()
     if positioned_video_keyframes:
         if continuation_frames is not None:
             merge_mode = continuation_media.get("video_merge_mode", "replace") if continuation_media is not None else "replace"
@@ -3645,6 +3699,10 @@ def _minimax_h3_stage1_vae(item: dict, cache) -> dict:
         "clip": clip,
         "keyframes": keyframes,
         "references": references,
+        "ref_prune_masks_by_id": ref_prune_masks_by_id,
+        "prune_vlm_tokens": prune_vlm_tokens and prune_active,
+        "first_frame_present": first_frame is not None,
+        "last_frame_present": last_frame is not None,
         "video_frames": video_frames,
         "base_vlm_images": base_vlm_images,
         "fusion_vlm_images": fusion_vlm_images,
@@ -4002,7 +4060,51 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
         presentation_images = [*base_vlm_images, *fusion_vlm_images]
         tokenize_callback = lambda text: tokenize_presentation(text, presentation_images)
         raw_prompt = item.get("prompt") or ""
-        conditioning = encode_embedding_classical_scaled_bias(clip, raw_prompt, tokenize_callback=tokenize_callback, visual_encoder_path="grid-deepstack", encode_callback=temporal_encode, cache=cache)
+        active_encode_cb = temporal_encode
+        ref_prune_masks_by_id = stage1_res.get("ref_prune_masks_by_id") or {}
+        if active_encode_cb is None and stage1_res.get("prune_vlm_tokens") and ref_prune_masks_by_id and continuation_frames is None:
+            from .minimax_h3_reference_media_helpers import qwen3vl_vision_token_prune_scope
+
+            vlm_specs: list[tuple[str, int, list[int] | None]] = []
+            vlm_keeps: list[torch.Tensor | None] = []
+            img_refs = [r for r in stage1_res.get("references") or [] if r.get("kind") == "image"]
+            vid_refs = [r for r in stage1_res.get("references") or [] if r.get("kind") in ("video", "video_audio")]
+            kf_prefix = int(bool(stage1_res.get("first_frame_present"))) + int(bool(stage1_res.get("last_frame_present")))
+            for img_idx in range(len(presentation_images)):
+                vlm_specs.append(("image", 1, None))
+                ref_pos = img_idx - kf_prefix
+                if 0 <= ref_pos < len(img_refs):
+                    entry = ref_prune_masks_by_id.get(id(img_refs[ref_pos]))
+                    vlm_keeps.append(entry.vlm_keep if entry is not None else None)
+                else:
+                    vlm_keeps.append(None)
+            if video_frames is not None:
+                sampled_v = minimax_h3_video_sample_indices(video_frames.shape[0], video_fps)
+                vlm_specs.append(("video", int(video_frames.shape[0]), list(sampled_v)))
+                v_entry = ref_prune_masks_by_id.get(id(vid_refs[0])) if vid_refs else None
+                vlm_keeps.append(v_entry.vlm_keep if v_entry is not None else None)
+            if any(k is not None for k in vlm_keeps):
+                prune_section_inputs = {
+                    "uc_vlm_prune_keeps": [None if k is None else k.bool().cpu() for k in vlm_keeps],
+                    "uc_vlm_prune_specs": [(k, n, None if s is None else list(s)) for k, n, s in vlm_specs],
+                }
+
+                def active_encode_cb(tokens, encode_tokens_callback=None):
+
+                    def _compute():
+                        prune_state: dict = {}
+                        with qwen3vl_visual_encoder_path(clip, "grid-deepstack"), qwen3vl_vision_token_prune_scope(clip, vlm_specs, vlm_keeps, prune_state):
+                            out_cond = clip.encode_from_tokens_scheduled(tokens)
+                        text_rows = prune_state.get("text_rows")
+                        if text_rows is not None:
+                            out_cond = node_helpers.conditioning_set_values(out_cond, {"uc_ref_prune_text_rows": text_rows})
+                        return out_cond
+
+                    if cache is not None:
+                        return cache.encode_scheduled(clip, tokens, "grid-deepstack", _compute, section_inputs=prune_section_inputs)
+                    return _compute()
+
+        conditioning = encode_embedding_classical_scaled_bias(clip, raw_prompt, tokenize_callback=tokenize_callback, visual_encoder_path="grid-deepstack", encode_callback=active_encode_cb, cache=cache)
         if len(conditioning) != 1 and not (temporal_fusion or continuation_temporal):
             raise ValueError("MiniMax H3 visual conditioning requires one schedule entry.")
         if config.get("save_blended_embeds", False) and presentation_images:
@@ -4043,6 +4145,19 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
 def _package_minimax_h3_entry_stage4(item: dict, stage1_res: dict, conditioning, cache=None):
     keyframes = stage1_res["keyframes"]
     references = stage1_res["references"]
+    ref_prune_masks_by_id = stage1_res.get("ref_prune_masks_by_id") or {}
+    if ref_prune_masks_by_id and references:
+        text_rows = conditioning[0][1].get("uc_ref_prune_text_rows") if (conditioning and len(conditioning[0]) > 1 and isinstance(conditioning[0][1], dict)) else None
+        tagged_refs = []
+        for ref_blk in references:
+            mask_entry = ref_prune_masks_by_id.get(id(ref_blk))
+            if mask_entry is not None:
+                blk = dict(ref_blk)
+                blk["uc_ref_prune"] = {"keep": mask_entry.keep.bool().cpu().clone(), "text_rows": text_rows}
+                tagged_refs.append(blk)
+            else:
+                tagged_refs.append(ref_blk)
+        references = tagged_refs
     frame_count = stage1_res["frame_count"]
     continuation_frames = stage1_res["continuation_frames"]
     continuation_has_latent = stage1_res["continuation_has_latent"]

@@ -1996,7 +1996,7 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
             refs = []
             for blk in payload.get("refs") or []:
                 if blk["kind"] in ("video", "video_audio") and blk["latent_t"] == window.total_frames:
-                    latent = window.get_tensor(blk["latent"])
+                    latent = patcher_helpers._slice_window_tensor(window, blk["latent"])
                     blk = dict(blk, latent=latent, latent_t=latent.shape[2])
                     if blk.get("ref_audio_t") and audio_window is not None:
                         audio = blk["audio_latent"][..., a0:a1]
@@ -2200,3 +2200,243 @@ def test_h3_sol_sparse_attention_matches_eager_sol_and_guards_missing_triton(mon
     cos = torch.nn.functional.cosine_similarity(actual.float().flatten(), expected.float().flatten(), dim=0).item()
     assert cos > 0.9999, f"Expected near-identical BF16 Sol-Attn output, got cosine={cos}"
     assert torch.allclose(actual.float(), expected.float(), atol=2e-2, rtol=2e-2)
+
+
+def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch):
+    import comfy.conds
+    import comfy.context_windows
+    from comfy.ldm.minimax import model as minimax_model
+    from utils_collection_patcher_test.helpers.helper_functions import atomic_uel_writer
+    from utils_collection_patcher_test.helpers.minimax_h3_reference_media_helpers import compute_h3_reference_prune_masks, qwen3vl_vision_token_prune_scope
+
+    # 1. Schema & tooltips contract
+    schema = patcher_nodes.UC_MiniMaxH3RefTokenPruner.define_schema()
+    assert schema.node_id == "UC_MiniMaxH3RefTokenPruner"
+    assert schema.description
+    inputs = {inp.id: inp for inp in schema.inputs}
+    assert list(inputs.keys()) == ["model", "enabled"]
+    assert all(getattr(inp, "tooltip", None) for inp in schema.inputs)
+    assert all(getattr(out, "tooltip", None) for out in schema.outputs)
+    assert inputs["enabled"].optional is True
+
+    # 2. Codec pruning (PyAV in-memory backend) on moving video + picture
+    vid = torch.zeros((22, 64, 64, 3), dtype=torch.float32)
+    for fi in range(22):
+        x0 = (fi * 2) % 32
+        vid[fi, 8:28, x0:x0 + 20, :] = 0.85
+    vid_masks = compute_h3_reference_prune_masks(vid, kind="video", mode="fixed_rate", drop_rate=0.50, prune_vlm=True)
+    # 22 frames -> 7 MiniMax H3 temporal latents; 64x64 -> 2x2 tokens
+    assert tuple(vid_masks.keep.shape) == (7, 2, 2)
+    assert vid_masks.vlm_keep is not None and torch.equal(vid_masks.keep, vid_masks.vlm_keep)
+    assert int(vid_masks.keep.sum().item()) == round(0.50 * 28)
+
+    pic = torch.zeros((64, 64, 3), dtype=torch.float32)
+    pic[0:32, 0:32, :] = torch.linspace(0.0, 1.0, 32).view(1, 32, 1)
+    pic_masks = compute_h3_reference_prune_masks(pic, kind="image", mode="adaptive", drop_rate=0.70, prune_vlm=True)
+    assert tuple(pic_masks.keep.shape) == (1, 2, 2)
+    assert pic_masks.keep.any()
+    assert pic_masks.vlm_keep is not None and bool((pic_masks.vlm_keep | ~pic_masks.keep).all())
+
+    # 3. Scoped Qwen3-VL vision-token dropping without duplicating Core VLM code
+    captured_llm = {}
+
+    class FakeLLM(torch.nn.Module):
+
+        def forward(self, input_ids, **kwargs):
+            captured_llm.update(kwargs)
+            return kwargs["embeds"], None
+
+    fake_qwen = types.SimpleNamespace(model=FakeLLM(), last_token_tags=torch.tensor([1, 0, 0, 0, 0, 0, 0, 1], dtype=torch.long))
+    fake_clip = types.SimpleNamespace(cond_stage_model=types.SimpleNamespace(clip="qwen3vl_32b", qwen3vl_32b=types.SimpleNamespace(transformer=fake_qwen)))
+    vlm_state = {}
+    img_keep = torch.tensor([[[True, False], [False, True]]], dtype=torch.bool)
+    embeds = torch.arange(8 * 4, dtype=torch.float32).reshape(1, 8, 4)
+    pos_ids = torch.arange(8).unsqueeze(0).repeat(3, 1)
+    vis_mask = torch.tensor([[False, False, True, True, True, True, False, False]], dtype=torch.bool)
+    deepstack = [torch.arange(4 * 4, dtype=torch.float32).reshape(4, 4)]
+    embeds_info = [{"type": "image", "index": 2, "size": 4, "extra": {"grid": torch.tensor([[1, 4, 4]])}}]
+    with qwen3vl_vision_token_prune_scope(fake_clip, [("image", 1, None)], [img_keep], vlm_state):
+        fake_qwen.model(None, embeds=embeds, position_ids=pos_ids, attention_mask=torch.ones(1, 8, dtype=torch.long), visual_pos_masks=vis_mask, deepstack_embeds=deepstack, embeds_info=embeds_info)
+    assert captured_llm["embeds"].shape == (1, 6, 4)
+    assert captured_llm["position_ids"].tolist()[0] == [0, 1, 2, 5, 6, 7]
+    assert captured_llm["deepstack_embeds"][0].shape == (2, 4)
+    assert fake_qwen.last_token_tags.numel() == 6
+    assert vlm_state["text_rows"].tolist() == [True, True, True, False, False, True, True, True]
+
+    # 4. UEL streaming loader for Diffusers PEFT (including partial block 1 K/V-only + SwiGLU swap) and ComfyUI native
+    diff_path = tmp_path / "ref_lora_diffusers.safetensors"
+    fc1_b_val = torch.ones((4, 2), dtype=torch.float32)
+    fc1_b_gate = torch.full((4, 2), 2.0, dtype=torch.float32)
+    diff_tensors = {
+        "transformer_blocks.0.attn.to_q.lora_A.weight": torch.randn(2, 8),
+        "transformer_blocks.0.attn.to_q.lora_B.weight": torch.randn(8, 2),
+        "transformer_blocks.0.attn.to_k.lora_A.weight": torch.randn(2, 8),
+        "transformer_blocks.0.attn.to_k.lora_B.weight": torch.randn(8, 2),
+        "transformer_blocks.0.attn.to_v.lora_A.weight": torch.randn(2, 8),
+        "transformer_blocks.0.attn.to_v.lora_B.weight": torch.randn(8, 2),
+        "transformer_blocks.0.attn.to_out.0.lora_A.weight": torch.randn(2, 8),
+        "transformer_blocks.0.attn.to_out.0.lora_B.weight": torch.randn(8, 2),
+        "transformer_blocks.0.ff.net.0.proj.lora_A.weight": torch.randn(2, 8),
+        "transformer_blocks.0.ff.net.0.proj.lora_B.weight": torch.cat([fc1_b_val, fc1_b_gate], dim=0),
+        "transformer_blocks.0.ff.net.2.lora_A.weight": torch.randn(2, 4),
+        "transformer_blocks.0.ff.net.2.lora_B.weight": torch.randn(8, 2),
+        "transformer_blocks.1.attn.to_k.lora_A.weight": torch.randn(2, 8),
+        "transformer_blocks.1.attn.to_k.lora_B.weight": torch.randn(8, 2),
+        "transformer_blocks.1.attn.to_v.lora_A.weight": torch.randn(2, 8),
+        "transformer_blocks.1.attn.to_v.lora_B.weight": torch.randn(8, 2),
+    }
+    with atomic_uel_writer(str(diff_path), metadata={"lora_alpha": "4.0", "vlm_drop": "true"}) as writer:
+        writer.write_batch(list(diff_tensors.items()))
+
+    lora_mod, lora_patcher, file_meta = patcher_helpers.load_minimax_h3_ref_row_lora(str(diff_path), strength=0.5, num_blocks=2)
+    assert file_meta["vlm_drop"] == "true"
+    assert lora_mod.training is False
+    assert [entry[0] for entry in lora_mod.meta[0]["qkv"]] == [0, 1, 2]
+    assert [entry[0] for entry in lora_mod.meta[1]["qkv"]] == [1, 2]
+    assert lora_mod.meta[0]["fc1_down"] == pytest.approx(1.0)  # (4.0 / 2) * 0.5
+    # Verify SwiGLU [value; gate] -> [gate; value] swap
+    assert torch.allclose(lora_mod.blocks[0]["fc1_up"].weight[:4].float(), fc1_b_gate)
+    assert torch.allclose(lora_mod.blocks[0]["fc1_up"].weight[4:].float(), fc1_b_val)
+    assert hasattr(lora_patcher, "model")
+
+    comfy_path = tmp_path / "ref_lora_comfy.safetensors"
+    comfy_tensors = {
+        "diffusion_model.blocks.0.attn.qkv_proj.lora_A.weight": torch.randn(6, 8),
+        "diffusion_model.blocks.0.attn.qkv_proj.lora_B.weight": torch.randn(24, 6),
+        "diffusion_model.blocks.0.mlp.fc2.lora_A.weight": torch.randn(2, 4),
+        "diffusion_model.blocks.0.mlp.fc2.lora_B.weight": torch.randn(8, 2),
+    }
+    with atomic_uel_writer(str(comfy_path), metadata={"lora_alpha": "2.0", "gazer": "codec", "vlm_drop": "true"}) as writer:
+        writer.write_batch(list(comfy_tensors.items()))
+    comfy_mod, _, _ = patcher_helpers.load_minimax_h3_ref_row_lora(str(comfy_path), strength=1.0, num_blocks=1)
+    assert comfy_mod.meta[0]["qkv_full_down"] == pytest.approx(1.0)
+    assert comfy_mod.meta[0]["fc2_down"] == pytest.approx(1.0)
+
+    # 5. Pruned layout RoPE preservation + _MiniMaxH3RefPruneWrapper + context-window 3D mask slicing + node execution
+    ref_vid_lat = torch.randn(1, 24, 7, 4, 4)
+    refs = [{"kind": "video", "latent": ref_vid_lat, "latent_t": 7, "latent_h": 4, "latent_w": 4, "ref_audio_t": 0, "audio_latent": None, "uc_ref_prune": {"keep": vid_masks.keep, "text_rows": vlm_state["text_rows"]}}]
+    pruned_lay = patcher_helpers.build_pruned_minimax_h3_layout(6, 7, 4, 4, 14, keyframes=None, refs=refs, text_rows=vlm_state["text_rows"], ref_keeps=[vid_masks.keep])
+    full_lay = minimax_model.PackedLayout(8, 7, 4, 4, 14, keyframes=None, refs=refs)
+    assert pruned_lay.seq_len == full_lay.seq_len - 2 - (28 - int(vid_masks.keep.sum().item()))
+    assert pruned_lay.signature == (6, 7, 4, 4, 14)
+    assert torch.equal(pruned_lay.position_ids[:6], full_lay.position_ids[:8][vlm_state["text_rows"]])
+
+    class FakeMiniMaxDM(minimax_model.MiniMaxH3Model):
+
+        def __init__(self):
+            torch.nn.Module.__init__(self)
+            self.blocks = torch.nn.ModuleList([torch.nn.Identity(), torch.nn.Identity()])
+
+        def _cond_video_rows(self, payload, device):
+            return torch.arange(28, device=device, dtype=torch.float32).unsqueeze(1)
+
+    class FakeModelPatcher:
+
+        def __init__(self, dm):
+            self.model = types.SimpleNamespace(diffusion_model=dm)
+            self.load_device = torch.device("cpu")
+            self.offload_device = torch.device("cpu")
+            self.model_options = {"transformer_options": {}}
+            self.wrappers = {}
+            self.replaces = {}
+            self.object_patches = {}
+            self.additional_models = {}
+            self.callbacks = {}
+
+        def clone(self):
+            f = FakeModelPatcher(self.model.diffusion_model)
+            f.load_device = self.load_device
+            f.offload_device = self.offload_device
+            f.model_options = copy.deepcopy(self.model_options)
+            f.wrappers = copy.deepcopy(self.wrappers)
+            f.replaces = copy.deepcopy(self.replaces)
+            f.object_patches = dict(self.object_patches)
+            f.additional_models = dict(self.additional_models)
+            f.callbacks = copy.deepcopy(self.callbacks)
+            return f
+
+        def get_model_object(self, name):
+            if name in self.object_patches:
+                return self.object_patches[name]
+            if name == "diffusion_model":
+                return self.model.diffusion_model
+            if name == "diffusion_model._cond_video_rows":
+                return self.model.diffusion_model._cond_video_rows
+            raise AssertionError(f"Unexpected get_model_object({name!r})")
+
+        def add_object_patch(self, name, obj):
+            self.object_patches[name] = obj
+
+        def set_additional_models(self, key, models):
+            self.additional_models[key] = list(models)
+
+        def remove_additional_models(self, key):
+            self.additional_models.pop(key, None)
+
+        def add_wrapper_with_key(self, wt, key, w):
+            self.wrappers.setdefault(wt, {}).setdefault(key, []).append(w)
+
+        def remove_wrappers_with_key(self, wt, key):
+            if wt in self.wrappers:
+                self.wrappers[wt].pop(key, None)
+
+        def add_callback_with_key(self, ct, key, cb):
+            self.callbacks.setdefault(ct, {}).setdefault(key, []).append(cb)
+
+        def set_model_patch_replace(self, patch_obj, *keys):
+            self.replaces[keys] = patch_obj
+
+    fake_dm = FakeMiniMaxDM()
+    base_mp = FakeModelPatcher(fake_dm)
+    schema = patcher_nodes.UC_MiniMaxH3RefTokenPruner.define_schema()
+    assert [inp.id for inp in schema.inputs] == ["model", "enabled"]
+    assert patcher_nodes.UC_MiniMaxH3RefTokenPruner.execute(base_mp, enabled=False).args[0] is base_mp
+
+    # Ref-row LoRA loads natively through existing UC_LoraLoaderModelOnly / UC_LoraStackLoaderModelOnly helpers
+    from utils_collection_patcher_test.helpers import loader_helpers
+
+    assert patcher_helpers.is_minimax_h3_ref_row_lora(str(diff_path), num_blocks=2) is True
+    monkeypatch.setattr(loader_helpers.folder_paths, "get_full_path_or_raise", lambda _cat, _name: str(diff_path))
+    lora_mp, _ = loader_helpers.load_filtered_lora_for_model(base_mp, "ref_lora_diffusers.safetensors", strength_model=1.0)
+    assert ("dit", "double_block", 0) in lora_mp.replaces and ("dit", "double_block", 1) in lora_mp.replaces
+    assert len(lora_mp.replaces[("dit", "double_block", 0)].models()) == 1
+    assert len(lora_mp.replaces[("dit", "double_block", 1)].models()) == 0
+    assert "uc_h3_ref_row_lora" in lora_mp.additional_models
+    stack_mp, _ = loader_helpers.apply_lora_stack_to_model(base_mp, [{"lora_name": "ref_lora_diffusers.safetensors", "strength_model": 0.8, "enabled": True}])
+    assert "uc_h3_ref_row_lora" in stack_mp.additional_models
+
+    # UC_MiniMaxH3RefTokenPruner performs token pruning only (no LoRA loader bloat)
+    patched_mp = patcher_nodes.UC_MiniMaxH3RefTokenPruner.execute(lora_mp, enabled=True).args[0]
+    assert "diffusion_model._cond_video_rows" in patched_mp.object_patches
+    wrapper = patched_mp.wrappers["diffusion_model"][patcher_helpers.MINIMAX_H3_REF_PRUNE_WRAPPER_KEY][0]
+    patched_cond_rows = patched_mp.object_patches["diffusion_model._cond_video_rows"]
+
+    seen = {}
+
+    def fake_exec(x, ts, ctx, opts, minimax_payload=None, **kw):
+        seen["layout"] = minimax_payload["layout"]
+        seen["rows"] = patched_cond_rows(minimax_payload, x[0].device)
+        seen["prefetch"] = opts.get("prefetch_dynamic_vbars")
+        return x
+
+    class _Exec:
+        class_obj = fake_dm
+
+        def __call__(self, *a, **kw):
+            return fake_exec(*a, **kw)
+
+    wrapper(_Exec(), [torch.zeros(1, 24, 7, 4, 4), torch.zeros(1, 32, 2, 14)], torch.tensor([500.0]), torch.zeros(1, 6, 8), {"prefetch_dynamic_vbars": True}, minimax_payload={"refs": refs})
+    assert seen["layout"].seq_len == pruned_lay.seq_len
+    assert seen["rows"].shape[0] == int(vid_masks.keep.sum().item())
+    assert seen["prefetch"] is True
+    assert "_cond_video_rows" not in fake_dm.__dict__
+    assert len(wrapper._layout_cache) == 1
+    for cb in patched_mp.callbacks["on_cleanup"][patcher_helpers.MINIMAX_H3_REF_PRUNE_WRAPPER_KEY]:
+        cb(patched_mp)
+    assert len(wrapper._layout_cache) == 0
+
+    # Verify 3D uc_ref_prune mask slices cleanly across context windows
+    win = comfy.context_windows.IndexListContextWindow(list(range(2, 7)), dim=2, total_frames=7, context_overlap=2)
+    blk_copy = dict(refs[0])
+    assert patcher_helpers._slice_ref_prune_mask_for_window(blk_copy, win) is True
+    assert tuple(blk_copy["uc_ref_prune"]["keep"].shape) == (5, 2, 2)
