@@ -545,7 +545,10 @@ def resolve_minimax_h3_preset_settings(
     detected_scene_cuts: Any = "",
     scene_cut_tolerance: float = 0.5,
 ) -> dict[str, Any]:
-    """Resolve effective media bounds, envelope, retention mode, and audio rules strictly from preset authority + explicit overrides."""
+    """Resolve effective media bounds, envelope, retention mode, and audio rules strictly from preset authority + explicit overrides.
+
+    Contract: required_standalone_videos / required_standalone_audios must stay wired into schema required+minItems, projected guidance, validator errors, and compiler backfill so <Video 1>/<Audio 1> are always declared in subject_definitions when required.
+    """
     spec = get_minimax_h3_preset_spec(preset)
     raw_pics = int(downstream_pictures) if downstream_pictures is not None else -1
     raw_vids = int(downstream_videos) if downstream_videos is not None else -1
@@ -616,6 +619,14 @@ def resolve_minimax_h3_preset_settings(
     parsed_cuts = _parse_detected_scene_cuts(detected_scene_cuts)
     cut_tol = max(0.0, float(scene_cut_tolerance if scene_cut_tolerance is not None else 0.5))
 
+    allowed_def_tags = set(spec["def_tags"])
+    required_standalone_videos = 0
+    if retention_schema_mode == "require" and "Video" in allowed_def_tags and video_scope != "retention_only" and (partition == "attr_transfer" or (isinstance(eff_vids, int) and eff_vids > 0)):
+        required_standalone_videos = 1
+    required_standalone_audios = 0
+    if retention_schema_mode == "require" and "Audio" in allowed_def_tags and eff_audio_mode in ("audio_reuse", "audio_reference") and (eff_auds is None or eff_auds > 0):
+        required_standalone_audios = 1
+
     resolved = dict(spec)
     resolved.update({
         "declared_downstream_pictures": eff_pics,
@@ -625,6 +636,8 @@ def resolve_minimax_h3_preset_settings(
         "retention_schema_mode": retention_schema_mode,
         "allowed_task_types": allowed_tasks,
         "required_task_types": required_tasks,
+        "required_standalone_videos": required_standalone_videos,
+        "required_standalone_audios": required_standalone_audios,
         "has_pics": eff_pics is None or eff_pics > 0,
         "has_vids": eff_vids is None or eff_vids > 0,
         "has_audios": eff_auds is None or eff_auds > 0,
@@ -767,9 +780,23 @@ def build_minimax_h3_response_schema(
         if not resolved["has_audios"]:
             allowed_standalone = [t for t in allowed_standalone if t != "Audio"]
         if resolved["retention_schema_mode"] != "omit" and allowed_standalone:
-            root_props["standalone_media"] = {
+            req_video_count = int(resolved.get("required_standalone_videos") or 0)
+            req_audio_count = int(resolved.get("required_standalone_audios") or 0)
+            req_standalone_total = req_video_count + req_audio_count
+            standalone_desc = "Standalone media role declarations in subject_definitions (e.g. first/final frame anchor '<Picture 1>', '<Video 1>' editing source, or '<Audio N>' soundtrack/timbre). Omit pure subject-only pictures unless also acting as a concrete frame anchor."
+            if req_standalone_total > 0:
+                req_parts: list[str] = []
+                if req_video_count > 0:
+                    req_parts.append("a Video entry (media_type='Video', id=1) declaring '<Video 1>' as the source video")
+                if req_audio_count > 0:
+                    if resolved["audio_mode"] == "audio_reference":
+                        req_parts.append("an Audio entry (media_type='Audio', id=1) declaring '<Audio 1>' as the vocal-timbre/audio-reference track (e.g. 'the vocal-timbre reference providing pitch, tone, and delivery style for <Subject 1> (S1).')")
+                    else:
+                        req_parts.append("an Audio entry (media_type='Audio', id=1) declaring '<Audio 1>' as the reused soundtrack track")
+                standalone_desc = f"REQUIRED: Standalone media role declarations in subject_definitions. MUST include {' AND '.join(req_parts)}, plus any frame anchors."
+            standalone_schema: dict[str, Any] = {
                 "type": "array",
-                "description": "Standalone media role declarations in subject_definitions (e.g. first/final frame anchor '<Picture 1>', '<Video 1>' editing source, or '<Audio N>' soundtrack/timbre). Omit pure subject-only pictures unless also acting as a concrete frame anchor.",
+                "description": standalone_desc,
                 "items": {
                     "type": "object",
                     "properties": {
@@ -791,6 +818,10 @@ def build_minimax_h3_response_schema(
                     "required": ["media_type", "id", "declaration"],
                 },
             }
+            if req_standalone_total > 0:
+                standalone_schema["minItems"] = req_standalone_total
+                root_req.append("standalone_media")
+            root_props["standalone_media"] = standalone_schema
 
     # 2. summary (omitted on standalone_4).
     if resolved["summary_task_mode"] != "none":
@@ -1082,7 +1113,18 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
             mapping_lines.append("  - `subject_definitions:` (<Subject N>) -> `subjects` items: `{\"id\":int,\"description\":str}`.")
     if "standalone_media" in active_keys:
         sm_enum = props["standalone_media"]["items"]["properties"]["media_type"]["enum"]
-        mapping_lines.append(f"  - `subject_definitions:` standalone media lines -> `standalone_media` items: `{{\"media_type\":{json.dumps(sm_enum)},\"id\":int,\"declaration\":str}}`.")
+        sm_line = f"  - `subject_definitions:` standalone media lines -> `standalone_media` items: `{{\"media_type\":{json.dumps(sm_enum)},\"id\":int,\"declaration\":str}}`."
+        req_sm_notes: list[str] = []
+        if int(resolved_config.get("required_standalone_videos") or 0) > 0:
+            req_sm_notes.append("`{\"media_type\":\"Video\",\"id\":1,\"declaration\":\"...\"}` declaring `<Video 1>` source video")
+        if int(resolved_config.get("required_standalone_audios") or 0) > 0:
+            if resolved_config.get("audio_mode") == "audio_reference":
+                req_sm_notes.append("`{\"media_type\":\"Audio\",\"id\":1,\"declaration\":\"...\"}` declaring `<Audio 1>` vocal-timbre/audio-reference role")
+            else:
+                req_sm_notes.append("`{\"media_type\":\"Audio\",\"id\":1,\"declaration\":\"...\"}` declaring `<Audio 1>` reused soundtrack role")
+        if req_sm_notes:
+            sm_line += f" REQUIRED: MUST include {' AND '.join(req_sm_notes)} in `subject_definitions:`."
+        mapping_lines.append(sm_line)
     if "summary" in active_keys:
         if "task_types" in props["summary"]["properties"]:
             tt_enum = props["summary"]["properties"]["task_types"]["items"]["enum"]
@@ -1138,11 +1180,17 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     if vids == 0:
         bounds_notes.append("NO <Video N> tags allowed")
     elif vids is not None:
-        bounds_notes.append(f"at most {vids} videos (IDs 1..{vids})" if vids > 1 else "at most 1 video (<Video 1>)")
+        if int(resolved_config.get("required_standalone_videos") or 0) > 0:
+            bounds_notes.append(f"at least 1 and at most {vids} videos (IDs 1..{vids}; <Video 1> MUST be declared in standalone_media and retention_analysis)" if vids > 1 else "1 required video (<Video 1>, MUST be declared in standalone_media and retention_analysis)")
+        else:
+            bounds_notes.append(f"at most {vids} videos (IDs 1..{vids})" if vids > 1 else "at most 1 video (<Video 1>)")
     if auds == 0:
         bounds_notes.append("NO <Audio N> tags allowed")
     elif auds is not None:
-        bounds_notes.append(f"at most {auds} audios (IDs 1..{auds})" if auds > 1 else "at most 1 audio (<Audio 1>)")
+        if int(resolved_config.get("required_standalone_audios") or 0) > 0:
+            bounds_notes.append(f"at least 1 and at most {auds} audios (IDs 1..{auds}; <Audio 1> MUST be declared in standalone_media and retention_analysis)" if auds > 1 else "1 required audio (<Audio 1>, MUST be declared in standalone_media and retention_analysis)")
+        else:
+            bounds_notes.append(f"at most {auds} audios (IDs 1..{auds})" if auds > 1 else "at most 1 audio (<Audio 1>)")
     if bounds_notes:
         mapping_lines.append(f"- Declared media tag limits: {'; '.join(bounds_notes)}.")
     if resolved_config["video_scope"] == "retention_only":
@@ -1523,6 +1571,10 @@ def validate_compiled_h3_prompt(prompt: str, config: dict[str, Any] | None = Non
     elif audio_mode == "audio_reference":
         if music_val.startswith("<Audio"):
             errors.append("Audio-reference (timbre) mode must not begin 'non_diegetic_music:' with copied '<Audio N>'.")
+    if int(cfg.get("required_standalone_videos") or 0) > 0 and not re.search(r"<Video\s+1>", def_text):
+        errors.append("Active preset/settings require '<Video 1>' to be declared in 'subject_definitions:'.")
+    if int(cfg.get("required_standalone_audios") or 0) > 0 and not re.search(r"<Audio\s+1>", def_text):
+        errors.append(f"Audio mode '{audio_mode}' requires '<Audio 1>' to be declared in 'subject_definitions:'.")
     if cfg.get("music_na_required") and music_val.strip().upper() != "N/A":
         errors.append("No-audio attribute-transfer preset requires 'non_diegetic_music: N/A'.")
 
@@ -1699,6 +1751,45 @@ def compile_h3_json_to_prompt_state(
                         descriptor = str(entry.get("descriptor") or "").strip()
                         if target and marker:
                             retention_lines.append(f"{target}: {marker} - {descriptor}" if descriptor else f"{target}: {marker}")
+
+        if envelope != "standalone_5" and config and int(config.get("required_standalone_videos") or 0) > 0:
+            has_video1_def = any((d.get("kind") == "video" and d.get("id") == 1) or bool(re.search(r"<Video\s+1>", str(d.get("raw") or ""))) for d in definitions)
+            if not has_video1_def:
+                video1_decl = ""
+                for rl in retention_lines:
+                    m_ret = re.match(r"^\s*<Video\s+1>\s*:\s*[^-]+-\s*(.+?)\s*$", rl)
+                    if m_ret and m_ret.group(1).strip():
+                        video1_decl = m_ret.group(1).strip()
+                        if not video1_decl.endswith("."):
+                            video1_decl += "."
+                        break
+                if not video1_decl:
+                    video1_decl = "the source video providing the base scene, motion, and camera movement."
+                raw_video1 = _format_standalone_media_line("Video", 1, video1_decl, def_syntax)
+                definitions.append({"kind": "video", "id": 1, "text": video1_decl, "subject_id": "<Video 1>", "raw": raw_video1})
+
+        if envelope != "standalone_5" and config and int(config.get("required_standalone_audios") or 0) > 0:
+            has_audio1_def = any((d.get("kind") == "audio" and d.get("id") == 1) or bool(re.search(r"<Audio\s+1>", str(d.get("raw") or ""))) for d in definitions)
+            if not has_audio1_def:
+                audio1_decl = ""
+                for rl in retention_lines:
+                    m_ret = re.match(r"^\s*<Audio\s+1>\s*:\s*[^-]+-\s*(.+?)\s*$", rl)
+                    if m_ret and m_ret.group(1).strip():
+                        audio1_decl = m_ret.group(1).strip()
+                        if not audio1_decl.endswith("."):
+                            audio1_decl += "."
+                        break
+                if not audio1_decl:
+                    if config.get("audio_mode") == "audio_reference":
+                        has_subj1 = any(d.get("kind") == "subject" and d.get("id") == 1 for d in definitions)
+                        if config.get("allow_audio_ref_sx") and has_subj1:
+                            audio1_decl = "the vocal-timbre reference providing voice characteristics and delivery style for <Subject 1> (S1)."
+                        else:
+                            audio1_decl = "the vocal-timbre reference providing voice characteristics and delivery style."
+                    else:
+                        audio1_decl = "the reused soundtrack audio track."
+                raw_audio1 = _format_standalone_media_line("Audio", 1, audio1_decl, def_syntax)
+                definitions.append({"kind": "audio", "id": 1, "text": audio1_decl, "subject_id": "<Audio 1>", "raw": raw_audio1})
 
     # 4. Timeline.
     raw_timeline = doc.get("timeline")

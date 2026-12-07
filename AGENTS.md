@@ -34,6 +34,10 @@ the user that it must be installed before continuing.
   or task goal (e.g., breaking public API/UX tradeoffs, settings changes, or
   destructive actions), or when the user explicitly requests diagnosis/proposals
   only without edits.
+- Never end replies with chatty permission-seeking prompts ("want me to...",
+  "say the word...", "should I...") or speculative follow-up offers.
+- Never respond to a rule or process regression with empty promises to "remember
+  next time"; sessions are stateless.
 - After adding or modifying nodes, widgets, or user-facing behavior, always
   include a short, clear summary naming the exact searchable node IDs, display
   names, new inputs, and wiring so the user can spawn and use them immediately
@@ -92,10 +96,16 @@ the user that it must be installed before continuing.
   They are not mandatory gates. Multiple matching groups do not require running
   them all; editing a test file does not require running that entire file.
   README prose does not require registration, module-structure, or SAM3 tests.
+- Always read existing docstrings and contract comments on functions before
+  editing them. Record non-obvious invariants, edge cases, and bug-fix contracts
+  in concise docstrings instead of persisting regression or mock tests in the
+  repository beyond the active implementation or bug-fix task; discard temporary
+  verification tests once the fix is confirmed unless the user explicitly asks
+  to keep them.
 - Do not add tests merely because a function changed. Avoid assertions that
   mirror constants, arithmetic, or obvious return structures without protecting
-  a meaningful external contract. Reuse existing coverage; prefer one regression
-  for the actual failure/interaction over tests for each helper return.
+  a meaningful external contract. Reuse existing coverage; do not persist
+  fix-specific unit or mock tests when a concise docstring protects the contract.
 - Strictly limit test additions to protect the test-to-code ratio: add AT MOST ONE
   contract/integration test per new node verifying schema validity, tooltips,
   execution, and output contracts. Never create separate test functions for internal

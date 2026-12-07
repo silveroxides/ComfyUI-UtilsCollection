@@ -1352,8 +1352,11 @@ def visual_fusion_grid(image, visual_length: int, legacy_flat: bool = False) -> 
     return grid
 
 
-def build_token_to_conditioning_map(token_list, cond_tensor, embedding_key=None, qwen_image21=False) -> list[tuple[int, int]]:
-    """Map raw tokenizer entries to conditioning spans, validating all inferred lengths."""
+def build_token_to_conditioning_map(token_list, cond_tensor, embedding_key=None, qwen_image21=False, keep_rows=None) -> list[tuple[int, int]]:
+    """Map raw tokenizer entries to conditioning spans, validating all inferred lengths.
+
+    Contract: when Qwen3-VL vision tokens are pruned, callers must forward cond_dict['uc_ref_prune_text_rows'] as keep_rows so compressed conditioning lengths map via exact prefix sums instead of falling through to Core's Qwen3-VL prefix heuristic.
+    """
     cond_len = cond_tensor.shape[1]
     payload_backed_klein = embedding_key in {"qwen3_4b", "qwen3_8b"} and any(_qwen3vl_image_span(token) is not None for token in token_list)
     exact_spans = [_conditioning_token_span(token, allow_literal_image_token=payload_backed_klein) for token in token_list]
@@ -1361,6 +1364,19 @@ def build_token_to_conditioning_map(token_list, cond_tensor, embedding_key=None,
         raise ValueError("Cannot derive token positions because an image token has no usable Qwen3-VL tensor payload.")
 
     total_length = sum(exact_spans)
+    if keep_rows is not None and torch.is_tensor(keep_rows):
+        rows = keep_rows.reshape(-1).bool()
+        kept_len = int(rows.sum().item())
+        if rows.numel() != total_length or kept_len != cond_len:
+            raise ValueError(f"Pruned conditioning keep_rows does not match expanded/conditioning lengths (keep_rows={rows.numel()}, kept={kept_len}, conditioning_length={cond_len}, expanded_length={total_length}).")
+        prefix_sum = [0] + rows.to(dtype=torch.int64, device="cpu").cumsum(0).tolist()
+        mapping = []
+        cursor = 0
+        for span in exact_spans:
+            next_cursor = cursor + span
+            mapping.append((prefix_sum[cursor], prefix_sum[next_cursor]))
+            cursor = next_cursor
+        return mapping
     klein_tail_padding = payload_backed_klein and total_length < cond_len and cond_len == 512
     if qwen_image21:
         prefix_len = _qwen_image21_prefix_end(token_list)
@@ -3044,7 +3060,8 @@ def encode_embedding_classical_scaled_bias(clip, text, llama_template=None, visu
 
         key_name = next(iter(tokens.keys()))
         token_list = tokens[key_name][0]
-        mapping = build_token_to_conditioning_map(token_list, new_cond, qwen_image21=is_qwen_image21_text_encoder(clip))
+        keep_rows = cond_dict.get("uc_ref_prune_text_rows") if isinstance(cond_dict, dict) else None
+        mapping = build_token_to_conditioning_map(token_list, new_cond, qwen_image21=is_qwen_image21_text_encoder(clip), keep_rows=keep_rows)
 
         # Scale embeddings using mapped ranges
         for bias in biases_to_apply:
