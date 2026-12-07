@@ -544,6 +544,8 @@ def resolve_minimax_h3_preset_settings(
     max_sentences_per_segment: int = 0,
     detected_scene_cuts: Any = "",
     scene_cut_tolerance: float = 0.5,
+    min_segments: int = 0,
+    max_segments: int = 0,
 ) -> dict[str, Any]:
     """Resolve effective media bounds, envelope, retention mode, and audio rules strictly from preset authority + explicit overrides.
 
@@ -616,6 +618,10 @@ def resolve_minimax_h3_preset_settings(
     max_s = max(0, int(max_sentences_per_segment or 0))
     if min_s > 0 and max_s > 0 and max_s < min_s:
         max_s = min_s
+    min_seg = max(0, int(min_segments or 0))
+    max_seg = max(0, int(max_segments or 0))
+    if min_seg > 0 and max_seg > 0 and max_seg < min_seg:
+        max_seg = min_seg
     parsed_cuts = _parse_detected_scene_cuts(detected_scene_cuts)
     cut_tol = max(0.0, float(scene_cut_tolerance if scene_cut_tolerance is not None else 0.5))
 
@@ -644,6 +650,8 @@ def resolve_minimax_h3_preset_settings(
         "min_sentences_per_segment": min_s,
         "max_sentences_per_segment": max_s,
         "visual_sentence_array_mode": bool(min_s > 0 or max_s > 0),
+        "min_segments": min_seg,
+        "max_segments": max_seg,
         "detected_scene_cuts": parsed_cuts,
         "scene_cut_tolerance": cut_tol,
     })
@@ -705,6 +713,8 @@ def build_minimax_h3_response_schema(
     max_sentences_per_segment: int = 0,
     detected_scene_cuts: Any = "",
     scene_cut_tolerance: float = 0.5,
+    min_segments: int = 0,
+    max_segments: int = 0,
 ) -> dict[str, Any]:
     """Build the exact Draft-7 JSON Schema (Gemini/Qwen proven keyword subset) matching the active MiniMax H3 preset."""
     resolved = resolve_minimax_h3_preset_settings(
@@ -717,6 +727,8 @@ def build_minimax_h3_response_schema(
         max_sentences_per_segment=max_sentences_per_segment,
         detected_scene_cuts=detected_scene_cuts,
         scene_cut_tolerance=scene_cut_tolerance,
+        min_segments=min_segments,
+        max_segments=max_segments,
     )
 
     root_props: dict[str, Any] = {}
@@ -916,7 +928,7 @@ def build_minimax_h3_response_schema(
             root_req.append("retention_analysis")
 
     # 4. timeline (always required; supports optional hard cuts, multi-line speech, sounds, music).
-    speaker_desc = "Speaker tag: '<Subject N> (Sx)', compound '<Subject N> (S1,S2)', descriptive 'voice_desc (Sx)', or '<Audio N>' for reused soundtrack vocals."
+    speaker_desc = "Speaker tag: '<Subject N> (Sx)', compound '<Subject N> (S1,S2)', descriptive 'voice_desc (Sx)', or '<Audio N>' only when a reused soundtrack has explicit spoken/sung vocals."
     if resolved["alias_policy"] == "relaxed":
         speaker_desc = "Speaker tag such as '(S1)' or '<Subject 1> (S1)'."
     elif resolved["single_subject_per_speech"]:
@@ -929,7 +941,7 @@ def build_minimax_h3_response_schema(
         },
         "delivery_before": {
             "type": "string",
-            "description": "Optional vocal delivery, singing register, or voiceover phrase placed BEFORE '<d>' (e.g. 'whispers softly', 'sings operatically as a dramatic soprano', 'says in an off-screen voiceover'). Never put delivery notes inside spoken_content."
+            "description": "Optional vocal delivery or voiceover phrase placed BEFORE '<d>' (e.g. 'whispers softly', 'sings softly', 'says in an off-screen voiceover'). Never put delivery notes inside spoken_content."
         },
         "language": {
             "type": "string",
@@ -937,7 +949,7 @@ def build_minimax_h3_response_schema(
         },
         "spoken_content": {
             "type": "string",
-            "description": "Exact verbatim spoken words or sung lyrics only. Never emit non-verbal-only actions or silence placeholders."
+            "description": "Exact verbatim spoken words or character-sung lyrics only (never put music descriptions, non-verbal actions, or silence placeholders here)."
         },
         "post_dialogue_note": {
             "type": "string",
@@ -963,7 +975,7 @@ def build_minimax_h3_response_schema(
     if resolved["visual_sentence_array_mode"]:
         visual_schema: dict[str, Any] = {
             "type": "array",
-            "description": "Ordered list of chronological visual sentences for this segment (one complete descriptive sentence per entry) following the active preset's density, aliasing, and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active camera movement, AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment—especially across hard cuts and continuation segments after an input <Video N> ends.",
+            "description": "Ordered list of chronological visual sentences for this segment (one complete descriptive sentence per entry) following the active preset's density, aliasing, and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active view movement (never drop view movement; lead with bare motion terms anchored to scene content like 'Push In on <Subject 1>', 'Truck Left alongside <Subject 1>', or 'Arc Left around <Subject 1>' without writing the words 'camera' or 'shot' in continuous non-cut segments), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment—especially across hard cuts and continuation segments after an input <Video N> ends.",
             "items": {
                 "type": "string",
                 "description": "One complete chronological visual sentence for this segment ending with punctuation (no '[VISUAL]:' or '[Shot N]' wrappers)."
@@ -974,13 +986,14 @@ def build_minimax_h3_response_schema(
         if resolved["max_sentences_per_segment"] > 0:
             visual_schema["maxItems"] = int(resolved["max_sentences_per_segment"])
     else:
-        visual_schema = {"type": "string", "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active camera movement, AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment—especially across hard cuts and continuation segments after an input <Video N> ends."}
+        visual_schema = {"type": "string", "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active view movement (never drop view movement; lead with bare motion terms anchored to scene content like 'Push In on <Subject 1>', 'Truck Left alongside <Subject 1>', or 'Arc Left around <Subject 1>' without writing the words 'camera' or 'shot' in continuous non-cut segments), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment—especially across hard cuts and continuation segments after an input <Video N> ends."}
 
+    seg_music_desc = ("Omit in no-audio transfer mode unless in-frame music is explicitly requested." if resolved["music_na_required"] else "Audible music cue in this interval (compiles to '[MUSIC]: ...' in the timeline). Populate on every segment where music, a song, or musical accompaniment is audible or requested—audio_channels.non_diegetic_music at the end of the prompt never replaces timeline[*].music, and speech_lines for singing never replaces it either. State the music directly without 'diegetic'/'non-diegetic' labels; name '<Subject N>' only when physically playing. Omit when no music plays.")
     seg_props.update({
         "visual": visual_schema,
         "speech_lines": {
             "type": "array",
-            "description": "Optional spoken dialogue or subject-sung vocal lines in this interval. Omit or leave empty when silent.",
+            "description": "Optional spoken dialogue or character-sung verbatim lyric lines in this interval. Keep accompanying music in timeline[*].music rather than omitting music. Omit or leave empty when silent.",
             "items": {
                 "type": "object",
                 "properties": speech_item_props,
@@ -993,7 +1006,7 @@ def build_minimax_h3_response_schema(
         },
         "music": {
             "type": "string",
-            "description": "Audible music cue in this interval (compiles to '[MUSIC]: ...' in the timeline). Populate whenever music is heard or requested in the timeline—do not omit merely because audio_channels.non_diegetic_music is also filled. Avoid 'diegetic'/'non-diegetic' labels; name '<Subject N>' only when physically playing. Omit only when no music is present."
+            "description": seg_music_desc
         },
     })
     root_props["timeline"] = {
@@ -1009,10 +1022,10 @@ def build_minimax_h3_response_schema(
 
     # 5. audio_channels (strictly overall_soundscape + non_diegetic_music; zero invented acoustic sub-objects).
     soundscape_desc = "Continuous English paragraph summarizing ambient room tone, environmental sound, physical action sounds, and nonverbal human sounds. Never include '<d>' tags. Use 'N/A' only on explicit silence."
-    music_desc = "English description of background score instrumentation, tempo, rhythm, and dynamics, or 'N/A' strictly when no background music exists."
+    music_desc = "Closing summary of background score instrumentation, tempo, rhythm, and dynamics, or 'N/A' strictly when no background music exists. Does not replace per-segment timeline[*].music."
     if resolved["audio_mode"] == "audio_reuse":
         soundscape_desc = "Begin with '<Audio 1>' summarizing synchronized ambient room acoustics and physical action sounds across the duration."
-        music_desc = "Begin with '<Audio 1>' describing the full copied music/soundtrack throughout the video (never 'N/A')."
+        music_desc = "Begin with '<Audio 1>' summarizing the full copied music/soundtrack across the video (never 'N/A'). Also populate timeline[*].music on active segments."
     elif resolved["separate_audio1_override"]:
         soundscape_desc = "English summary of ambient/physical sound, OR exact literal 'Supplied by <Audio 1>.' when reference audio is supplied separately."
         music_desc = "English description of background score or 'N/A', OR exact literal 'No additional music requested.' when reference audio is supplied separately."
@@ -1079,21 +1092,71 @@ def _build_minified_h3_skeleton(schema: dict[str, Any]) -> str:
     return json.dumps(skeleton, ensure_ascii=False, separators=(",", ":"))
 
 
-def project_h3_instruction_for_json_schema(assembled_instruction: str, response_schema: dict[str, Any], resolved_config: dict[str, Any]) -> str:
-    """Frame an assembled MiniMax H3 preset + query instruction with top & bottom JSON schema contracts (zero preset duplication)."""
+def project_h3_instruction_for_json_schema(assembled_instruction: str, response_schema: dict[str, Any], resolved_config: dict[str, Any], query_block: str = "") -> str:
+    """Place the JSON schema contract after the base preset (and before query_block) with footer guardrails after query_block, keeping Principle 1 at top and jailbreak outermost."""
     skeleton = _build_minified_h3_skeleton(response_schema)
     props = response_schema.get("properties", {})
     active_keys = list(props.keys())
     required_keys = list(response_schema.get("required", []))
     optional_keys = [k for k in active_keys if k not in required_keys]
 
-    top_header = "\n".join([
+    pics = resolved_config["declared_downstream_pictures"]
+    vids = resolved_config["declared_downstream_videos"]
+    auds = resolved_config["declared_downstream_audios"]
+    audio_mode = resolved_config.get("audio_mode", "flexible")
+    received_parts: list[str] = []
+    excluded_parts: list[str] = []
+    if pics == 0:
+        excluded_parts.append("pictures (NO <Picture N> tags or definitions)")
+    elif pics is not None:
+        received_parts.append(f"up to {pics} picture(s) (<Picture 1>..<Picture {pics}>)" if pics > 1 else "up to 1 picture (<Picture 1>)")
+    else:
+        received_parts.append("pictures (<Picture N> when provided)")
+    if vids == 0:
+        excluded_parts.append("videos (NO <Video N> tags or definitions)")
+    elif vids is not None:
+        received_parts.append(f"up to {vids} video(s) (<Video 1>..<Video {vids}>)" if vids > 1 else "1 video (<Video 1>)")
+    else:
+        received_parts.append("videos (<Video N> when provided)")
+    if auds == 0 or audio_mode == "none":
+        excluded_parts.append("audio tracks (NO <Audio N> tags or <Audio N> definitions anywhere)")
+    elif auds is not None:
+        role_note = " as reused soundtrack" if audio_mode == "audio_reuse" else (" as voice-timbre reference" if audio_mode == "audio_reference" else "")
+        received_parts.append(f"up to {auds} audio track(s) (<Audio 1>..<Audio {auds}>{role_note})" if auds > 1 else f"1 audio track (<Audio 1>{role_note})")
+    else:
+        received_parts.append("audio tracks (<Audio N> when provided)")
+
+    media_availability_lines: list[str] = ["Downstream Video Model Media Availability (Overrides Conflicting Preset or system_query Tag Requests):"]
+    if received_parts:
+        media_availability_lines.append(f"- The downstream video model RECEIVES: {'; '.join(received_parts)}.")
+    if excluded_parts:
+        media_availability_lines.append(f"- The downstream video model DOES NOT RECEIVE: {'; '.join(excluded_parts)}. Never invent or emit tags for media the video model does not receive, even if `system_query` or the base preset mentions them.")
+    if "subjects" in active_keys:
+        media_availability_lines.append("- Never place `<Picture N>`, `<Video N>`, or `<Audio N>` declarations inside `subjects`; `subjects` is strictly for visual `<Subject N>` characters/objects, and any permitted media declarations belong in `standalone_media`.")
+
+    min_seg = int(resolved_config.get("min_segments") or 0)
+    max_seg = int(resolved_config.get("max_segments") or 0)
+    seg_count_note = ""
+    if min_seg > 0 or max_seg > 0:
+        if min_seg > 0 and max_seg > 0:
+            seg_bound_desc = f"{min_seg} to {max_seg}" if min_seg != max_seg else f"exactly {min_seg}"
+        elif min_seg > 0:
+            seg_bound_desc = f"at least {min_seg}"
+        else:
+            seg_bound_desc = f"at most {max_seg}"
+        seg_count_note = (f"- Timeline segment count: the `timeline` array must contain {seg_bound_desc} contiguous chronological segment(s) covering 00.00s through the exact requested duration, overriding any open-ended grouping limit; give every segment a non-empty `visual` description and valid `start_seconds < end_seconds` rather than repeating or stubbing entries.")
+
+    top_header_lines = [
         "## Structured JSON Output Contract (Highest Priority — Overrides Plain-Text Formatting Only)",
         "Follow EVERY visual, motion, identity, replacement, variant, dialogue, sound, and media-ownership rule in the preset and user request below, but serialize your final response ONLY as ONE valid JSON object matching the active response schema.",
         f"Active JSON shape (required keys {json.dumps(required_keys)}, optional keys {json.dumps(optional_keys)}):",
         skeleton,
-        "Do NOT output raw plain-text section headers (`subject_definitions:`, `summary:`, `retention_analysis:`, `detailed_description:`, `integrated_multimodal_description:`, `Timeline:`, `[VISUAL]:`, `[SPEECH]:`, `[SOUNDS]:`, `[MUSIC]:`) or markdown code fences outside JSON; the downstream compiler renders those exact MiniMax H3 tags deterministically from the JSON fields. Whenever the preset or user asks for `[SPEECH]`, `[SOUNDS]`, or `[MUSIC]` in the timeline, you MUST populate `timeline[*].speech_lines`, `timeline[*].sounds`, or `timeline[*].music` so the compiler renders those tags.",
-    ])
+        *media_availability_lines,
+    ]
+    if seg_count_note:
+        top_header_lines.append(seg_count_note)
+    top_header_lines.append("Do NOT output raw plain-text section headers (`subject_definitions:`, `summary:`, `retention_analysis:`, `detailed_description:`, `integrated_multimodal_description:`, `Timeline:`, `[VISUAL]:`, `[SPEECH]:`, `[SOUNDS]:`, `[MUSIC]:`) or markdown code fences outside JSON; the downstream compiler renders those exact MiniMax H3 tags deterministically from the JSON fields. Whenever the preset, `system_query`, `user_query`, or user prompt requests `[SPEECH]`, `[SOUNDS]`, or `[MUSIC]` in the timeline, populate `timeline[*].speech_lines`, `timeline[*].sounds`, or `timeline[*].music` on the active segments so those tags render.")
+    top_header = "\n".join(top_header_lines)
 
     mapping_lines = [
         "## Final JSON Field Mapping & Active Preset Guardrails",
@@ -1108,9 +1171,9 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
                 prov_fields.append("\"provenance_pictures\":[int]")
             if "provenance_videos" in subj_props:
                 prov_fields.append("\"provenance_videos\":[int]")
-            mapping_lines.append(f"  - `subject_definitions:` (<Subject N>) -> `subjects` items: `{{\"id\":int,\"description\":str,{','.join(prov_fields)}}}` (set `provenance_videos` for non-replaced subjects kept from `<Video N>` and `provenance_pictures` for subjects sourced from `<Picture N>`).")
+            mapping_lines.append(f"  - `subject_definitions:` `<Subject N>` entries -> `subjects` items: `{{\"id\":int,\"description\":str,{','.join(prov_fields)}}}` (set `provenance_videos` for non-replaced subjects kept from `<Video N>` and `provenance_pictures` for subjects sourced from `<Picture N>`). Always write bare `<Subject N>` tags in prose, never wrapped in parentheses.")
         else:
-            mapping_lines.append("  - `subject_definitions:` (<Subject N>) -> `subjects` items: `{\"id\":int,\"description\":str}`.")
+            mapping_lines.append("  - `subject_definitions:` `<Subject N>` entries -> `subjects` items: `{\"id\":int,\"description\":str}`. Always write bare `<Subject N>` tags in prose, never wrapped in parentheses.")
     if "standalone_media" in active_keys:
         sm_enum = props["standalone_media"]["items"]["properties"]["media_type"]["enum"]
         sm_line = f"  - `subject_definitions:` standalone media lines -> `standalone_media` items: `{{\"media_type\":{json.dumps(sm_enum)},\"id\":int,\"declaration\":str}}`."
@@ -1144,9 +1207,10 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     has_shot_fields = "shot_number" in seg_schema_props
     shot_mapping = "\"is_hard_cut\":bool(opt),\"shot_number\":int(opt)," if has_shot_fields else ""
     visual_mapping = "\"visual\":[str]" if visual_is_array else "\"visual\":str"
+    timeline_channels_note = ("  - Timeline `[SOUNDS]` / `[SPEECH]` requests: honor preset, `system_query`, `user_query`, and user prompt requests by populating `timeline[*].sounds` and `timeline[*].speech_lines` on active segments." if resolved_config.get("music_na_required") else "  - Timeline `[MUSIC]` / `[SOUNDS]` / `[SPEECH]` requests: honor preset, `system_query`, `user_query`, and user prompt requests by populating `timeline[*].music`, `timeline[*].sounds`, and `timeline[*].speech_lines` on active segments. Neither `audio_channels.non_diegetic_music` nor `speech_lines` replaces `timeline[*].music` when music or song accompaniment is active.")
     mapping_lines.extend([
         f"  - `Timeline:` -> `timeline` items: `{{\"start_seconds\":num,\"end_seconds\":num,{shot_mapping}{visual_mapping},\"speech_lines\":[{{\"speaker_alias\":str,\"delivery_before\":str(opt),\"language\":str,\"spoken_content\":str,\"post_dialogue_note\":str(opt)}}](opt),\"sounds\":str(opt),\"music\":str(opt)}}` (omit `[VISUAL]:`/`[Shot N]`/`[SPEECH]:`/`<d>...</d>`/`[SOUNDS]:`/`[MUSIC]:` wrappers inside string values).",
-        "  - Timeline `[MUSIC]` / `[SOUNDS]` / `[SPEECH]` requests: always honor user or preset requests for timeline music, sound, or speech cues by populating `timeline[*].music`, `timeline[*].sounds`, and `timeline[*].speech_lines` (never omit `timeline[*].music` merely because `audio_channels.non_diegetic_music` is also filled).",
+        timeline_channels_note,
         "  - `overall_soundscape:` & `non_diegetic_music:` -> `audio_channels`: `{\"overall_soundscape\":str,\"non_diegetic_music\":str}`.",
         "- Visual & environment continuity: keep full preset prose density inside every `timeline[*].visual` entry (do not compress into terse summaries), explicitly describing the surrounding setting, background elements, atmosphere, and lighting in EVERY segment—especially after an input `<Video N>` ends or across cuts—so a subject `<Picture N>` background never takes over the scene.",
     ])
@@ -1160,14 +1224,16 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
         else:
             bound_desc = f"at most {max_s}"
         mapping_lines.append(f"- Visual sentence list: each `timeline[*].visual` array must contain {bound_desc} chronological visual sentence(s) (one complete sentence per element, with no `[VISUAL]:` or `[Shot N]` wrappers).")
+    if seg_count_note:
+        mapping_lines.append(seg_count_note)
     detected_cuts = resolved_config.get("detected_scene_cuts")
     if detected_cuts == []:
-        mapping_lines.append("- Continuous single-shot clip: zero scene cuts were detected in this clip (`[Shot 1]` only across all segments; do not invent hard cuts or `[Shot 2+]` tags).")
+        mapping_lines.append("- Continuous single-shot clip: zero scene cuts were detected in this clip (`[Shot 1]` only across all segments; do not invent hard cuts or `[Shot 2+]` tags). Keep describing view movement—never drop it—by placing bare motion terms anchored to scene content directly in `timeline[*].visual` (like 'Push In on <Subject 1>', 'Truck Left alongside <Subject 1>') without writing the words 'camera' or 'shot'.")
     elif isinstance(detected_cuts, list) and detected_cuts:
         cut_labels = ", ".join(f"{float(c):.2f}s" for c in detected_cuts)
-        mapping_lines.append(f"- Detected scene-cut timestamps: align segment boundaries and hard-cut transitions (`is_hard_cut: true` + incremented `shot_number`) near [{cut_labels}], and keep all other segment transitions continuous (`is_hard_cut: false`).")
+        mapping_lines.append(f"- Detected scene-cut timestamps: align segment boundaries and hard-cut transitions (`is_hard_cut: true` + incremented `shot_number`) near [{cut_labels}], and keep all other segment transitions continuous (`is_hard_cut: false`). In continuous non-cut segments, keep describing view movement by leading with bare motion terms anchored to scene content (like 'Push In on <Subject 1>', 'Truck Left alongside <Subject 1>') without writing the words 'camera' or 'shot'.")
     else:
-        mapping_lines.append("- Shot-cut discipline: segment count is unrelated to shot count; leave `is_hard_cut` false/omitted and do not increment `shot_number` unless an instantaneous hard camera cut is completely certain.")
+        mapping_lines.append("- Shot-cut discipline: segment count is unrelated to shot count; leave `is_hard_cut` false/omitted and do not increment `shot_number` unless an instantaneous hard camera cut is completely certain. In continuous non-cut segments, keep describing view movement by leading with bare motion terms anchored to scene content (like 'Push In on <Subject 1>', 'Truck Left alongside <Subject 1>') without writing the words 'camera' or 'shot'.")
 
     bounds_notes: list[str] = []
     pics = resolved_config["declared_downstream_pictures"]
@@ -1193,6 +1259,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
             bounds_notes.append(f"at most {auds} audios (IDs 1..{auds})" if auds > 1 else "at most 1 audio (<Audio 1>)")
     if bounds_notes:
         mapping_lines.append(f"- Declared media tag limits: {'; '.join(bounds_notes)}.")
+    mapping_lines.extend(media_availability_lines)
     if resolved_config["video_scope"] == "retention_only":
         mapping_lines.append("- `<Video N>` visibility: allowed ONLY inside `retention_analysis` (never in `subjects`, `standalone_media`, `summary`, or `timeline`).")
     elif resolved_config["video_scope"] == "no_timeline":
@@ -1205,10 +1272,23 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     mapping_lines.append(f"Return ONLY valid JSON matching: {skeleton}")
     footer = "\n".join(mapping_lines)
 
-    body = assembled_instruction.strip()
-    if body:
-        return f"{top_header}\n\n{body}\n\n{footer}"
-    return f"{top_header}\n\n{footer}"
+    parts: list[str] = []
+    if assembled_instruction:
+        parts.append(assembled_instruction.rstrip("\n") if assembled_instruction.endswith("\n\n") else assembled_instruction)
+    parts.append(top_header)
+    if query_block:
+        parts.append(query_block)
+    parts.append(footer)
+    sep = "\n\n"
+    out = ""
+    for part in parts:
+        if not out:
+            out = part
+        elif out.endswith("\n") or part.startswith("\n"):
+            out = out + ("\n" if not out.endswith("\n\n") and not part.startswith("\n\n") else "") + part
+        else:
+            out = out + sep + part
+    return out
 
 
 def _extract_h3_json_object(raw_text: str) -> dict[str, Any]:
@@ -1387,6 +1467,7 @@ def _strip_invalid_h3_tags_from_text(text: str, invalid_tags: set[str]) -> str:
         escaped = re.escape(tag)
         cleaned = re.sub(rf",?\s*(?:weakly\s+)?referenced\s+from\s+{escaped}(?:\s+and\s+{escaped})*\.?", "", cleaned, flags=re.IGNORECASE)
         cleaned = cleaned.replace(tag, "")
+    cleaned = re.sub(r"\b(is|are)\s+\1\b", r"\1", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s{2,}", " ", cleaned)
     cleaned = re.sub(r"\s+([,.;:])", r"\1", cleaned).strip()
     if had_trailing_period and cleaned and not cleaned.endswith((".", "!", "?", ":")):
@@ -1600,6 +1681,19 @@ def validate_compiled_h3_prompt(prompt: str, config: dict[str, Any] | None = Non
             if len(set(_H3_SUBJECT_TAG_RE.findall(sp_line))) > 1:
                 errors.append(f"Active preset permits at most one '<Subject N>' per [SPEECH] line: '{sp_line[:80]}'.")
 
+    if tl_section:
+        if int(cfg.get("_empty_visual_segments") or 0) > 0 or re.search(r"^\[VISUAL\]:(?:\s*\[Shot\s+\d+\])?[ \t]*$", tl_section, re.MULTILINE):
+            errors.append("Timeline contains an empty '[VISUAL]:' segment.")
+        seg_count = len(re.findall(r"^\[VISUAL\]:", tl_section, re.MULTILINE))
+        min_seg = int(cfg.get("min_segments") or 0)
+        max_seg = int(cfg.get("max_segments") or 0)
+        if min_seg > 0 and max_seg > 0 and max_seg < min_seg:
+            max_seg = min_seg
+        if min_seg > 0 and seg_count < min_seg:
+            errors.append(f"Timeline has {seg_count} segment(s), below min_segments={min_seg}.")
+        if max_seg > 0 and seg_count > max_seg:
+            errors.append(f"Timeline has {seg_count} segment(s), exceeding max_segments={max_seg}.")
+
     return {"valid": len(errors) == 0, "envelope": envelope, "base_preset": cfg.get("base_preset", "auto"), "errors": errors, "warnings": warnings}
 
 
@@ -1662,6 +1756,14 @@ def compile_h3_json_to_prompt_state(
                     continue
                 s_id = _safe_positive_int(item.get("id"), idx)
                 desc = str(item.get("description") or "").strip()
+                misfiled_media = re.match(r"^<(Picture|Video|Audio)\s+(\d+)>(.*)$", desc, re.IGNORECASE)
+                if misfiled_media:
+                    m_type = misfiled_media.group(1).capitalize()
+                    m_id = int(misfiled_media.group(2))
+                    m_decl = misfiled_media.group(3).lstrip(" :.-").strip()
+                    raw_line = _format_standalone_media_line(m_type, m_id, m_decl, def_syntax)
+                    definitions.append({"kind": m_type.lower(), "id": m_id, "text": m_decl, "subject_id": f"<{m_type} {m_id}>", "raw": raw_line})
+                    continue
                 raw_prov_mode = item.get("provenance_mode")
                 prov_mode = str(raw_prov_mode).strip() if raw_prov_mode is not None and str(raw_prov_mode).strip() else None
                 raw_pics = item.get("provenance_pictures")
@@ -1797,10 +1899,17 @@ def compile_h3_json_to_prompt_state(
         raise ValueError("vlm_json.timeline must be a non-empty list.")
 
     parsed_segments: list[tuple[float, int, dict[str, Any]]] = []
+    empty_visual_count = 0
     cursor = 0.0
     for orig_idx, seg in enumerate(raw_timeline):
         if not isinstance(seg, dict):
             continue
+        vis_probe = _normalize_h3_visual_field(seg.get("visual"))
+        if not vis_probe:
+            empty_visual_count += 1
+            has_other = bool(seg.get("speech_lines") or seg.get("speech") or str(seg.get("sounds") or "").strip() or str(seg.get("music") or "").strip())
+            if not has_other:
+                continue
         raw_start = seg.get("start_seconds")
         raw_end = seg.get("end_seconds")
         try:
@@ -1951,6 +2060,8 @@ def compile_h3_json_to_prompt_state(
                         entry["raw"] = _strip_invalid_h3_tags_from_text(entry["raw"], invalid_set)
                     if entry.get("text"):
                         entry["text"] = _strip_invalid_h3_tags_from_text(entry["text"], invalid_set)
+                    if entry.get("kind") == "subject" and re.fullmatch(r"<Subject\s+\d+>\s*(?::|\bis\b|\bare\b)?\s*\.?", str(entry.get("raw") or "").strip(), re.IGNORECASE):
+                        continue
                     cleaned_defs.append(entry)
                 definitions = cleaned_defs
                 retention_lines = [line for line in retention_lines if not any(tag in line for tag in invalid_set)]
@@ -1997,6 +2108,8 @@ def compile_h3_json_to_prompt_state(
         compiled_prompt = compile_h3_prompt(prompt_state_str)
 
     validation_cfg = dict(config) if config else {"envelope": envelope}
+    if empty_visual_count > 0:
+        validation_cfg["_empty_visual_segments"] = empty_visual_count
     report = validate_compiled_h3_prompt(compiled_prompt, validation_cfg)
     if scene_cut_warnings:
         report["warnings"].extend(scene_cut_warnings)

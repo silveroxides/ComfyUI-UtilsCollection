@@ -8,7 +8,7 @@ from ..minimax_h3_vlm_experimental_presets import minimax_h3_system_instructions
 from ..minimax_h3_vlm_presets import minimax_h3_system_instructions_vlm, minimax_h3_vlm_jailbreak_prefix, minimax_h3_vlm_jailbreak_suffix
 from ..vlm_motion_presets import motion_system_instructions_vlm
 from ..vlm_presets import additional_instructions_vlm, system_instructions_vlm
-from .vlm_nodes import ResponseSchema, UC_VLMSysInstrAdvPresets
+from .vlm_nodes import ResponseSchema
 
 MiniMaxH3CoordinatorConfig = io.Custom("MINIMAX_H3_COORDINATOR_CONFIG")
 MiniMaxH3ContextConfig = io.Custom(MINIMAX_H3_CONTEXT_CONFIG_TYPE)
@@ -150,6 +150,8 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
                 io.Int.Input("max_sentences_per_segment", default=0, min=0, max=20, step=1, optional=True, tooltip="Maximum number of visual sentences per timeline segment enforced by the response schema. Leave at 0 (default) for no upper sentence limit. Set 1 or higher to cap each segment's visual sentence list at this count; if set below min_sentences_per_segment, it is raised to match the minimum."),
                 io.String.Input("detected_scene_cuts", default="", multiline=False, optional=True, tooltip="Optional detected video scene-cut timestamps in seconds (connect scene_cuts_list from H3 Reference Video Segments (List), or enter a JSON list like '[2.38]' or '[]'). Leave empty (default) to let the VLM decide shot cuts; pass '[]' to lock the clip to a single continuous shot with no extra shot tags; pass cut timestamps to guide the VLM and snap compiled shot transitions to those real cuts."),
                 io.Float.Input("scene_cut_tolerance", default=0.5, min=0.0, max=2.0, step=0.05, optional=True, tooltip="Maximum time difference in seconds allowed when matching a VLM segment boundary to a detected scene cut. Default 0.50s handles typical 2–4 fps video sampling offsets; raise slightly for lower sampling frame rates or lower toward 0.0 for stricter timestamp matching."),
+                io.Int.Input("min_segments", default=0, min=0, max=200, step=1, optional=True, tooltip="Minimum number of timeline segments requested in the prompt contract and validated by H3 JSON to Prompt. Leave at 0 (default) for no segment minimum."),
+                io.Int.Input("max_segments", default=0, min=0, max=200, step=1, optional=True, tooltip="Maximum number of timeline segments requested in the prompt contract and validated by H3 JSON to Prompt. Leave at 0 (default) for no upper segment limit; if set below min_segments, it is raised to match the minimum."),
             ],
             outputs=[
                 io.String.Output("system_instruction", display_name="system_instruction", tooltip="Assembled VLM system instruction framed with the active JSON output contract and downstream media limits. Connect to your VLM or Gemini system prompt input."),
@@ -173,8 +175,26 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
         max_sentences_per_segment: int = 0,
         detected_scene_cuts: str = "",
         scene_cut_tolerance: float = 0.5,
+        min_segments: int = 0,
+        max_segments: int = 0,
     ) -> io.NodeOutput:
-        base_instruction = UC_VLMSysInstrAdvPresets._assemble_instruction.__func__(cls, preset, jailbreak, system_query, user_query)
+        presets_dict = cls.get_presets()
+        additional = cls.get_additional_instructions()
+        preset_text = presets_dict.get(preset, "")
+        query_block = ""
+        if system_query:
+            sq_prefix = additional.get("system_query_prefix", "")
+            sq_suffix = additional.get("system_query_suffix", "")
+            query_block = sq_prefix + system_query
+            if user_query:
+                uq_prefix = additional.get("user_query_prefix", "")
+                uq_suffix = additional.get("user_query_suffix", "")
+                query_block += uq_prefix + user_query + uq_suffix
+            query_block += sq_suffix
+        elif user_query:
+            uq_prefix = additional.get("user_query_prefix", "")
+            uq_suffix = additional.get("user_query_suffix", "")
+            query_block = uq_prefix + user_query + uq_suffix
         coordinator_config = resolve_minimax_h3_preset_settings(
             preset=preset,
             downstream_pictures=downstream_pictures,
@@ -185,6 +205,8 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
             max_sentences_per_segment=max_sentences_per_segment,
             detected_scene_cuts=detected_scene_cuts,
             scene_cut_tolerance=scene_cut_tolerance,
+            min_segments=min_segments,
+            max_segments=max_segments,
         )
         pruned_schema = build_minimax_h3_response_schema(
             preset=preset,
@@ -196,13 +218,18 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
             max_sentences_per_segment=max_sentences_per_segment,
             detected_scene_cuts=detected_scene_cuts,
             scene_cut_tolerance=scene_cut_tolerance,
+            min_segments=min_segments,
+            max_segments=max_segments,
         )
-        final_system_instruction = project_h3_instruction_for_json_schema(base_instruction, pruned_schema, coordinator_config)
+        final_system_instruction = project_h3_instruction_for_json_schema(preset_text, pruned_schema, coordinator_config, query_block=query_block)
+        if jailbreak:
+            final_system_instruction = additional.get("jailbreak_prefix", "") + final_system_instruction + additional.get("jailbreak_suffix", "")
         vis_mode = f"array[min={coordinator_config['min_sentences_per_segment']},max={coordinator_config['max_sentences_per_segment']}]" if coordinator_config["visual_sentence_array_mode"] else "string"
+        seg_bounds = f"{coordinator_config['min_segments']}..{coordinator_config['max_segments']}" if (coordinator_config["min_segments"] > 0 or coordinator_config["max_segments"] > 0) else "auto"
         det_cuts = coordinator_config["detected_scene_cuts"]
         cuts_desc = "vlm_auto" if det_cuts is None else ("locked_single_shot" if not det_cuts else f"{det_cuts} (tol=±{coordinator_config['scene_cut_tolerance']:.2f}s)")
         logging.info(
-            "[UC_MiniMaxH3VLMResponseSchemaPresets] preset=%s (%s) | media=P:%s/V:%s/A:%s audio=%s | visual=%s | scene_cuts=%s",
+            "[UC_MiniMaxH3VLMResponseSchemaPresets] preset=%s (%s) | media=P:%s/V:%s/A:%s audio=%s | visual=%s | segments=%s | scene_cuts=%s",
             coordinator_config["preset"],
             coordinator_config["envelope"],
             "flex" if coordinator_config["declared_downstream_pictures"] is None else coordinator_config["declared_downstream_pictures"],
@@ -210,6 +237,7 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
             "flex" if coordinator_config["declared_downstream_audios"] is None else coordinator_config["declared_downstream_audios"],
             coordinator_config["audio_mode"],
             vis_mode,
+            seg_bounds,
             cuts_desc,
         )
         return io.NodeOutput(final_system_instruction, pruned_schema, coordinator_config)

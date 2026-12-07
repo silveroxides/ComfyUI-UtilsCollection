@@ -876,7 +876,7 @@ def test_minimax_h3_full_reference_common_contracts():
     task_types = ("keyframe completion", "reference generation", "video editing", "video continuation", "audio reuse", "audio reference")
     visible_markers = ("fully_preserved", "partially_preserved", "attribute_transfer", "weak_reference")
     audio_markers = ("fully_copy", "partially_copy", "reference", "weak_reference")
-    camera_terms = ("Zoom In / Zoom Out", "Push In / Pull Out", "Pan Left / Pan Right", "Truck Left / Truck Right", "Tilt Up / Tilt Down", "Pedestal Up / Pedestal Down", "Arc Shot", "Tracking Shot", "Static Shot", "Shake Slightly / Shake Strongly", "POV", "Roll Clockwise / Roll Counterclockwise")
+    camera_terms = ("Zoom In / Zoom Out", "Push In / Pull Out", "Pan Left / Pan Right", "Truck Left / Truck Right", "Tilt Up / Tilt Down", "Pedestal Up / Pedestal Down", "Arc Left / Arc Right", "Tracking", "Static", "Shake Slightly / Shake Strongly", "POV", "Roll Clockwise / Roll Counterclockwise")
     required = ("<Subject N>", "<Picture N>", "<Video N>", "<Audio N>", "says in an off-screen voiceover", "<scenetrans>", "<cutoff>", "one to four sentences", "one to three English sentences")
 
     for runtime_key, readable_name in H3_FULL_REFERENCE_PRESETS:

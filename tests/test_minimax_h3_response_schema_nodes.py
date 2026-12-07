@@ -37,6 +37,8 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
         "max_sentences_per_segment",
         "detected_scene_cuts",
         "scene_cut_tolerance",
+        "min_segments",
+        "max_segments",
     ]
     assert all(getattr(inp, "tooltip", None) for inp in schema.inputs)
     assert all(getattr(out, "tooltip", None) for out in schema.outputs)
@@ -162,6 +164,39 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     with pytest.raises(ValueError, match="detected_scene_cuts"):
         node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 0, "not-a-timestamp", 0.5)
 
+    # Optional timeline segment-count bounds (guided via instruction + validated post-VLM; omitted from schema minItems/maxItems to avoid Gemini CFG 400 INVALID_ARGUMENT).
+    assert "minItems" not in flat_schema["properties"]["timeline"] and "maxItems" not in flat_schema["properties"]["timeline"]
+    assert flat_cfg["min_segments"] == 0 and flat_cfg["max_segments"] == 0
+
+    seg_min_instr, seg_min_schema, seg_min_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 0, "", 0.5, 12, 0).args
+    jsonschema.Draft7Validator.check_schema(seg_min_schema)
+    assert "minItems" not in seg_min_schema["properties"]["timeline"] and "maxItems" not in seg_min_schema["properties"]["timeline"]
+    assert seg_min_cfg["min_segments"] == 12 and seg_min_cfg["max_segments"] == 0 and "at least 12" in seg_min_instr
+
+    _, seg_max_schema, seg_max_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 0, "", 0.5, 0, 17).args
+    jsonschema.Draft7Validator.check_schema(seg_max_schema)
+    assert "minItems" not in seg_max_schema["properties"]["timeline"] and "maxItems" not in seg_max_schema["properties"]["timeline"]
+    assert seg_max_cfg["max_segments"] == 17
+
+    seg_clamp_instr, seg_clamp_schema, seg_clamp_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 0, "", 0.5, 17, 10).args
+    jsonschema.Draft7Validator.check_schema(seg_clamp_schema)
+    assert "minItems" not in seg_clamp_schema["properties"]["timeline"] and "maxItems" not in seg_clamp_schema["properties"]["timeline"]
+    assert seg_clamp_cfg["min_segments"] == 17 and seg_clamp_cfg["max_segments"] == 17 and "exactly 17" in seg_clamp_instr
+
+    media_emph_instr, _, _ = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "Include <Audio 1> if needed.", "16.5 seconds", 1, 0, 0, "none").args
+    assert "Downstream Video Model Media Availability" in media_emph_instr
+    assert "DOES NOT RECEIVE: videos (NO <Video N> tags or definitions); audio tracks (NO <Audio N> tags or <Audio N> definitions anywhere)" in media_emph_instr
+    assert media_emph_instr.index("Downstream Video Model Media Availability") < media_emph_instr.index("Include <Audio 1> if needed.") < media_emph_instr.rindex("Downstream Video Model Media Availability")
+    # Preset Principle 1 stays at the top (no schema header above it), and jailbreak wraps outermost around everything.
+    jb_instr, _, _ = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", True, "Include <Audio 1> if needed.", "16.5 seconds", 1, 0, 0, "none").args
+    additional = node.get_additional_instructions()
+    jb_prefix = additional["jailbreak_prefix"]
+    jb_suffix = additional["jailbreak_suffix"]
+    preset_body = vlm_presets.system_instructions_vlm["video_timeline_minimax_h3_storyboard_any2va_system_instruction"]
+    assert jb_instr.startswith(jb_prefix) and jb_instr.endswith(jb_suffix)
+    assert jb_instr[len(jb_prefix):].startswith(preset_body[:120])
+    assert jb_instr.index(preset_body) < jb_instr.index("## Structured JSON Output Contract") < jb_instr.index("Include <Audio 1> if needed.") < jb_instr.index("## Final JSON Field Mapping")
+
 
 def test_minimax_h3_json_to_prompt_contract():
     compiler = utils_nodes.UC_MiniMaxH3JSONToPrompt
@@ -210,6 +245,77 @@ def test_minimax_h3_json_to_prompt_contract():
     }
     _, _, sb_rep_str = compiler.execute(json.dumps(sb_doc), sb_cfg, "raise_error", 2, 2.5).args
     assert any("Storyboard" in e for e in json.loads(sb_rep_str)["errors"])
+
+    # Segment count & empty visual guard against underspecified or conform-padded stub items.
+    _, _, min_seg_cfg = coord.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 0, "", 0.5, 2, 2).args
+    _, _, min_seg_rep_str = compiler.execute(json.dumps(s4_doc), min_seg_cfg, "raise_error", 2, 2.5).args
+    assert any("below min_segments=2" in e for e in json.loads(min_seg_rep_str)["errors"])
+    stub_doc = {
+        "timeline": [
+            {
+                "start_seconds": 0.0,
+                "end_seconds": 2.5,
+                "visual": "Wide shot of a runner on a misty track."
+            },
+            {
+                "start_seconds": 0.0,
+                "end_seconds": 0.0,
+                "visual": ""
+            },
+        ],
+        "audio_channels": {
+            "overall_soundscape": "Soft footsteps.",
+            "non_diegetic_music": "N/A"
+        },
+    }
+    _, stub_state_str, stub_rep_str = compiler.execute(json.dumps(stub_doc), min_seg_cfg, "raise_error", 2, 2.5).args
+    assert json.loads(stub_state_str)["duration"] == 2.5
+    stub_errors = json.loads(stub_rep_str)["errors"]
+    assert any("empty '[VISUAL]:'" in e for e in stub_errors) and any("below min_segments=2" in e for e in stub_errors)
+
+    # Misfiled <Audio 1> inside subjects must be caught by raise_error and dropped cleanly (never turned into "<Subject 3> is is ...") by sanitize_and_warn.
+    _, _, no_aud_cfg = coord.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 1, 0, 0, "none").args
+    misfiled_audio_doc = {
+        "subjects": [
+            {
+                "id": 1,
+                "description": "a woman in a red coat"
+            },
+            {
+                "id": 3,
+                "description": "<Audio 1> is the full soundtrack from the video to be reused."
+            },
+        ],
+        "summary": {
+            "task_types": ["reference generation"],
+            "caption": "<Subject 1> walks down a sunlit street."
+        },
+        "retention_analysis": [
+            {
+                "target_type": "Subject",
+                "target_id": 1,
+                "marker": "fully_preserved",
+                "descriptor": "subject"
+            },
+            {
+                "target_type": "Audio",
+                "target_id": 1,
+                "marker": "fully_copy",
+                "descriptor": "soundtrack"
+            },
+        ],
+        "timeline": [{
+            "start_seconds": 0.0,
+            "end_seconds": 5.0,
+            "visual": "<Subject 1> walks down a sunlit street."
+        }],
+        "audio_channels": {
+            "overall_soundscape": "City street ambience.",
+            "non_diegetic_music": "N/A"
+        },
+    }
+    san_misfiled_prompt, _, _ = compiler.execute(json.dumps(misfiled_audio_doc), no_aud_cfg, "sanitize_and_warn", 2, 2.5).args
+    assert "<Audio 1>" not in san_misfiled_prompt and "<Subject 3>" not in san_misfiled_prompt and "is is" not in san_misfiled_prompt
 
     # B. standalone_5 (t2va): colon defs, no task tags, no retention, catches multi-subject [SPEECH] and undeclared <Picture 1>.
     _, t2va_schema, t2va_cfg = coord.execute("video_timeline_minimax_h3_t2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args

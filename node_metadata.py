@@ -78,7 +78,7 @@ DESCRIPTIONS = {
     "UC_MiniMaxH3VLMSysInstrPresetsExperimental": "Provides experimental system instruction presets for MiniMax H3 video workflows.",
     "UC_MiniMaxH3VLMSysInstrAdvPresets": "Provides MiniMax H3 VLM instructions with explicit user and system overrides.",
     "UC_MiniMaxH3VLMSysInstrAdvPresetsExperimental": "Provides experimental MiniMax H3 instructions with explicit user and system overrides.",
-    "UC_MiniMaxH3VLMResponseSchemaPresets": "Provides all standard and motion MiniMax H3 VLM presets paired with exact per-preset JSON response schemas, downstream media limits, optional per-segment visual sentence count bounds, and optional detected scene-cut locking.",
+    "UC_MiniMaxH3VLMResponseSchemaPresets": "Provides all standard and motion MiniMax H3 VLM presets paired with exact per-preset JSON response schemas, downstream media limits, optional per-segment visual sentence count bounds, optional detected scene-cut locking, and optional timeline segment count bounds.",
     "UC_MiniMaxH3JSONToPrompt": "Compiles structured MiniMax H3 VLM JSON output into the active preset's exact prompt sections with media-tag validation, rectified timestamps, and diagnostics.",
     "UC_AttentionBiasTextEncode": "Encodes text while applying token-level attention bias controls.",
     "UC_EmbeddingDetokenizerAnalysis": "Analyzes stored embedding vectors against every compatible connected text-encoder vocabulary.",
