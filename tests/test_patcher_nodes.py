@@ -2320,6 +2320,9 @@ def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch):
     assert pruned_lay.seq_len == full_lay.seq_len - 2 - (28 - int(vid_masks.keep.sum().item()))
     assert pruned_lay.signature == (6, 7, 4, 4, 14)
     assert torch.equal(pruned_lay.position_ids[:6], full_lay.position_ids[:8][vlm_state["text_rows"]])
+    vlm_only_lay = patcher_helpers.build_pruned_minimax_h3_layout(6, 7, 4, 4, 14, keyframes=None, refs=refs, text_rows=vlm_state["text_rows"], ref_keeps=[None])
+    assert vlm_only_lay.seq_len == full_lay.seq_len - 2
+    assert bool(vlm_only_lay.cond_keep.all())
 
     class FakeMiniMaxDM(minimax_model.MiniMaxH3Model):
 

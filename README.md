@@ -115,7 +115,7 @@ Only one projection is used at a time. The control and `obsolete/` files in the 
 
 #### UC_AdvancedMiniMaxH3ImageToVideo: Qwen-only 1024 VLM example
 
-The optional MiniMax H3 Media Configurator controls separate Picture and Video timestamp syntax. Configured Video timestamps map one-to-one to already-selected images; without them, the Video input is a full 24 fps batch using ComfyUI Core H3 sampling, syntax, and native conditioning. `vlm_resolution` controls Picture token detail while `vlm_video_resolution` independently controls Video token detail. Video blocks remain outside Picture fusion. Audio and its MiniMax H3 audio VAE connect directly to each advanced main node and produce a standalone native audio reference plus Qwen Audio label.
+The optional H3 Video Configurator controls separate Picture and Video timestamp syntax. Configured Video timestamps map one-to-one to already-selected images; without them, the Video input is a full 24 fps batch using ComfyUI Core H3 sampling, syntax, and native conditioning. `vlm_resolution` controls Picture token detail while `vlm_video_resolution` independently controls Video token detail. Video blocks remain outside Picture fusion. Audio and its MiniMax H3 audio VAE connect directly to each advanced main node and produce a standalone native audio reference plus Qwen Audio label.
 
 [Workflow JSON](workflows/UC_AdvancedMiniMaxH3ImageToVideo/QwenOnly_8Image_1024VLM_Workflow.json) | [API workflow JSON](workflows/UC_AdvancedMiniMaxH3ImageToVideo/QwenOnly_8Image_1024VLM_API.json) | [Workflow overview](workflows/UC_AdvancedMiniMaxH3ImageToVideo/QwenOnly_8Image_1024VLM_Overview.png) | [Reference images](https://github.com/silveroxides/ComfyUI-UtilsCollection/releases/download/advanced-minimax-h3-qwen-only-assets-v1/UC_AdvancedMiniMaxH3ImageToVideo_QwenOnly_8Image_1024VLM_References.zip) | [Turbo LoRA used](https://huggingface.co/silveroxides/MiniMax-H3_tests/blob/main/minimax_h3_fl2v_lightx2v_v0.1_dareties_v4_step600_comfy_fro.safetensors)
 
@@ -404,7 +404,7 @@ Skip still, unchanged, or plain areas of Full Video references during MiniMax H3
 
 1. Download the converted reference-pruning LoRA from [silveroxides/MiniMax-H3_tests (codecopsd)](https://huggingface.co/silveroxides/MiniMax-H3_tests/tree/main/codecopsd) and place it in `ComfyUI/models/loras` (or your configured external `loras` folder).
 2. Load it as a LoRA on your MiniMax H3 model using `UC_LoraLoaderModelOnly` or `UC_LoraStackLoaderModelOnly` (both automatically detect and apply it strictly to reference rows).
-3. Add `UC_MiniMaxH3RefTokenPruner` to the model chain and turn on `ref_token_pruning` (`adaptive`, `fixed_rate`, or `threshold`) on `UC_MiniMaxH3MediaConfig` connected to `UC_AdvancedMiniMaxH3RefMediaImageToVideo` or `UC_AdvancedMiniMaxH3ImageToVideo`.
+3. Add `UC_MiniMaxH3RefTokenPruner` to the model chain. For Full Video references, turn on `ref_token_pruning` (`adaptive`, `fixed_rate`, or `threshold`) on `UC_MiniMaxH3MediaConfig`. For reference images, use the optional advanced `ref_image_pruning` setting (`off`, `prune_latent`, `prune_vlm`, or `prune_both`) directly on `UC_AdvancedMiniMaxH3ImageToVideo` or `UC_AdvancedMiniMaxH3RefMediaImageToVideo`.
 
 ### MiniMax H3 PDD Acc models
 

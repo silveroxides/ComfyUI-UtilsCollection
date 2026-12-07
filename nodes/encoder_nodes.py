@@ -68,7 +68,7 @@ from ..helpers.encoder_helpers import (
 )
 from ..helpers.helper_functions import resize_nchw
 from ..helpers.minimax_h3_cache_helpers import H3_CACHE_MODES
-from ..helpers.minimax_h3_reference_media_helpers import execute_advanced_minimax_h3_reference_media_image_to_video, execute_batch_minimax_h3_reference_media_image_to_video
+from ..helpers.minimax_h3_reference_media_helpers import H3_REF_IMAGE_PRUNE_MODES, execute_advanced_minimax_h3_reference_media_image_to_video, execute_batch_minimax_h3_reference_media_image_to_video
 
 
 def apply_parallel_ref_latents(clip, conditioning, ref_latents, ref_latent_mode):
@@ -2862,7 +2862,7 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
     def define_schema(cls):
         return io.Schema(
             node_id="UC_MiniMaxH3MediaConfig",
-            display_name="MiniMax H3 Media Configurator",
+            display_name="H3 Video Configurator",
             category="advanced/conditioning",
             is_input_list=True,
             description="Sets Qwen Video sampling and Video motion-guidance memory use for the Advanced MiniMax H3 nodes.",
@@ -2888,6 +2888,13 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                 io.Int.Input("temporal_density", default=1, min=1, max=24, step=1, tooltip="Offset sample density used only by the experimental temporal encoders."),
                 io.Combo.Input("temporal_fusion_method", options=["consensus", "spatial"], default="consensus", tooltip="Video-block fusion used only by the experimental temporal encoders."),
                 io.Combo.Input(
+                    "ref_video_size",
+                    options=["core", "match"],
+                    default="core",
+                    optional=True,
+                    tooltip="Sets the pixel size of a reference video before encoding. core (default): uses the standard 768p reference size (up to 768x1344). match: scales down to match your output width and height to save GPU memory at smaller sizes.",
+                ),
+                io.Combo.Input(
                     "ref_token_pruning",
                     options=["off", "adaptive", "fixed_rate", "threshold"],
                     default="off",
@@ -2903,6 +2910,26 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                     optional=True,
                     advanced=True,
                     tooltip="Percent of the reference video to skip in adaptive and fixed_rate modes. Default 70 gives faster generation and lower memory use with small quality change. Higher = faster and less memory, less detail. Lower = keeps more detail, slower and more memory.",
+                ),
+                io.Float.Input(
+                    "prune_motion_threshold",
+                    default=5.0,
+                    min=0.0,
+                    max=64.0,
+                    step=0.5,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Motion cutoff used by threshold and adaptive modes. Areas moving less than this can be skipped if their detail also stays flat. Default 5.0. Higher = skips more slow motion. Lower = keeps more subtle motion.",
+                ),
+                io.Float.Input(
+                    "prune_detail_threshold",
+                    default=1.0,
+                    min=0.0,
+                    max=32.0,
+                    step=0.1,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Detail-change cutoff used by threshold and adaptive modes. Flat or unchanged areas below this value can be skipped. Default 1.0. Higher = skips more soft or plain areas. Lower = keeps more fine texture.",
                 ),
                 io.Boolean.Input(
                     "prune_vlm_tokens",
@@ -2928,8 +2955,11 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
         video_reference_resolution=256,
         video_latent_fps=2.0,
         refine_steps=100,
+        ref_video_size="core",
         ref_token_pruning="off",
         prune_drop_rate=70,
+        prune_motion_threshold=5.0,
+        prune_detail_threshold=1.0,
         prune_vlm_tokens=True,
         **kwargs,
     ):
@@ -2944,8 +2974,11 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
             video_reference_resolution=video_reference_resolution,
             video_latent_fps=video_latent_fps,
             refine_steps=refine_steps,
+            ref_video_size=ref_video_size,
             ref_token_pruning=ref_token_pruning,
             prune_drop_rate=prune_drop_rate,
+            prune_motion_threshold=prune_motion_threshold,
+            prune_detail_threshold=prune_detail_threshold,
             prune_vlm_tokens=prune_vlm_tokens,
             **kwargs,
         ))
@@ -3049,6 +3082,24 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                              "VAE-encode them. All image sizing preserves aspect ratio; final 32-pixel "
                              "alignment can marginally enlarge a dimension."),
                 ),
+                io.Combo.Input(
+                    "ref_image_pruning",
+                    options=list(H3_REF_IMAGE_PRUNE_MODES),
+                    default="off",
+                    optional=True,
+                    advanced=True,
+                    tooltip="Skips flat or plain background areas of reference images to save GPU memory and run faster (faces, subjects, and details are kept). off: keep all (default). prune_latent: skip plain areas in the model only (needs MiniMax H3 Reference Token Pruner on the model). prune_vlm: skip plain areas in the text encoder only. prune_both: skip plain areas in both the model and text encoder.",
+                ),
+                io.Float.Input(
+                    "ref_image_prune_threshold",
+                    default=1.5,
+                    min=0.0,
+                    max=32.0,
+                    step=0.1,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Plain-area cutoff for reference image pruning. Flat background areas below this value are skipped while faces and fine details stay. Default 1.5. Higher = skips more background. Lower = keeps more soft shading.",
+                ),
                 io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip=("Equivalent-square Qwen3-VL target from 256 to 4096. Values outside that range preserve the original image resolution. This is independent of VAE frame and reference sizing.")),
                 io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32, tooltip=("Qwen3-VL resolution for Video frames. Higher values use more visual tokens. Values outside 256 to 4096 preserve the input resolution.")),
                 io.Combo.Input(
@@ -3081,13 +3132,6 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                              "index and extras beyond the reference count are ignored. Without frames or references, all fusion "
                              "images combine into Picture 1. Method off keeps them as separate Pictures, except native-reference "
                              "mode ignores them. Video blocks are never fusion targets."),
-                ),
-                io.Combo.Input(
-                    "ref_video_size",
-                    options=["core", "match"],
-                    default="core",
-                    optional=True,
-                    tooltip="Controls how reference video frames are sized before VAE encoding. Core uses the 768-pixel short-edge canvas (up to 768x1344); match caps pixel area to the output width and height while preserving aspect ratio (saves VRAM at lower output resolutions).",
                 ),
             ],
             outputs=[
@@ -3123,7 +3167,8 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
         visual_fusion_config=None,
         multiplier=1.0,
         ref_image_size="match",
-        ref_video_size="core",
+        ref_image_pruning="off",
+        ref_image_prune_threshold=1.5,
         vlm_resolution=384,
         vlm_video_resolution=384,
         media_config=None,
@@ -3157,7 +3202,8 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
-                ref_video_size=ref_video_size,
+                ref_image_pruning=ref_image_pruning,
+                ref_image_prune_threshold=ref_image_prune_threshold,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 media_config=media_config,
@@ -3232,7 +3278,8 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
         visual_fusion_config=None,
         multiplier=1.0,
         ref_image_size="match",
-        ref_video_size="core",
+        ref_image_pruning="off",
+        ref_image_prune_threshold=1.5,
         vlm_resolution=384,
         vlm_video_resolution=384,
         media_config=None,
@@ -3267,7 +3314,8 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
-                ref_video_size=ref_video_size,
+                ref_image_pruning=ref_image_pruning,
+                ref_image_prune_threshold=ref_image_prune_threshold,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 media_config=media_config,
@@ -3567,7 +3615,8 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
         visual_fusion_config=None,
         multiplier=1.0,
         ref_image_size="match",
-        ref_video_size="core",
+        ref_image_pruning="off",
+        ref_image_prune_threshold=1.5,
         vlm_resolution=384,
         vlm_video_resolution=384,
         media_config=None,
@@ -3601,7 +3650,8 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
-                ref_video_size=ref_video_size,
+                ref_image_pruning=ref_image_pruning,
+                ref_image_prune_threshold=ref_image_prune_threshold,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 media_config=media_config,
@@ -3691,18 +3741,29 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
                 io.Vae.Input("audio_vae", optional=True, lazy=True, tooltip="Audio VAE for encoding reference audio tracks."),
                 io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1),
                 io.Combo.Input("ref_image_size", options=["match", "max", "none"], default="match"),
+                io.Combo.Input(
+                    "ref_image_pruning",
+                    options=list(H3_REF_IMAGE_PRUNE_MODES),
+                    default="off",
+                    optional=True,
+                    advanced=True,
+                    tooltip="Skips flat or plain background areas of reference images to save GPU memory and run faster (faces, subjects, and details are kept). off: keep all (default). prune_latent: skip plain areas in the model only (needs MiniMax H3 Reference Token Pruner on the model). prune_vlm: skip plain areas in the text encoder only. prune_both: skip plain areas in both the model and text encoder.",
+                ),
+                io.Float.Input(
+                    "ref_image_prune_threshold",
+                    default=1.5,
+                    min=0.0,
+                    max=32.0,
+                    step=0.1,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Plain-area cutoff for reference image pruning. Flat background areas below this value are skipped while faces and fine details stay. Default 1.5. Higher = skips more background. Lower = keeps more soft shading.",
+                ),
                 io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32),
                 io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32),
                 io.Combo.Input("enable_caching", options=list(H3_CACHE_MODES), default="all"),
                 MiniMaxH3MediaConfig.Input("media_config", optional=True),
                 io.Autogrow.Input("reference_images", template=reference_template, optional=True, tooltip="Ordered native H3 image references and separately numbered Qwen pictures (Picture 1, Picture 2, ...). Encoded by VAE and presented to Qwen VLM."),
-                io.Combo.Input(
-                    "ref_video_size",
-                    options=["core", "match"],
-                    default="core",
-                    optional=True,
-                    tooltip="Controls how reference video frames are sized before VAE encoding. Core uses the 768-pixel short-edge canvas (up to 768x1344); match caps pixel area to the output width and height while preserving aspect ratio (saves VRAM at lower output resolutions).",
-                ),
             ],
             outputs=[
                 io.Conditioning.Output(display_name="positive", is_output_list=True, tooltip="Conditioning output containing MiniMax H3 prompt, VLM visual presentations, video and audio reference latents, and layout."),
@@ -3719,13 +3780,13 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
         return ["audio_vae"] if has_audio and not has_vae else []
 
     @classmethod
-    def execute(cls, clip, vae=None, prompt="", width=1344, height=768, length=124, first_frame=None, last_frame=None, reference_media=None, audio_vae=None, multiplier=1.0, ref_image_size="match", ref_video_size="core", vlm_resolution=384, vlm_video_resolution=384, enable_caching="all", media_config=None, reference_images=None, **kwargs) -> io.NodeOutput:
+    def execute(cls, clip, vae=None, prompt="", width=1344, height=768, length=124, first_frame=None, last_frame=None, reference_media=None, audio_vae=None, multiplier=1.0, ref_image_size="match", ref_image_pruning="off", ref_image_prune_threshold=1.5, vlm_resolution=384, vlm_video_resolution=384, enable_caching="all", media_config=None, reference_images=None, **kwargs) -> io.NodeOutput:
         raw_args = dict(locals())
         raw_args.pop("cls", None)
         raw_kwargs = raw_args.pop("kwargs", {})
         raw_args.update(raw_kwargs)
         is_list = is_list_batch_call(raw_args)
-        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_video_size", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images"}
+        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_image_pruning", "ref_image_prune_threshold", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images"}
 
         if not is_list:
             extra_kwargs = {k: v for k, v in raw_args.items() if k not in base_keys}
@@ -3750,7 +3811,8 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
                 audio_vae=audio_vae,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
-                ref_video_size=ref_video_size,
+                ref_image_pruning=ref_image_pruning,
+                ref_image_prune_threshold=ref_image_prune_threshold,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 enable_caching=enable_caching,
@@ -3852,7 +3914,8 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
         audio_vae=None,
         multiplier=1.0,
         ref_image_size="match",
-        ref_video_size="core",
+        ref_image_pruning="off",
+        ref_image_prune_threshold=1.5,
         vlm_resolution=384,
         vlm_video_resolution=384,
         enable_caching="all",
@@ -3891,7 +3954,8 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
                 audio_vae=audio_vae,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
-                ref_video_size=ref_video_size,
+                ref_image_pruning=ref_image_pruning,
+                ref_image_prune_threshold=ref_image_prune_threshold,
                 vlm_resolution=vlm_resolution,
                 vlm_video_resolution=vlm_video_resolution,
                 enable_caching=enable_caching,
@@ -3906,7 +3970,7 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
             return io.NodeOutput(conditioning, latent)
 
         batch_size = get_list_batch_size(raw_args)
-        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_video_size", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images", "visual_fusion_config", "text_blend_config", "fusion_method"}
+        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_image_pruning", "ref_image_prune_threshold", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images", "visual_fusion_config", "text_blend_config", "fusion_method"}
         items = []
         for entry_id in range(batch_size):
             item = slice_item_inputs(raw_args, entry_id)

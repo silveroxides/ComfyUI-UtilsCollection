@@ -698,7 +698,7 @@ class UC_MiniMaxH3RefTokenPruner(io.ComfyNode):
             node_id="UC_MiniMaxH3RefTokenPruner",
             display_name="MiniMax H3 Reference Token Pruner",
             category="advanced/model/patches",
-            description="Makes MiniMax H3 skip still, unchanged, or plain areas of a reference video during generation for faster speed and lower GPU memory. Use with ref_token_pruning on MiniMax H3 Media Configurator.",
+            description="Makes MiniMax H3 skip still, unchanged, or plain areas of a reference video during generation for faster speed and lower GPU memory. Use with ref_token_pruning on H3 Video Configurator.",
             search_aliases=["minimax ref prune", "h3 token pruning", "ref2va prune", "reference compression"],
             inputs=[
                 io.Model.Input("model", tooltip="Your MiniMax H3 model. Connect this in your model chain alongside LoRA loaders, Context Patcher, Unified Attention Patcher, or MiniMax H3 Cache."),

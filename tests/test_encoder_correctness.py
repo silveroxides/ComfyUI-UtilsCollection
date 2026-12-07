@@ -1356,20 +1356,37 @@ def test_minimax_h3_media_config_schema_and_payload():
     assert inputs["video_fps"].default == 2
     assert inputs["video_fps"].min == 1
     assert inputs["video_fps"].max == 24
-    assert [value.id for value in schema.inputs][-8:] == [
+    assert [value.id for value in schema.inputs][-11:] == [
         "video_fps",
         "video_latent_mode",
         "refine_steps",
         "temporal_density",
         "temporal_fusion_method",
+        "ref_video_size",
         "ref_token_pruning",
         "prune_drop_rate",
+        "prune_motion_threshold",
+        "prune_detail_threshold",
         "prune_vlm_tokens",
     ]
+    assert inputs["ref_video_size"].options == ["core", "match"]
+    assert inputs["ref_video_size"].default == "core"
     assert inputs["ref_token_pruning"].default == "off"
     assert inputs["ref_token_pruning"].optional is True
     assert inputs["prune_drop_rate"].default == 70
+    assert inputs["prune_motion_threshold"].default == 5.0
+    assert inputs["prune_detail_threshold"].default == 1.0
     assert inputs["prune_vlm_tokens"].default is True
+    for enc_cls in (encoder_nodes.UC_AdvancedMiniMaxH3ImageToVideo, encoder_nodes.UC_AdvancedMiniMaxH3RefMediaImageToVideo, encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder):
+        enc_inputs = {v.id: v for v in enc_cls.define_schema().inputs}
+        assert "ref_image_pruning" in enc_inputs
+        assert enc_inputs["ref_image_pruning"].options == ["off", "prune_latent", "prune_vlm", "prune_both"]
+        assert enc_inputs["ref_image_pruning"].default == "off"
+        assert enc_inputs["ref_image_pruning"].optional is True
+        assert enc_inputs["ref_image_pruning"].tooltip
+        assert enc_inputs["ref_image_prune_threshold"].default == 1.5
+        assert enc_inputs["ref_image_prune_threshold"].optional is True
+        assert enc_inputs["ref_image_prune_threshold"].tooltip
     assert inputs["video_latent_mode"].default == "full video"
     assert inputs["video_latent_mode"].options == ["full video", "pooled", "refined", "off"]
     assert "video_latent_keyframes" not in inputs
@@ -1746,9 +1763,10 @@ def test_minimax_h3_reference_video_matches_output_resolution():
     from utils_collection_encoder_test.nodes.encoder_nodes import UC_AdvancedMiniMaxH3ImageToVideo, UC_AdvancedMiniMaxH3RefMediaImageToVideo
 
     for node_cls in (UC_AdvancedMiniMaxH3ImageToVideo, UC_AdvancedMiniMaxH3RefMediaImageToVideo):
-        ref_video_input = next(inp for inp in node_cls.define_schema().inputs if inp.id == "ref_video_size")
-        assert ref_video_input.options == ["core", "match"]
-        assert ref_video_input.default == "core"
+        assert all(inp.id != "ref_video_size" for inp in node_cls.define_schema().inputs)
+    cfg_input = next(inp for inp in encoder_nodes.UC_MiniMaxH3MediaConfig.define_schema().inputs if inp.id == "ref_video_size")
+    assert cfg_input.options == ["core", "match"]
+    assert cfg_input.default == "core"
 
     class RecordingVAE:
 

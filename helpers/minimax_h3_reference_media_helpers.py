@@ -62,12 +62,11 @@ def minimax_h3_frame_count(length: int) -> int:
 
 
 H3_REF_TOKEN_PRUNE_MODES = ("off", "adaptive", "fixed_rate", "threshold")
-_H3_CODEC_VIDEO_CFG = {"preset": "ultrafast", "crf": 33, "gop": 250, "motion_px": 5.0, "residual": 1.0, "residual_short_side": None}
-_H3_CODEC_IMAGE_CFG = {"preset": "superfast", "crf": 35, "gop": 1, "motion_px": 4.0, "residual": 1.5, "residual_short_side": 1024}
+H3_REF_IMAGE_PRUNE_MODES = ("off", "prune_latent", "prune_vlm", "prune_both")
+_H3_CODEC_VIDEO_CFG = {"preset": "ultrafast", "crf": 33, "gop": 250, "residual_short_side": None}
+_H3_CODEC_IMAGE_CFG = {"preset": "superfast", "crf": 35, "gop": 1, "residual_short_side": 1024}
 _H3_CODEC_X264_PARAMS = "scenecut=0:bframes=0:ref=1:aq-mode=0"
 _H3_CODEC_FPS = 24
-_H3_CODEC_PRIORITY_LAM = 1.0
-_H3_CODEC_VLM_PIC_SCALE = 0.25
 
 
 class H3RefPruneMasks(NamedTuple):
@@ -207,9 +206,9 @@ def _extract_codec_signals_pyav(rgb_np: np.ndarray, cfg: dict) -> tuple[np.ndarr
     return _aggregate_mb_signals(motion_sq, res_sum, coded, t, h, w)
 
 
-def _codec_threshold_decision(motion: np.ndarray, res: np.ndarray, cfg: dict, h: int, w: int, scale: float = 1.0) -> np.ndarray:
-    motion_px = float(cfg["motion_px"]) * scale
-    residual = float(cfg["residual"]) * scale
+def _codec_threshold_decision(motion: np.ndarray, res: np.ndarray, cfg: dict, h: int, w: int, motion_threshold: float, detail_threshold: float) -> np.ndarray:
+    motion_px = float(motion_threshold)
+    residual = float(detail_threshold)
     s0 = cfg["residual_short_side"]
     if s0 is not None:
         residual *= (float(s0) / max(float(s0), float(min(h, w))))**0.5
@@ -230,7 +229,7 @@ def _percentile_rank(x: torch.Tensor) -> torch.Tensor:
 
 
 def _priority_drop_mask(motion: torch.Tensor, res: torch.Tensor, drop_rate: float) -> torch.Tensor:
-    score = _percentile_rank(res) * (1.0 + _H3_CODEC_PRIORITY_LAM * _percentile_rank(motion))
+    score = _percentile_rank(res) * (1.0 + _percentile_rank(motion))
     keep_count = max(1, round((1.0 - float(drop_rate)) * score.numel()))
     keep = torch.zeros(score.numel(), dtype=torch.bool)
     keep[torch.argsort(score.reshape(-1), descending=True, stable=True)[:keep_count]] = True
@@ -243,6 +242,9 @@ def compute_h3_reference_prune_masks(
     mode: str = "adaptive",
     drop_rate: float = 0.70,
     prune_vlm: bool = True,
+    *,
+    motion_threshold: float = 5.0,
+    detail_threshold: float | None = None,
 ) -> H3RefPruneMasks:
     """Compute codec-guided [T_lat, H/32, W/32] token keep masks for a MiniMax H3 reference picture or video."""
     resolved_mode = str(mode or "off").strip().lower()
@@ -252,10 +254,11 @@ def compute_h3_reference_prune_masks(
     t, h, w, _ = rgb_np.shape
     is_image = kind == "image" or t == 1
     cfg = _H3_CODEC_IMAGE_CFG if is_image else _H3_CODEC_VIDEO_CFG
+    resolved_detail = float(1.5 if is_image else 1.0) if detail_threshold is None else float(detail_threshold)
 
     motion, res = _extract_codec_signals_pyav(rgb_np, cfg)
 
-    floor = _codec_threshold_decision(motion, res, cfg, h, w, scale=1.0)
+    floor = _codec_threshold_decision(motion, res, cfg, h, w, motion_threshold=motion_threshold, detail_threshold=resolved_detail)
     keep = torch.from_numpy(floor)
     if not is_image and resolved_mode in ("adaptive", "fixed_rate"):
         rate = float(drop_rate)
@@ -266,13 +269,7 @@ def compute_h3_reference_prune_masks(
     if not keep.any():
         keep.view(-1)[0] = True
 
-    vlm_keep = None
-    if prune_vlm:
-        if not is_image:
-            vlm_keep = keep.clone()
-        else:
-            vlm_floor = _codec_threshold_decision(motion, res, cfg, h, w, scale=_H3_CODEC_VLM_PIC_SCALE)
-            vlm_keep = torch.from_numpy(vlm_floor) | keep
+    vlm_keep = keep.clone() if prune_vlm else None
     return H3RefPruneMasks(keep=keep, vlm_keep=vlm_keep)
 
 
@@ -646,10 +643,16 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
     reference_images = _normalize_minimax_h3_ref_media_reference_images(item.get("reference_images"), item)
     multiplier = 1.0 if item.get("multiplier") is None else item.get("multiplier")
     ref_image_size = "match" if item.get("ref_image_size") is None else item.get("ref_image_size")
-    ref_video_size = "core" if item.get("ref_video_size") is None else item.get("ref_video_size")
+    ref_image_pruning = str(item.get("ref_image_pruning") or "off").strip().lower()
+    if ref_image_pruning not in H3_REF_IMAGE_PRUNE_MODES:
+        raise ValueError(f"Unsupported MiniMax H3 reference image pruning mode: {ref_image_pruning!r}")
+    img_prune_latent = ref_image_pruning in ("prune_latent", "prune_both")
+    img_prune_vlm = ref_image_pruning in ("prune_vlm", "prune_both")
+    ref_image_prune_threshold = 1.5 if item.get("ref_image_prune_threshold") is None else float(item.get("ref_image_prune_threshold"))
+    media_config = item.get("media_config")
+    ref_video_size = (media_config or {}).get("ref_video_size") or item.get("ref_video_size") or "core"
     vlm_resolution = 384 if item.get("vlm_resolution") is None else item.get("vlm_resolution")
     vlm_video_resolution = 384 if item.get("vlm_video_resolution") is None else item.get("vlm_video_resolution")
-    media_config = item.get("media_config")
     reference_media = item.get("reference_media")
     visual_fusion_config = item.get("visual_fusion_config")
     temporal_fusion = bool(item.get("temporal_fusion", False))
@@ -675,6 +678,8 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
     refine_steps = 100
     ref_token_pruning = "off"
     prune_drop_rate = 0.70
+    prune_motion_threshold = 5.0
+    prune_detail_threshold = 1.0
     prune_vlm_tokens = True
     if media_config is not None:
         video_fps = int(media_config.get("video_fps", 2))
@@ -684,6 +689,8 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
         refine_steps = int(media_config.get("refine_steps", 100))
         ref_token_pruning = str(media_config.get("ref_token_pruning", "off") or "off").strip().lower()
         prune_drop_rate = float(media_config.get("prune_drop_rate", 70)) / 100.0
+        prune_motion_threshold = float(media_config.get("prune_motion_threshold", 5.0))
+        prune_detail_threshold = float(media_config.get("prune_detail_threshold", 1.0))
         prune_vlm_tokens = bool(media_config.get("prune_vlm_tokens", True))
 
     encode_reference = video_latent_mode in ("full video", "pooled", "refined") and vae is not None
@@ -770,7 +777,11 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
         keyframes.append({"resolved_frame_index": frame_count - 1, "latent": latent_last})
 
     image_references = []
-    for img in flat_images:
+    img_vlm_keeps: list[torch.Tensor | None] = []
+    img_prune_jobs: list[tuple[int, torch.Tensor, dict | None]] = []
+    for idx, img in enumerate(flat_images):
+        img_ref = None
+        score_img = img
         if ref_image_size != "none" and vae is not None:
             img_h, img_w = img.shape[1], img.shape[2]
             if ref_image_size == "match":
@@ -791,16 +802,25 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
             latent_img = vae.encode(prepared_img) if cache is None else cache.encode_vae(vae, prepared_img, media="image")
             img_ref = {"kind": "image", "latent_h": th // 16, "latent_w": tw // 16, "latent": latent_img}
             image_references.append(img_ref)
-            if prune_active:
-                prune_jobs.append(("image", prepared_img[0] if prepared_img.ndim == 4 else prepared_img, img_ref))
+            score_img = prepared_img
+        img_vlm_keeps.append(None)
+        if (img_prune_latent and img_ref is not None) or img_prune_vlm:
+            img_prune_jobs.append((idx, score_img[0] if score_img.ndim == 4 else score_img, img_ref))
 
     ref_prune_masks_by_id: dict[int, H3RefPruneMasks] = {}
-    if prune_active and prune_jobs:
-        workers = max(1, min(3, len(prune_jobs)))
+    if (prune_active and prune_jobs) or img_prune_jobs:
+        workers = max(1, min(3, len(prune_jobs) + len(img_prune_jobs)))
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="uc_h3_ref_prune") as pool:
-            futures = [(id(ref_blk), pool.submit(compute_h3_reference_prune_masks, frames, kind, ref_token_pruning, prune_drop_rate, prune_vlm_tokens)) for kind, frames, ref_blk in prune_jobs]
-            for ref_id, fut in futures:
+            vid_futures = [(id(ref_blk), pool.submit(compute_h3_reference_prune_masks, frames, kind, ref_token_pruning, prune_drop_rate, prune_vlm_tokens, motion_threshold=prune_motion_threshold, detail_threshold=prune_detail_threshold)) for kind, frames, ref_blk in prune_jobs] if prune_active else []
+            img_futures = [(idx, img_ref, pool.submit(compute_h3_reference_prune_masks, frames, "image", "threshold", 0.70, img_prune_vlm, detail_threshold=ref_image_prune_threshold)) for idx, frames, img_ref in img_prune_jobs]
+            for ref_id, fut in vid_futures:
                 ref_prune_masks_by_id[ref_id] = fut.result()
+            for idx, img_ref, fut in img_futures:
+                res = fut.result()
+                if img_prune_latent and img_ref is not None:
+                    ref_prune_masks_by_id[id(img_ref)] = res
+                if img_prune_vlm:
+                    img_vlm_keeps[idx] = res.vlm_keep
 
     return {
         "clip": clip,
@@ -815,9 +835,10 @@ def _minimax_h3_ref_media_stage1_vae(item: dict, cache) -> dict:
         "image_references": image_references,
         "references": list(image_references),
         "ref_prune_masks_by_id": ref_prune_masks_by_id,
+        "img_vlm_keeps": img_vlm_keeps,
         "ref_token_pruning": ref_token_pruning if prune_active else "off",
         "prune_drop_rate": prune_drop_rate,
-        "prune_vlm_tokens": prune_vlm_tokens and prune_active,
+        "prune_vlm_tokens": (prune_vlm_tokens and prune_active) or (img_prune_vlm and bool(flat_images)),
         "latent": latent,
         "frame_count": frame_count,
         "seg_ov": seg_ov,
@@ -900,8 +921,8 @@ def _minimax_h3_ref_media_stage3_clip(item: dict, stage1_res: dict, cache):
     vlm_prune_specs: list[tuple[str, int, list[int] | None]] = []
     vlm_prune_keeps: list[torch.Tensor | None] = []
     ref_prune_masks_by_id = stage1_res.get("ref_prune_masks_by_id") or {}
+    img_vlm_keeps = stage1_res.get("img_vlm_keeps") or []
     prune_vlm_tokens = bool(stage1_res.get("prune_vlm_tokens", False))
-    image_references = stage1_res.get("image_references") or []
 
     if first_frame is not None:
         vlm_first = prepare_vlm_image(first_frame, vlm_resolution)
@@ -917,8 +938,7 @@ def _minimax_h3_ref_media_stage3_clip(item: dict, stage1_res: dict, cache):
         vlm_img = prepare_vlm_image(img, vlm_resolution)
         reference_items.append({"type": "image", "data": vlm_img})
         vlm_prune_specs.append(("image", 1, None))
-        mask_entry = ref_prune_masks_by_id.get(id(image_references[idx])) if idx < len(image_references) else None
-        vlm_prune_keeps.append(mask_entry.vlm_keep if (prune_vlm_tokens and mask_entry is not None) else None)
+        vlm_prune_keeps.append(img_vlm_keeps[idx] if idx < len(img_vlm_keeps) else None)
 
     for v_frames, _s_track, v_ref, _a_ref in prepared_reference_videos:
         sample_indices = minimax_h3_video_sample_indices(v_frames.shape[0], video_fps)
@@ -1049,16 +1069,25 @@ def _package_minimax_h3_ref_media_stage4(stage1_res: dict, conditioning):
     text_rows = None
     if conditioning and len(conditioning[0]) > 1 and isinstance(conditioning[0][1], dict):
         text_rows = conditioning[0][1].get("uc_ref_prune_text_rows")
-    if ref_prune_masks_by_id and references:
+    if (ref_prune_masks_by_id or text_rows is not None) and references:
         tagged_refs = []
+        any_tagged = False
         for ref_blk in references:
             mask_entry = ref_prune_masks_by_id.get(id(ref_blk))
             if mask_entry is not None:
                 blk = dict(ref_blk)
                 blk["uc_ref_prune"] = {"keep": mask_entry.keep.bool().cpu().clone(), "text_rows": text_rows}
                 tagged_refs.append(blk)
+                any_tagged = True
             else:
                 tagged_refs.append(ref_blk)
+        if not any_tagged and text_rows is not None:
+            for idx, ref_blk in enumerate(tagged_refs):
+                if ref_blk.get("kind") in ("image", "video", "video_audio"):
+                    blk = dict(ref_blk)
+                    blk["uc_ref_prune"] = {"keep": None, "text_rows": text_rows}
+                    tagged_refs[idx] = blk
+                    break
         references = tagged_refs
 
     metadata = {}
@@ -1121,6 +1150,8 @@ def execute_advanced_minimax_h3_reference_media_image_to_video(
     reference_images=None,
     multiplier: float = 1.0,
     ref_image_size: str = "match",
+    ref_image_pruning: str = "off",
+    ref_image_prune_threshold: float = 1.5,
     ref_video_size: str = "core",
     vlm_resolution: int = 384,
     vlm_video_resolution: int = 384,
@@ -1151,6 +1182,8 @@ def execute_advanced_minimax_h3_reference_media_image_to_video(
         "reference_images": _normalize_minimax_h3_ref_media_reference_images(reference_images, kwargs),
         "multiplier": multiplier,
         "ref_image_size": ref_image_size,
+        "ref_image_pruning": ref_image_pruning,
+        "ref_image_prune_threshold": ref_image_prune_threshold,
         "ref_video_size": ref_video_size,
         "vlm_resolution": vlm_resolution,
         "vlm_video_resolution": vlm_video_resolution,
