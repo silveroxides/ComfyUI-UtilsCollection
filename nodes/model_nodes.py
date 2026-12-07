@@ -49,6 +49,7 @@ register_depth_anything_paths()
 
 
 class UC_WhisperLoader(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -66,6 +67,7 @@ class UC_WhisperLoader(io.ComfyNode):
 
 
 class UC_WhisperTranscribe(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -100,21 +102,20 @@ MiniMaxH3Ref = io.Custom("MINIMAX_H3_REF")
 
 
 class UC_MiniMaxH3RefExtract(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         image_compression_options = [
             io.DynamicCombo.Option(
                 key="pooled",
-                inputs=[
-                    io.Int.Input(
-                        "reference_resolution",
-                        display_name="Reference resolution",
-                        default=256,
-                        min=32,
-                        step=32,
-                        tooltip="Compressed reference size in pixels along the longer edge. Start with 128–512 px; 256 px is the default. Higher values retain more detail but use more memory. The shorter edge follows the source shape. This does not change generation resolution or enlarge the source.",
-                    )
-                ],
+                inputs=[io.Int.Input(
+                    "reference_resolution",
+                    display_name="reference_resolution",
+                    default=256,
+                    min=32,
+                    step=32,
+                    tooltip="Compressed reference size in pixels along the longer edge. Start with 128–512 px; 256 px is the default. Higher values retain more detail but use more memory. The shorter edge follows the source shape. This does not change generation resolution or enlarge the source.",
+                )],
             ),
             io.DynamicCombo.Option(key="encode", inputs=[]),
             io.DynamicCombo.Option(
@@ -122,7 +123,7 @@ class UC_MiniMaxH3RefExtract(io.ComfyNode):
                 inputs=[
                     io.Int.Input(
                         "reference_resolution",
-                        display_name="Reference resolution",
+                        display_name="reference_resolution",
                         default=256,
                         min=32,
                         step=32,
@@ -139,15 +140,13 @@ class UC_MiniMaxH3RefExtract(io.ComfyNode):
                 inputs=[
                     io.Int.Input(
                         "reference_resolution",
-                        display_name="Reference resolution",
+                        display_name="reference_resolution",
                         default=256,
                         min=32,
                         step=32,
                         tooltip="Compressed reference size in pixels along the longer edge. Start with 128–512 px; 256 px is the default. Higher values retain more detail but use more memory. The shorter edge follows the source shape. This does not change generation resolution or enlarge the source.",
                     ),
-                    io.Int.Input(
-                        "temporal_density", default=16, min=1, step=1, tooltip="How densely the reference represents time across the video. Higher values keep finer motion detail; lower values blend more moments together. The full clip remains covered. Start with 4–16; try 32 or more for longer or complex clips."
-                    ),
+                    io.Int.Input("temporal_density", default=16, min=1, step=1, tooltip="How densely the reference represents time across the video. Higher values keep finer motion detail; lower values blend more moments together. The full clip remains covered. Start with 4–16; try 32 or more for longer or complex clips."),
                 ],
             ),
             io.DynamicCombo.Option(
@@ -155,15 +154,13 @@ class UC_MiniMaxH3RefExtract(io.ComfyNode):
                 inputs=[
                     io.Int.Input(
                         "reference_resolution",
-                        display_name="Reference resolution",
+                        display_name="reference_resolution",
                         default=256,
                         min=32,
                         step=32,
                         tooltip="Compressed reference size in pixels along the longer edge. Start with 128–512 px; 256 px is the default. Higher values retain more detail but use more memory. The shorter edge follows the source shape. This does not change generation resolution or enlarge the source.",
                     ),
-                    io.Int.Input(
-                        "temporal_density", default=16, min=1, step=1, tooltip="How densely the reference represents time across the video. Higher values keep finer motion detail; lower values blend more moments together. The full clip remains covered. Start with 4–16; try 32 or more for longer or complex clips."
-                    ),
+                    io.Int.Input("temporal_density", default=16, min=1, step=1, tooltip="How densely the reference represents time across the video. Higher values keep finer motion detail; lower values blend more moments together. The full clip remains covered. Start with 4–16; try 32 or more for longer or complex clips."),
                     io.Int.Input("refine_steps", default=100, min=1, step=1, tooltip="Suggested starting range: 50–200 steps. Start at 100; use 50 for a quicker attempt, or try 200 if the compressed reference loses detail. Higher values take longer without guaranteeing an improvement."),
                 ],
             ),
@@ -181,7 +178,7 @@ class UC_MiniMaxH3RefExtract(io.ComfyNode):
             is_input_list=True,
             inputs=[
                 io.Image.Input("images", tooltip="Image mode fuses the batch into one reference. Video mode treats the batch as one 24 fps clip; provide at least five frames."),
-                io.Vae.Input("vae", display_name="visual vae", tooltip="Connect the MiniMax H3 video VAE for both images and video."),
+                io.Vae.Input("vae", display_name="visual_vae", tooltip="Connect the MiniMax H3 video VAE for both images and video."),
                 io.DynamicCombo.Input("media_type", options=media_type_options, tooltip="Choose image to fuse multiple stills into one reference, or video for one temporal clip."),
                 io.String.Input("description", default="", multiline=True, dynamic_prompts=False, tooltip="Optional notes to save with the reference. These notes do not change your prompt."),
                 io.Clip.Input("clip", optional=True, tooltip="Optional MiniMax H3 qwen3vl_32b encoder. Stores independently encoded Qwen conditioning with each visual reference."),
@@ -232,6 +229,7 @@ class UC_MiniMaxH3RefExtract(io.ComfyNode):
 
 
 class UC_MiniMaxH3AudioRefExtract(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -242,7 +240,7 @@ class UC_MiniMaxH3AudioRefExtract(io.ComfyNode):
             search_aliases=["minimax", "h3", "reference", "ref", "audio"],
             inputs=[
                 io.Audio.Input("audio", tooltip="Connect one mono or stereo audio clip. Audio references do not guarantee the same voice in generated output."),
-                io.Vae.Input("audio_vae", display_name="audio vae", tooltip="Connect the MiniMax H3 audio VAE, not the video VAE."),
+                io.Vae.Input("audio_vae", display_name="audio_vae", tooltip="Connect the MiniMax H3 audio VAE, not the video VAE."),
                 io.String.Input("description", default="", multiline=True, dynamic_prompts=False, tooltip="Optional notes to save with the audio reference. These notes do not change your prompt."),
             ],
             outputs=[MiniMaxH3Ref.Output("ref", display_name="ref", tooltip="Connect to Ref Save to keep this audio reference, or Ref Apply to use it."), io.String.Output("info", display_name="info", tooltip="Summary of the created audio reference.")],
@@ -255,6 +253,7 @@ class UC_MiniMaxH3AudioRefExtract(io.ComfyNode):
 
 
 class UC_MiniMaxH3RefLoad(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -278,6 +277,7 @@ class UC_MiniMaxH3RefLoad(io.ComfyNode):
 
 
 class UC_MiniMaxH3RefSave(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -291,7 +291,7 @@ class UC_MiniMaxH3RefSave(io.ComfyNode):
                 io.Autogrow.Input("refs", template=io.Autogrow.TemplatePrefix(MiniMaxH3Ref.Input("ref", optional=True), prefix="ref_", min=1, max=100), tooltip="Connect one or more references to save. Their input order is preserved in either save layout."),
                 io.Combo.Input("save_layout", options=["separate", "bundle"], default="separate", optional=True, tooltip="Separate writes one file per ref. Bundle stores all connected refs in one file, preserving their order and kinds."),
             ],
-            outputs=[io.String.Output("saved_paths", display_name="saved paths", is_output_list=True, tooltip="Names of the saved files, including any subfolders.")],
+            outputs=[io.String.Output("saved_paths", display_name="saved_paths", is_output_list=True, tooltip="Names of the saved files, including any subfolders.")],
             is_output_node=True,
         )
 
@@ -306,6 +306,7 @@ class UC_MiniMaxH3RefSave(io.ComfyNode):
 
 
 class UC_MiniMaxH3RefApply(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -353,9 +354,7 @@ class UC_SAM3Detect(io.ComfyNode):
                 io.Int.Input("refine_iterations", display_name="refine_iterations", default=2, min=0, max=5, tooltip="SAM decoder refinement passes on cropped objects (0=use raw detector masks)."),
                 io.Boolean.Input("tiling", display_name="tiling", default=True, tooltip="Enable 2D overlapping tile detection alongside global full-frame detection. Small or distant objects in high-resolution images are captured via tiles and fused with global detections via IoU NMS."),
                 io.Boolean.Input("edge_padding", display_name="edge_padding", default=True, tooltip="Replicate outer image edge before tiling, then discard from returned masks."),
-                io.Float.Input(
-                    "border_gap_fill", display_name="border_gap_fill", default=0.02, min=0.0, max=0.1, step=0.005, tooltip="Fill tiny gaps between detected masks and canvas borders within this fraction of image dimensions (default 0.02 = 2%). Compensates for scaling artifacts at image edges. Set to 0 to disable."
-                ),
+                io.Float.Input("border_gap_fill", display_name="border_gap_fill", default=0.02, min=0.0, max=0.1, step=0.005, tooltip="Fill tiny gaps between detected masks and canvas borders within this fraction of image dimensions (default 0.02 = 2%). Compensates for scaling artifacts at image edges. Set to 0 to disable."),
                 io.Boolean.Input("individual_masks", display_name="individual_masks", default=False, tooltip="Output per-object masks instead of union."),
             ],
             outputs=[io.Mask.Output("masks", tooltip="Detected binary masks matching the input image dimensions: one combined mask per frame, or individual masks when individual_masks is enabled."), io.BoundingBox.Output("bboxes", tooltip="List of detected pixel bounding boxes [x, y, width, height] for each frame.")],
@@ -406,13 +405,12 @@ class UC_SAM3SegmentPicker(io.ComfyNode):
 
     @classmethod
     def execute(cls, model, clip, image, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}") -> io.NodeOutput:
-        mask, masks, bboxes, tinted_image, overlay_image, selection_json, payload = run_sam3_segment_picker(
-            model=model, clip=clip, image=image, frame_index=frame_index, concepts=concepts, threshold=threshold, max_per_concept=max_per_concept, min_area_ratio=min_area_ratio, tiling=tiling, refine_iterations=refine_iterations, tint_color=tint_color, tint_opacity=tint_opacity, picker_state=picker_state
-        )
+        mask, masks, bboxes, tinted_image, overlay_image, selection_json, payload = run_sam3_segment_picker(model=model, clip=clip, image=image, frame_index=frame_index, concepts=concepts, threshold=threshold, max_per_concept=max_per_concept, min_area_ratio=min_area_ratio, tiling=tiling, refine_iterations=refine_iterations, tint_color=tint_color, tint_opacity=tint_opacity, picker_state=picker_state)
         return io.NodeOutput(mask, masks, bboxes, tinted_image, overlay_image, selection_json, ui={"uc_segment_picker": [payload]})
 
 
 class UC_YOLODetectorLoader(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -421,14 +419,12 @@ class UC_YOLODetectorLoader(io.ComfyNode):
             category="image/detection",
             description="Loads a converted YOLOv8 or YOLO11 bounding-box or segmentation safetensors detector for YOLO Detect or detailer workflows. Missing models download on execution to models/yolo/segm or models/yolo/bbox.",
             search_aliases=["yolo", "yolov8", "yolo11", "bbox detector", "segm detector", "adetailer", "impact"],
-            inputs=[
-                io.Combo.Input(
-                    "model_name",
-                    options=list(YOLO_MODELS),
-                    default="segm/face_yolov8m-seg_60.safetensors",
-                    tooltip="Choose which YOLO detector model to load from models/yolo/segm or models/yolo/bbox. segm/ models produce both bounding boxes and contour masks; bbox/ models produce rectangular bounding boxes. Missing files download on execution.",
-                )
-            ],
+            inputs=[io.Combo.Input(
+                "model_name",
+                options=list(YOLO_MODELS),
+                default="segm/face_yolov8m-seg_60.safetensors",
+                tooltip="Choose which YOLO detector model to load from models/yolo/segm or models/yolo/bbox. segm/ models produce both bounding boxes and contour masks; bbox/ models produce rectangular bounding boxes. Missing files download on execution.",
+            )],
             outputs=[
                 BBoxDetectorType.Output("bbox_detector", tooltip="Bounding-box detector for YOLO Detect, FaceDetailer, DetailerForEach, or BboxDetector nodes."),
                 SegmDetectorType.Output("segm_detector", tooltip="Silhouette segmentation detector when a segm/ model is selected; empty placeholder when a bbox/ model is selected."),
@@ -441,6 +437,7 @@ class UC_YOLODetectorLoader(io.ComfyNode):
 
 
 class UC_YOLODetect(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -474,28 +471,27 @@ class UC_YOLODetect(io.ComfyNode):
 
     @classmethod
     def execute(cls, image, bbox_detector=None, segm_detector=None, threshold=0.3, nms_threshold=0.45, dilation=0, drop_size=10, max_detections=300, batch_size=5, individual_masks=False, labels="all", temporal_filter=False, temporal_radius=2, temporal_min_support=2, temporal_match_iou=0.3):
-        return io.NodeOutput(
-            *run_yolo_detect(
-                image,
-                bbox_detector=bbox_detector,
-                segm_detector=segm_detector,
-                threshold=threshold,
-                nms_threshold=nms_threshold,
-                dilation=dilation,
-                drop_size=drop_size,
-                max_detections=max_detections,
-                batch_size=batch_size,
-                individual_masks=individual_masks,
-                labels=labels,
-                temporal_filter=temporal_filter,
-                temporal_radius=temporal_radius,
-                temporal_min_support=temporal_min_support,
-                temporal_match_iou=temporal_match_iou,
-            )
-        )
+        return io.NodeOutput(*run_yolo_detect(
+            image,
+            bbox_detector=bbox_detector,
+            segm_detector=segm_detector,
+            threshold=threshold,
+            nms_threshold=nms_threshold,
+            dilation=dilation,
+            drop_size=drop_size,
+            max_detections=max_detections,
+            batch_size=batch_size,
+            individual_masks=individual_masks,
+            labels=labels,
+            temporal_filter=temporal_filter,
+            temporal_radius=temporal_radius,
+            temporal_min_support=temporal_min_support,
+            temporal_match_iou=temporal_match_iou,
+        ))
 
 
 class UC_DepthAnythingV3Loader(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -504,14 +500,12 @@ class UC_DepthAnythingV3Loader(io.ComfyNode):
             category="image/depth",
             description="Loads a converted Depth Anything V3 safetensors model from models/depthanything3 through UEL and ComfyUI model management. Missing models download on execution.",
             search_aliases=["depth anything", "depth anything v3", "da3", "depth loader", "monocular depth", "multiview depth"],
-            inputs=[
-                io.Combo.Input(
-                    "model_name",
-                    options=list(DEPTH_ANYTHING_MODELS),
-                    default="da3_large.safetensors",
-                    tooltip="Choose which Depth Anything V3 checkpoint to load from models/depthanything3. da3_small, da3_base, and da3_large support single-image and multi-view depth, confidence, and camera pose estimation; da3mono_large is specialized for single-image depth and sky detection. Missing files download on execution.",
-                )
-            ],
+            inputs=[io.Combo.Input(
+                "model_name",
+                options=list(DEPTH_ANYTHING_MODELS),
+                default="da3_large.safetensors",
+                tooltip="Choose which Depth Anything V3 checkpoint to load from models/depthanything3. da3_small, da3_base, and da3_large support single-image and multi-view depth, confidence, and camera pose estimation; da3mono_large is specialized for single-image depth and sky detection. Missing files download on execution.",
+            )],
             outputs=[DepthAnythingModel.Output("da3_model", tooltip="Loaded Depth Anything V3 model for the Depth Anything V3 estimation node.")],
         )
 
@@ -521,6 +515,7 @@ class UC_DepthAnythingV3Loader(io.ComfyNode):
 
 
 class UC_DepthAnythingV3(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -563,17 +558,13 @@ class UC_DepthAnythingV3(io.ComfyNode):
                     default="per_frame",
                     tooltip="When scaling disparity or depth to 0–1: per_frame scales each frame independently for maximum single-image contrast; per_batch scales across the whole batch together to keep consistent brightness across video frames or multi-view sets.",
                 ),
-                io.Float.Input(
-                    "percentile_clip", default=0.0, min=0.0, max=10.0, step=0.1, tooltip="Symmetric baseline percentage clipped from each end before 0–1 scaling. 0 uses exact minimum and maximum; 2 clips the lowest and highest 2%. The lower- and upper-tail controls can increase clipping on either side independently."
-                ),
+                io.Float.Input("percentile_clip", default=0.0, min=0.0, max=10.0, step=0.1, tooltip="Symmetric baseline percentage clipped from each end before 0–1 scaling. 0 uses exact minimum and maximum; 2 clips the lowest and highest 2%. The lower- and upper-tail controls can increase clipping on either side independently."),
                 io.Boolean.Input("invert_depth", default=False, tooltip="Flips 0–1 depth output so closer surfaces are black (0) and farther surfaces are white (1). Ignored in raw_depth mode."),
                 io.Boolean.Input("sky_fill", default=True, tooltip="On da3mono_large, clamps detected sky regions to the 99th-percentile non-sky distance so open sky does not crush foreground depth contrast."),
                 io.Boolean.Input("keep_model_size", default=False, tooltip="When off, resizes the output depth map, confidence mask, and sky mask back to the input image dimensions. When on, keeps the 14-pixel-aligned processing dimensions."),
                 io.Int.Input("batch_size", default=4, min=1, max=64, step=1, tooltip="Maximum images or video frames processed together per network call, including partial tail chunks without padding. Lower if VRAM runs out; raise in multi_view mode to share scale across more frames at once."),
                 io.Float.Input("lower_clip_percentile", default=0.0, min=0.0, max=99.0, step=0.1, tooltip="Percentage of the lowest depth or disparity values to clip before 0–1 scaling. Effective lower-tail clipping is the larger of this value and percentile_clip. Keep at 0 to use only symmetric clipping."),
-                io.Float.Input(
-                    "upper_clip_percentile", default=0.0, min=0.0, max=99.0, step=0.1, tooltip="Percentage of the highest depth or disparity values to clip before 0–1 scaling. Effective upper-tail clipping is the larger of this value and percentile_clip. Combined lower and upper clipping must stay below 100%."
-                ),
+                io.Float.Input("upper_clip_percentile", default=0.0, min=0.0, max=99.0, step=0.1, tooltip="Percentage of the highest depth or disparity values to clip before 0–1 scaling. Effective upper-tail clipping is the larger of this value and percentile_clip. Combined lower and upper clipping must stay below 100%."),
             ],
             outputs=[
                 io.Image.Output("depth_image", tooltip="Grayscale depth map image ready for ControlNet Depth, MOSS-Image depth control, or preview."),
@@ -603,29 +594,28 @@ class UC_DepthAnythingV3(io.ComfyNode):
         lower_clip_percentile=0.0,
         upper_clip_percentile=0.0,
     ):
-        return io.NodeOutput(
-            *run_depth_anything(
-                da3_model,
-                image,
-                process_res=process_res,
-                resize_method=resize_method,
-                multi_view_mode=multi_view_mode,
-                ref_view_strategy=ref_view_strategy,
-                output_mode=output_mode,
-                normalization_scope=normalization_scope,
-                percentile_clip=percentile_clip,
-                invert_depth=invert_depth,
-                sky_fill=sky_fill,
-                keep_model_size=keep_model_size,
-                batch_size=batch_size,
-                lower_clip_percentile=lower_clip_percentile,
-                upper_clip_percentile=upper_clip_percentile,
-                forward=depth_anything_forward,
-            )
-        )
+        return io.NodeOutput(*run_depth_anything(
+            da3_model,
+            image,
+            process_res=process_res,
+            resize_method=resize_method,
+            multi_view_mode=multi_view_mode,
+            ref_view_strategy=ref_view_strategy,
+            output_mode=output_mode,
+            normalization_scope=normalization_scope,
+            percentile_clip=percentile_clip,
+            invert_depth=invert_depth,
+            sky_fill=sky_fill,
+            keep_model_size=keep_model_size,
+            batch_size=batch_size,
+            lower_clip_percentile=lower_clip_percentile,
+            upper_clip_percentile=upper_clip_percentile,
+            forward=depth_anything_forward,
+        ))
 
 
 class UC_MiniMaxH3LatentUpscaleLoader(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -634,13 +624,11 @@ class UC_MiniMaxH3LatentUpscaleLoader(io.ComfyNode):
             category="model/loaders",
             description="Loads a MiniMax H3 2D or 3D neural latent upscaler .safetensors checkpoint from models/latent_upscale_models through Unified Efficient Loader and ComfyUI model management.",
             search_aliases=["minimax h3 latent upscaler", "h3 latent upscale loader", "minimax upscaler", "latent upscale model"],
-            inputs=[
-                io.Combo.Input(
-                    "model_name",
-                    options=get_minimax_h3_latent_upscale_model_names(),
-                    tooltip="Select a MiniMax H3 2D (2d_conv_v1) or 3D (3d_conv_v1) .safetensors checkpoint placed in ComfyUI/models/latent_upscale_models. 2D checkpoints cover 1.1x to 4.0x scales at half the size and support 6 sharpness levels; 3D checkpoints target 2x, 2.25x, 2.5x, and 4x.",
-                )
-            ],
+            inputs=[io.Combo.Input(
+                "model_name",
+                options=get_minimax_h3_latent_upscale_model_names(),
+                tooltip="Select a MiniMax H3 2D (2d_conv_v1) or 3D (3d_conv_v1) .safetensors checkpoint placed in ComfyUI/models/latent_upscale_models. 2D checkpoints cover 1.1x to 4.0x scales at half the size and support 6 sharpness levels; 3D checkpoints target 2x, 2.25x, 2.5x, and 4x.",
+            )],
             outputs=[io.LatentUpscaleModel.Output("model", tooltip="Loaded MiniMax H3 latent upscale model compatible with MiniMax H3 Latent Upscale and Core MiniMax H3 Latent Upscale With Model.")],
         )
 
@@ -650,6 +638,7 @@ class UC_MiniMaxH3LatentUpscaleLoader(io.ComfyNode):
 
 
 class UC_MiniMaxH3LatentUpscale(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(

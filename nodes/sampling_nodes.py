@@ -220,7 +220,7 @@ class UC_SamplerDMADReNoise(io.ComfyNode):
             category="sampling/custom_sampling/samplers",
             description="Few-step re-noise sampler for DMAD/DMD2 distilled models (e.g. 4-step MiniMax H3).",
             inputs=[io.Float.Input("s_noise", default=1.0, min=0.0, max=10.0, step=0.01, round=False, tooltip="Noise multiplier for intermediate re-noise draws. 1.0 matches the DMAD paper training protocol.")],
-            outputs=[io.Sampler.Output("sampler", display_name="Sampler")],
+            outputs=[io.Sampler.Output("sampler", display_name="sampler")],
         )
 
     @classmethod

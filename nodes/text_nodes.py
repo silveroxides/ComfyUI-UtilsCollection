@@ -7,6 +7,7 @@ from ..helpers.text_helpers import TEXT_FILE_DELIMITER_OPTIONS, concatenate_alig
 
 
 class UC_BoldFrakturTextStyle(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(node_id="UC_BoldFrakturTextStyle", display_name="Bold Fraktur Text style", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text to style...")], outputs=[io.String.Output(display_name="fraktur_text")])
@@ -18,6 +19,7 @@ class UC_BoldFrakturTextStyle(io.ComfyNode):
 
 
 class UC_UnBoldFrakturTextStyle(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(node_id="UC_UnBoldFrakturTextStyle", display_name="UnBoldFrakturTextStyle", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter styled text to convert back...")], outputs=[io.String.Output(display_name="plain_text")])
@@ -29,6 +31,7 @@ class UC_UnBoldFrakturTextStyle(io.ComfyNode):
 
 
 class UC_WordJoiner(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(node_id="UC_WordJoiner", display_name="Word Joiner", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text to join...")], outputs=[io.String.Output(display_name="joined_text")])
@@ -40,6 +43,7 @@ class UC_WordJoiner(io.ComfyNode):
 
 
 class UC_UnWordJoiner(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(node_id="UC_UnWordJoiner", display_name="Remove Word Joiners", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text with joiners...")], outputs=[io.String.Output(display_name="unjoined_text")])
@@ -51,6 +55,7 @@ class UC_UnWordJoiner(io.ComfyNode):
 
 
 class UC_JSONMinifyRepair(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(node_id="UC_JSONMinifyRepair", display_name="JSON Minify and Repair", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter prettified or malformed JSON here...")], outputs=[io.String.Output(display_name="json_text")])
@@ -62,6 +67,7 @@ class UC_JSONMinifyRepair(io.ComfyNode):
 
 
 class UC_StringUnescape(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(node_id="UC_StringUnescape", display_name="String Unescape", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter string with escaped characters...")], outputs=[io.String.Output(display_name="unescaped_text")])
@@ -73,6 +79,7 @@ class UC_StringUnescape(io.ComfyNode):
 
 
 class UC_TextConcatenateAutogrow(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         text_template = io.Autogrow.TemplateNames(io.AnyType.Input("text", optional=True), names=[f"text_{index}" for index in range(1, 101)], min=0)
@@ -92,6 +99,7 @@ class UC_TextConcatenateAutogrow(io.ComfyNode):
 
 
 class UC_TextConcatenateListsAutogrow(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         text_template = io.Autogrow.TemplateNames(io.AnyType.Input("text", optional=True), names=[f"text_{index}" for index in range(1, 101)], min=0)
@@ -101,7 +109,7 @@ class UC_TextConcatenateListsAutogrow(io.ComfyNode):
             category="advanced/text",
             is_input_list=True,
             inputs=[io.AnyType.Input("delimiter", optional=True, tooltip="Use one delimiter for every output, or one delimiter per output."), io.Autogrow.Input("text_inputs", template=text_template, optional=True, tooltip="Use one value for every output, or one value per output.")],
-            outputs=[io.String.Output("concatenated_text", display_name="concatenated text", is_output_list=True)],
+            outputs=[io.String.Output("concatenated_text", display_name="concatenated_text", is_output_list=True)],
         )
 
     @classmethod
@@ -110,6 +118,7 @@ class UC_TextConcatenateListsAutogrow(io.ComfyNode):
 
 
 class UC_Newline(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(node_id="UC_Newline", display_name=r"\n", category="advanced/text", inputs=[], outputs=[io.String.Output(display_name=r"\n")])
@@ -120,6 +129,7 @@ class UC_Newline(io.ComfyNode):
 
 
 class UC_LoadTextFilePath(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -161,6 +171,7 @@ class UC_LoadTextFilePath(io.ComfyNode):
 
 
 class UC_LoadTextDirectory(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(

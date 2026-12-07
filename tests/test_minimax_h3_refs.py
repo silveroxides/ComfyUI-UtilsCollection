@@ -35,6 +35,7 @@ def _ref_folder(monkeypatch, tmp_path):
 
 
 class _VisualVae:
+
     def __init__(self):
         self.inputs = []
 
@@ -253,14 +254,14 @@ def test_clip_continuation_accumulate_blocks_then_joins_and_resets():
     node = utils_nodes.UC_MiniMaxH3ClipContinuationAccumulate
     schema = node.define_schema()
     inputs = {value.id: value for value in schema.inputs}
-    assert inputs["overlap_threshold"].display_name == "Duplicate boundary threshold (%)"
+    assert inputs["overlap_threshold"].display_name == "duplicate_boundary_threshold"
     assert inputs["overlap_threshold"].advanced is True
     assert inputs["overlap_threshold"].default == 88.0
     assert inputs["overlap_threshold"].min == 0.0
     assert inputs["overlap_threshold"].max == 100.0
     assert inputs["overlap_threshold"].step == 0.1
     assert inputs["maximum_overlap_frames"].default == 56
-    assert inputs["maximum_overlap_frames"].display_name == "Maximum duplicate frames to check"
+    assert inputs["maximum_overlap_frames"].display_name == "maximum_duplicate_frames"
     assert inputs["near_identical_tolerance"].default == 1.0
     assert inputs["near_identical_tolerance"].min == 0.0
     assert inputs["near_identical_tolerance"].max == 5.0
@@ -272,7 +273,7 @@ def test_clip_continuation_accumulate_blocks_then_joins_and_resets():
     assert inputs["auto_accumulate"].label_off == "Choose clip number"
     assert inputs["current_entry"].default == 1
     assert inputs["current_entry"].min == 1
-    assert inputs["current_entry"].display_name == "Clip number"
+    assert inputs["current_entry"].display_name == "clip_number"
     load_schema = utils_nodes.UC_MiniMaxH3ClipContinuationLoad.define_schema()
     load_inputs = {value.id: value for value in load_schema.inputs}
     assert load_inputs["media_type"].default == "video+audio"
@@ -339,7 +340,7 @@ def test_clip_continuation_accumulate_defers_overlap_until_target(monkeypatch):
     assert calls == []
 
     node.execute(torch.full((2, 8, 8, 3), 1.0), target_batches=3, first_batch_reset=False, near_identical_tolerance=2.0, unique_id=entry_id)
-    assert calls == [(2.0,)]
+    assert calls == [(2.0, )]
     assert media_calls == [[None, None, None]]
 
 
@@ -430,7 +431,7 @@ def test_clip_continuation_overlap_prefers_deepest_equally_accurate_boundary(mon
 
 
 def test_clip_continuation_overlap_prefers_deepest_near_identical_boundary(monkeypatch):
-    feature_batches = iter((torch.tensor(((0.0,), (1.0,), (2.0,))), torch.tensor(((0.0,), (1.0,), (2.0,), (3.0,)))))
+    feature_batches = iter((torch.tensor(((0.0, ), (1.0, ), (2.0, ))), torch.tensor(((0.0, ), (1.0, ), (2.0, ), (3.0, )))))
     monkeypatch.setattr(model_helpers, "rank_video_overlap_candidates", lambda *args, **kwargs: [(2, 0.0), (3, 0.1)])
     monkeypatch.setattr(model_helpers, "_continuation_visual_features", lambda frames: next(feature_batches))
 
@@ -456,11 +457,11 @@ def test_clip_continuation_media_measures_offset_and_audio_cut(cut, merge_mode):
     previous = torch.rand(12, 24, 24, 3, generator=generator)
     current = torch.cat((previous[-cut:], torch.rand(4, 24, 24, 3, generator=generator)))
     previous_wave = torch.rand(1, 1, 12000, generator=generator)
-    current_wave = torch.cat((previous_wave[..., -cut * 1000 :], torch.rand(1, 1, 4000, generator=generator)), dim=-1)
+    current_wave = torch.cat((previous_wave[..., -cut * 1000:], torch.rand(1, 1, 4000, generator=generator)), dim=-1)
     audios = [{"waveform": wave, "sample_rate": 24000} for wave in (previous_wave, current_wave)]
     images, audio = model_helpers.trim_minimax_h3_clip_continuation_batch([previous, current], audios, 99, 10, continuation_batches=[None, _continuation_media(previous[-5:], video_merge_mode=merge_mode)])
     torch.testing.assert_close(torch.cat(images), torch.cat((previous, current[cut:])))
-    torch.testing.assert_close(torch.cat([item["waveform"] for item in audio], dim=-1), torch.cat((previous_wave, current_wave[..., cut * 1000 :]), dim=-1))
+    torch.testing.assert_close(torch.cat([item["waveform"] for item in audio], dim=-1), torch.cat((previous_wave, current_wave[..., cut * 1000:]), dim=-1))
 
 
 def test_clip_continuation_media_queue_snapshot_replacement_and_reset(monkeypatch):
@@ -617,7 +618,7 @@ def test_clip_continuation_join_saved_pixels_resolve_competing_offsets(caplog):
     assert "competing temporal alignments" in caplog.text
     join = model_helpers.align_minimax_h3_clip_continuation_join(previous, current, 99, 12, continuation_frames=context)
     assert join is not None
-    torch.testing.assert_close(torch.cat((previous[: join[0]], current[join[1] :])), current)
+    torch.testing.assert_close(torch.cat((previous[:join[0]], current[join[1]:])), current)
 
 
 def test_clip_continuation_join_imperfect_frame_keeps_sequence_and_avoids_bad_seam(caplog):
@@ -628,7 +629,7 @@ def test_clip_continuation_join_imperfect_frame_keeps_sequence_and_avoids_bad_se
     join = model_helpers.align_minimax_h3_clip_continuation_join(previous, current, 95, 12, 5)
     assert join is not None
     assert join[0] - join[1] == 4
-    torch.testing.assert_close(torch.cat((previous[: join[0]], current[join[1] :])), torch.cat((previous, current[8:])))
+    torch.testing.assert_close(torch.cat((previous[:join[0]], current[join[1]:])), torch.cat((previous, current[8:])))
     assert "matched 8" in caplog.text
 
 
@@ -660,7 +661,7 @@ def test_clip_continuation_join_accepts_out_of_widget_range_values(threshold, to
     join = model_helpers.align_minimax_h3_clip_continuation_join(previous, current, threshold, 8, tolerance)
     if matched:
         assert join is not None
-        torch.testing.assert_close(torch.cat((previous[: join[0]], current[join[1] :])), torch.cat((previous, current[5:])))
+        torch.testing.assert_close(torch.cat((previous[:join[0]], current[join[1]:])), torch.cat((previous, current[5:])))
     else:
         assert join is None
 
@@ -1140,6 +1141,7 @@ def test_clip_continuation_apply_and_sampler(monkeypatch, tmp_path):
     monkeypatch.setattr(sampling_helpers, "run_chunk_sampling", fake_run_chunk_sampling)
 
     class DummyGuider:
+
         def __init__(self, pos):
             import comfy.sampler_helpers
 
@@ -1217,6 +1219,7 @@ def test_clip_continuation_audio_alignment_zero_drift_and_overlap_validation(mon
     monkeypatch.setattr(sampling_helpers, "run_chunk_sampling", fake_run_chunk_sampling)
 
     class DummyGuider:
+
         def __init__(self, pos):
             import comfy.sampler_helpers
 

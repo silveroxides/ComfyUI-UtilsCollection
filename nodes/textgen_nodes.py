@@ -333,9 +333,9 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Boolean.Input("thinking", optional=True, default=False, tooltip="Include model thinking text when available."),
                 io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Multi-token speculative decoding when supported by the loaded model (auto adapts depth; off disables it; tree modes fix draft breadth and depth)."),
                 io.Boolean.Input("escape_parentheses", optional=True, default=False, tooltip="Prevents errors from parentheses left in generated text."),
-                VisualFusionConfig.Input("visual_fusion_config", display_name="Fusion Config", optional=True, tooltip="Optional settings for combining images before generation."),
-                ResponseSchema.Input("response_schema", display_name="Response Schema", optional=True, tooltip="Optional JSON Schema (such as from VLM System Instruction Presets or Configure Gemini Response Schema) to enforce structured JSON output."),
-                io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="Sampling Mode", tooltip="On varies results using the seed. Off gives repeatable results."),
+                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional settings for combining images before generation."),
+                ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional JSON Schema (such as from VLM System Instruction Presets or Configure Gemini Response Schema) to enforce structured JSON output."),
+                io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="sampling_mode", tooltip="On varies results using the seed. Off gives repeatable results."),
                 io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, control_after_generate=True, tooltip="Random seed used when sampling mode is on."),
                 io.Image.Input("video", optional=True, tooltip="Chronological frame batch from Get Video Components."),
                 io.Float.Input("video_fps", default=24.0, min=0.01, max=1000.0, step=0.01, tooltip="Source frame rate from Get Video Components."),
@@ -345,9 +345,9 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Add images in order. Each image in a batch is added in order."),
             ],
             outputs=[
-                io.String.Output("generated_text", display_name="Generated Text", tooltip="Final generated response text with thinking stripped when separated."),
-                io.Int.Output("seed", display_name="Seed", tooltip="Seed used to generate the response."),
-                io.String.Output("thinking", display_name="Thinking", tooltip="Model reasoning text when thinking mode is enabled."),
+                io.String.Output("generated_text", display_name="generated_text", tooltip="Final generated response text with thinking stripped when separated."),
+                io.Int.Output("seed", display_name="seed", tooltip="Seed used to generate the response."),
+                io.String.Output("thinking", display_name="thinking", tooltip="Model reasoning text when thinking mode is enabled."),
             ],
         )
 
@@ -701,8 +701,8 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
                 io.Int.Input("max_length", default=512, min=1, max=8192),
                 io.Boolean.Input("thinking", optional=True, default=False, tooltip="Include model thinking text when available."),
                 io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Multi-token speculative decoding when supported by the loaded model (auto adapts depth; off disables it)."),
-                ResponseSchema.Input("response_schema", display_name="Response Schema", optional=True, tooltip="Optional JSON Schema (such as from VLM System Instruction Presets or Configure Gemini Response Schema) to enforce structured JSON output."),
-                io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="Sampling Mode"),
+                ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional JSON Schema (such as from VLM System Instruction Presets or Configure Gemini Response Schema) to enforce structured JSON output."),
+                io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="sampling_mode"),
             ],
             outputs=[io.String.Output(display_name="generated_text")],
         )

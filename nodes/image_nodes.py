@@ -52,6 +52,7 @@ register_openpose_paths()
 
 
 class UC_BatchedOpenPose(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -83,7 +84,7 @@ class UC_BatchedOpenPose(io.ComfyNode):
             outputs=[
                 io.Image.Output("image", tooltip="Pose maps in input-frame order, showing the enabled body, hand and face drawings."),
                 PoseKeypoint.Output("pose_keypoint", tooltip="Per-frame OpenPose-format keypoints after thresholding and optional temporal filtering. Disabled hand/face detectors omit those landmarks."),
-                io.Mask.Output("mask", display_name="Pose Overlay Mask", tooltip="White on rendered pose lines and points; black elsewhere. Use to composite the pose map over an image or video. Matches pose-map size and frame order; not a person silhouette."),
+                io.Mask.Output("mask", display_name="pose_overlay_mask", tooltip="White on rendered pose lines and points; black elsewhere. Use to composite the pose map over an image or video. Matches pose-map size and frame order; not a person silhouette."),
             ],
         )
 
@@ -137,6 +138,7 @@ class UC_BatchedOpenPose(io.ComfyNode):
 
 
 class UC_DWPoseEstimator(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -164,14 +166,12 @@ class UC_DWPoseEstimator(io.ComfyNode):
             outputs=[
                 io.Image.Output("image", tooltip="Pose maps in input-frame order, showing the enabled body, hand and face drawings."),
                 PoseKeypoint.Output("pose_keypoint", tooltip="Per-frame OpenPose-format keypoints after thresholding and optional temporal filtering. Drawing toggles do not remove body, hand or face keypoints."),
-                io.Mask.Output("mask", display_name="Pose Overlay Mask", tooltip="White on rendered pose lines and points; black elsewhere. Use to composite the pose map over an image or video. Matches pose-map size and frame order; not a person silhouette."),
+                io.Mask.Output("mask", display_name="pose_overlay_mask", tooltip="White on rendered pose lines and points; black elsewhere. Use to composite the pose map over an image or video. Matches pose-map size and frame order; not a person silhouette."),
             ],
         )
 
     @classmethod
-    def execute(
-        cls, image, detect_hand=True, detect_body=True, detect_face=True, resolution=0, batch_size=5, scale_stick_for_xinsr_cn=False, detection_threshold=0.45, keypoint_threshold=0.45, temporal_filter=False, temporal_radius=2, temporal_min_support=2, temporal_max_distance=0.1, temporal_match_iou=0.3, nms_threshold=0.45
-    ):
+    def execute(cls, image, detect_hand=True, detect_body=True, detect_face=True, resolution=0, batch_size=5, scale_stick_for_xinsr_cn=False, detection_threshold=0.45, keypoint_threshold=0.45, temporal_filter=False, temporal_radius=2, temporal_min_support=2, temporal_max_distance=0.1, temporal_match_iou=0.3, nms_threshold=0.45):
         result, poses = run_dwpose_batch(
             image,
             resolution,
@@ -195,6 +195,7 @@ class UC_DWPoseEstimator(io.ComfyNode):
 
 
 class UC_OverlayPoseKeypoints(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -203,15 +204,15 @@ class UC_OverlayPoseKeypoints(io.ComfyNode):
             category="image/pose",
             description="Draw human OpenPose or DWPose keypoints directly over images or video frames. No model inference. Uses normalized keypoints from this pack's pose estimators.",
             inputs=[
-                io.Image.Input("image", display_name="Background Images", tooltip="Image or ordered video-frame batch to draw over. Output keeps its dimensions, frame order and alpha channel."),
-                PoseKeypoint.Input("pose_keypoint", display_name="Pose Keypoints", tooltip="Connect this pack's OpenPose or DWPose keypoints. Supply one pose frame to reuse on all images, or exactly one pose frame per image. Coordinates scale to the background dimensions."),
-                io.Boolean.Input("draw_body", display_name="Draw Body", default=True, tooltip="Draw body joints and limb connections. Does not alter the input keypoints."),
-                io.Boolean.Input("draw_hands", display_name="Draw Hands", default=True, tooltip="Draw available finger and hand joints. Missing or filtered joints remain absent."),
-                io.Boolean.Input("draw_face", display_name="Draw Face", default=True, tooltip="Draw available facial landmarks. Missing or filtered landmarks remain absent."),
-                io.Float.Input("opacity", display_name="Pose Opacity", default=1.0, min=0.0, max=1.0, step=0.05, tooltip="Opacity of the drawing: 0 leaves the background unchanged, 1 fully covers drawn pixels."),
-                io.Float.Input("drawing_scale", display_name="Line and Point Size", default=1.0, min=0.1, max=10.0, step=0.1, tooltip="Multiplier for line thickness and point radius. 1 uses standard pose styling; 2 doubles drawing size without moving joints."),
+                io.Image.Input("image", display_name="background_images", tooltip="Image or ordered video-frame batch to draw over. Output keeps its dimensions, frame order and alpha channel."),
+                PoseKeypoint.Input("pose_keypoint", display_name="pose_keypoints", tooltip="Connect this pack's OpenPose or DWPose keypoints. Supply one pose frame to reuse on all images, or exactly one pose frame per image. Coordinates scale to the background dimensions."),
+                io.Boolean.Input("draw_body", display_name="draw_body", default=True, tooltip="Draw body joints and limb connections. Does not alter the input keypoints."),
+                io.Boolean.Input("draw_hands", display_name="draw_hands", default=True, tooltip="Draw available finger and hand joints. Missing or filtered joints remain absent."),
+                io.Boolean.Input("draw_face", display_name="draw_face", default=True, tooltip="Draw available facial landmarks. Missing or filtered landmarks remain absent."),
+                io.Float.Input("opacity", display_name="pose_opacity", default=1.0, min=0.0, max=1.0, step=0.05, tooltip="Opacity of the drawing: 0 leaves the background unchanged, 1 fully covers drawn pixels."),
+                io.Float.Input("drawing_scale", display_name="line_and_point_size", default=1.0, min=0.1, max=10.0, step=0.1, tooltip="Multiplier for line thickness and point radius. 1 uses standard pose styling; 2 doubles drawing size without moving joints."),
             ],
-            outputs=[io.Image.Output("image", tooltip="Background images with the selected pose drawings overlaid."), io.Mask.Output("mask", display_name="Pose Overlay Mask", tooltip="Drawing coverage multiplied by pose opacity. Black outside the visible pose; same dimensions and frame order as the background.")],
+            outputs=[io.Image.Output("image", tooltip="Background images with the selected pose drawings overlaid."), io.Mask.Output("mask", display_name="pose_overlay_mask", tooltip="Drawing coverage multiplied by pose opacity. Black outside the visible pose; same dimensions and frame order as the background.")],
         )
 
     @classmethod
@@ -220,6 +221,7 @@ class UC_OverlayPoseKeypoints(io.ComfyNode):
 
 
 class UC_AnimalPoseEstimator(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -268,6 +270,7 @@ class UC_AnimalPoseEstimator(io.ComfyNode):
 
 
 class UC_DensePoseEstimator(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -276,28 +279,26 @@ class UC_DensePoseEstimator(io.ComfyNode):
             category="image/pose",
             description="Detect people and color their visible body regions, rather than drawing joint skeletons. Processes image batches; missing models download on execution to models/controlnet/preprocessors.",
             inputs=[
-                io.Image.Input("image", display_name="Images", tooltip="Image or image batch containing people. Each frame is detected independently; this node does not track or smooth motion."),
-                io.Combo.Input("cmap", display_name="Color Palette", options=["viridis", "parula"], default="viridis", tooltip="Body-region color palette: viridis uses a purple background; parula uses black. Changes drawing only. Choose the palette expected by your downstream model."),
+                io.Image.Input("image", display_name="images", tooltip="Image or image batch containing people. Each frame is detected independently; this node does not track or smooth motion."),
+                io.Combo.Input("cmap", display_name="color_palette", options=["viridis", "parula"], default="viridis", tooltip="Body-region color palette: viridis uses a purple background; parula uses black. Changes drawing only. Choose the palette expected by your downstream model."),
                 io.Int.Input(
                     "resolution",
-                    display_name="Detection Resolution",
+                    display_name="detection_resolution",
                     default=0,
                     min=0,
                     max=4096,
                     step=1,
                     tooltip="0 preserves the input dimensions. A positive value sets the shortest edge for detection and output, preserving aspect ratio. Higher values can reveal smaller people but increase processing time and memory use.",
                 ),
-                io.Int.Input("batch_size", display_name="Frames per Batch", default=2, min=1, max=64, tooltip="Maximum frames processed together. Higher values may improve throughput but use more memory; lower if VRAM runs out. Does not add tracking between frames."),
-                io.Float.Input("score_threshold", display_name="Minimum Person Confidence", default=0.05, min=0.0, max=1.0, step=0.01, tooltip="Minimum confidence for keeping a person. Raise to reject false detections; lower to recover difficult or partly hidden people."),
-                io.Float.Input("detection_nms_threshold", display_name="Person Overlap Limit", default=0.5, min=0.0, max=1.0, step=0.01, tooltip="Overlap limit for removing duplicate final person boxes. Lower removes more duplicates but can lose overlapping people; higher keeps more overlapping detections."),
-                io.Int.Input("max_detections", display_name="Maximum People per Frame", default=100, min=1, max=1000, tooltip="Maximum people kept per frame, highest scores first. Lower to limit body-region processing; too low drops people in crowds. This does not track the same person over time."),
-                io.Int.Input("rpn_pre_nms_topk", display_name="Candidates per Scale (Before Filtering)", default=1000, min=1, max=10000, tooltip="Advanced: candidate boxes kept per detection scale before duplicate removal. Lower reduces proposal processing; too low can miss people. Usually leave at the default."),
-                io.Int.Input(
-                    "rpn_post_nms_topk", display_name="Candidates per Frame (After Filtering)", default=1000, min=1, max=10000, tooltip="Advanced: candidate boxes per frame sent to the person classifier after duplicate removal. Lower reduces work and memory; too low can miss people. Usually leave at the default."
-                ),
+                io.Int.Input("batch_size", display_name="frames_per_batch", default=2, min=1, max=64, tooltip="Maximum frames processed together. Higher values may improve throughput but use more memory; lower if VRAM runs out. Does not add tracking between frames."),
+                io.Float.Input("score_threshold", display_name="minimum_person_confidence", default=0.05, min=0.0, max=1.0, step=0.01, tooltip="Minimum confidence for keeping a person. Raise to reject false detections; lower to recover difficult or partly hidden people."),
+                io.Float.Input("detection_nms_threshold", display_name="person_overlap_limit", default=0.5, min=0.0, max=1.0, step=0.01, tooltip="Overlap limit for removing duplicate final person boxes. Lower removes more duplicates but can lose overlapping people; higher keeps more overlapping detections."),
+                io.Int.Input("max_detections", display_name="maximum_people_per_frame", default=100, min=1, max=1000, tooltip="Maximum people kept per frame, highest scores first. Lower to limit body-region processing; too low drops people in crowds. This does not track the same person over time."),
+                io.Int.Input("rpn_pre_nms_topk", display_name="candidates_per_scale", default=1000, min=1, max=10000, tooltip="Advanced: candidate boxes kept per detection scale before duplicate removal. Lower reduces proposal processing; too low can miss people. Usually leave at the default."),
+                io.Int.Input("rpn_post_nms_topk", display_name="candidates_per_frame", default=1000, min=1, max=10000, tooltip="Advanced: candidate boxes per frame sent to the person classifier after duplicate removal. Lower reduces work and memory; too low can miss people. Usually leave at the default."),
                 io.Float.Input(
                     "rpn_nms_threshold",
-                    display_name="Candidate Overlap Limit",
+                    display_name="candidate_overlap_limit",
                     default=0.7,
                     min=0.0,
                     max=1.0,
@@ -310,25 +311,24 @@ class UC_DensePoseEstimator(io.ComfyNode):
 
     @classmethod
     def execute(cls, image, cmap="viridis", resolution=0, batch_size=2, score_threshold=0.05, detection_nms_threshold=0.5, max_detections=100, rpn_pre_nms_topk=1000, rpn_post_nms_topk=1000, rpn_nms_threshold=0.7):
-        return io.NodeOutput(
-            run_densepose_batch(
-                image,
-                resolution,
-                batch_size,
-                cmap,
-                loader=load_densepose_model,
-                forward=densepose_forward,
-                score_threshold=score_threshold,
-                detection_nms_threshold=detection_nms_threshold,
-                max_detections=max_detections,
-                rpn_pre_nms_topk=rpn_pre_nms_topk,
-                rpn_post_nms_topk=rpn_post_nms_topk,
-                rpn_nms_threshold=rpn_nms_threshold,
-            )
-        )
+        return io.NodeOutput(run_densepose_batch(
+            image,
+            resolution,
+            batch_size,
+            cmap,
+            loader=load_densepose_model,
+            forward=densepose_forward,
+            score_threshold=score_threshold,
+            detection_nms_threshold=detection_nms_threshold,
+            max_detections=max_detections,
+            rpn_pre_nms_topk=rpn_pre_nms_topk,
+            rpn_post_nms_topk=rpn_post_nms_topk,
+            rpn_nms_threshold=rpn_nms_threshold,
+        ))
 
 
 class UC_ExtractPrevalentColors(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -339,9 +339,9 @@ class UC_ExtractPrevalentColors(io.ComfyNode):
             inputs=[io.Image.Input("image"), io.Int.Input("color_count", default=8, min=1, max=64, step=1, tooltip="Maximum number of prevalent colors returned per image."), io.Boolean.Input("prefix_hash", default=True, tooltip="Prefix every six-digit hexadecimal color with #.")],
             outputs=[
                 io.String.Output("colors", display_name="colors", tooltip=("One comma-separated palette ordered from most prevalent to least prevalent.")),
-                io.Image.Output("palette_grid", display_name="palette grid", tooltip=("RGB color blocks in reading order from the top-left. Unused cells are flattened to black.")),
-                io.String.Output("color_names", display_name="color names", tooltip=("Nearest human color names in the same order as the exact hexadecimal colors.")),
-                io.String.Output("palette_description", display_name="palette description", tooltip=("Deterministic palette-level temperature, lightness, chroma, neutrality, and contrast description.")),
+                io.Image.Output("palette_grid", display_name="palette_grid", tooltip=("RGB color blocks in reading order from the top-left. Unused cells are flattened to black.")),
+                io.String.Output("color_names", display_name="color_names", tooltip=("Nearest human color names in the same order as the exact hexadecimal colors.")),
+                io.String.Output("palette_description", display_name="palette_description", tooltip=("Deterministic palette-level temperature, lightness, chroma, neutrality, and contrast description.")),
             ],
         )
 
@@ -352,6 +352,7 @@ class UC_ExtractPrevalentColors(io.ComfyNode):
 
 
 class UC_Image_Color_Noise(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -366,7 +367,7 @@ class UC_Image_Color_Noise(io.ComfyNode):
                 io.Combo.Input("noise_type", options=["grey", "white", "red", "pink", "green", "blue", "mix"]),
                 io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF),
             ],
-            outputs=[io.Image.Output(display_name="Image")],
+            outputs=[io.Image.Output(display_name="image")],
         )
 
     @classmethod
@@ -559,7 +560,9 @@ class UC_LoadImagePath(io.ComfyNode):
 
             # Convert to tensor
             image_np = np.array(image).astype(np.float32) / 255.0
-            image_tensor = torch.from_numpy(image_np)[None,]
+            image_tensor = torch.from_numpy(image_np)[
+                None,
+            ]
 
             # Extract mask from alpha channel
             if "A" in i.getbands():
@@ -704,7 +707,9 @@ class UC_LoadImageDirectory(io.ComfyNode):
                 continue
 
             image_np = np.array(image).astype(np.float32) / 255.0
-            image_tensor = torch.from_numpy(image_np)[None,]
+            image_tensor = torch.from_numpy(image_np)[
+                None,
+            ]
 
             if "A" in i.getbands():
                 mask_np = np.array(i.getchannel("A")).astype(np.float32) / 255.0
@@ -760,6 +765,7 @@ class UC_LoadImageDirectory(io.ComfyNode):
 
 
 class UC_SampleVideoFramesAsImages(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -792,11 +798,11 @@ class UC_SampleVideoFramesAsImages(io.ComfyNode):
                 io.Int.Input("index_offset", default=0, min=0, step=1, tooltip=("Adds this value to every <Picture N> reference so earlier reference images can occupy the first indices.")),
             ],
             outputs=[
-                io.Image.Output("image_batch", display_name="image batch", tooltip="Selected frames as one chronological IMAGE batch."),
-                io.String.Output("timestamps_text", display_name="timestamps text", tooltip="All formatted timestamps joined into one comma-and-space-separated string."),
-                io.String.Output("timeline_text", display_name="timeline text", tooltip="One concatenation-ready timeline string."),
-                io.Float.Output("video_runtime", display_name="video runtime", tooltip="Generation duration in seconds, rounded up to H3's supported length at 24 fps. Use this duration for captioning and generation; sampled frames keep their source timestamps."),
-                io.String.Output("structured_timeline_text", display_name="structured timeline text", tooltip=("Video duration, segment count, and chronological <Picture N> timestamp references in one sentence.")),
+                io.Image.Output("image_batch", display_name="image_batch", tooltip="Selected frames as one chronological IMAGE batch."),
+                io.String.Output("timestamps_text", display_name="timestamps_text", tooltip="All formatted timestamps joined into one comma-and-space-separated string."),
+                io.String.Output("timeline_text", display_name="timeline_text", tooltip="One concatenation-ready timeline string."),
+                io.Float.Output("video_runtime", display_name="video_runtime", tooltip="Generation duration in seconds, rounded up to H3's supported length at 24 fps. Use this duration for captioning and generation; sampled frames keep their source timestamps."),
+                io.String.Output("structured_timeline_text", display_name="structured_timeline_text", tooltip=("Video duration, segment count, and chronological <Picture N> timestamp references in one sentence.")),
             ],
         )
 
@@ -824,6 +830,7 @@ class UC_SampleVideoFramesAsImages(io.ComfyNode):
 
 
 class UC_ImagesToVideoTimeline(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         image_template = io.Autogrow.TemplatePrefix(io.Image.Input("image", optional=True), prefix="image", min=1, max=16)
@@ -844,30 +851,27 @@ class UC_ImagesToVideoTimeline(io.ComfyNode):
                 io.Combo.Input("timestamp_format", options=list(VIDEO_FRAME_TIMESTAMP_FORMATS), default="00.000s", tooltip="How timestamps look in text outputs."),
                 io.Combo.Input("timeline_style", options=list(VIDEO_FRAME_TIMELINE_STYLES), default="H3 alignment prefix", tooltip="Built-in timeline syntax, or custom to use the timeline text structure."),
                 io.String.Input("timeline_text_structure", multiline=True, dynamic_prompts=False, default=VIDEO_TIMELINE_TEXT_STRUCTURE, tooltip="One structure repeated for every image when timeline style is custom. Use <<time>> or <<timestamp>>, <<picture>>, and <<shot>>."),
-                io.String.Input(
-                    "structured_timeline_text_structure", multiline=True, dynamic_prompts=False, default=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE, tooltip="One whole-timeline structure. Use <<duration>>, <<segments>>, <<timestamps>>, and <<references>>. One <<shot>> … <<timestamp>> section repeats for every image."
-                ),
+                io.String.Input("structured_timeline_text_structure", multiline=True, dynamic_prompts=False, default=VIDEO_STRUCTURED_TIMELINE_TEXT_STRUCTURE, tooltip="One whole-timeline structure. Use <<duration>>, <<segments>>, <<timestamps>>, and <<references>>. One <<shot>> … <<timestamp>> section repeats for every image."),
                 io.Int.Input("index_offset", default=0, min=0, step=1, tooltip="Skip this many Picture numbers before the first image."),
                 io.Autogrow.Input("image_inputs", template=image_template, tooltip="Add images in order. Each image in a batch gets its own timestamp."),
             ],
             outputs=[
-                io.Image.Output("image_batch", display_name="image batch", tooltip="All images in one batch. Black when Resize Images is off."),
-                io.String.Output("timestamps_text", display_name="timestamps text", tooltip="All timestamps in one line."),
-                io.String.Output("timeline_text", display_name="timeline text", tooltip="Timeline text ready for a prompt."),
-                io.Float.Output("video_runtime", display_name="video runtime", tooltip="Actual H3 generation duration in seconds at 24 fps. The image timeline and duration text use this same rounded value."),
-                io.String.Output("structured_timeline_text", display_name="structured timeline text", tooltip="Text with video length and Picture timestamps."),
+                io.Image.Output("image_batch", display_name="image_batch", tooltip="All images in one batch. Black when Resize Images is off."),
+                io.String.Output("timestamps_text", display_name="timestamps_text", tooltip="All timestamps in one line."),
+                io.String.Output("timeline_text", display_name="timeline_text", tooltip="Timeline text ready for a prompt."),
+                io.Float.Output("video_runtime", display_name="video_runtime", tooltip="Actual H3 generation duration in seconds at 24 fps. The image timeline and duration text use this same rounded value."),
+                io.String.Output("structured_timeline_text", display_name="structured_timeline_text", tooltip="Text with video length and Picture timestamps."),
             ],
         )
 
     @classmethod
-    def execute(
-        cls, duration: float, focus_areas: int, focus_one: float, focus_two: float, focus_three: float, last_image_is_final: bool, resize_images: bool, timestamp_format: str, timeline_style: str, timeline_text_structure: str, structured_timeline_text_structure: str, index_offset: int, image_inputs: io.Autogrow.Type
-    ) -> io.NodeOutput:
+    def execute(cls, duration: float, focus_areas: int, focus_one: float, focus_two: float, focus_three: float, last_image_is_final: bool, resize_images: bool, timestamp_format: str, timeline_style: str, timeline_text_structure: str, structured_timeline_text_structure: str, index_offset: int, image_inputs: io.Autogrow.Type) -> io.NodeOutput:
         sampled = images_to_video_timeline(image_inputs, duration, focus_areas, focus_one, focus_two, focus_three, last_image_is_final, resize_images, timestamp_format, timeline_style, timeline_text_structure, structured_timeline_text_structure, index_offset)
         return io.NodeOutput(sampled.image_batch, sampled.timestamps_text, sampled.timeline_text, sampled.video_runtime, sampled.structured_timeline_text)
 
 
 class UC_VideoTimelineText(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -894,10 +898,10 @@ class UC_VideoTimelineText(io.ComfyNode):
                 io.Video.Input("video", optional=True, tooltip="Optional video whose duration replaces the duration widget, then rounds up to the supported H3 generation length."),
             ],
             outputs=[
-                io.String.Output("timestamps_text", display_name="timestamps text", tooltip="All formatted timestamps in one line."),
-                io.String.Output("timeline_text", display_name="timeline text", tooltip="Timeline text ready for a prompt."),
-                io.Float.Output("video_runtime", display_name="video runtime", tooltip="Actual H3 generation duration in seconds at 24 fps. Timeline timestamps and duration text use this same rounded value."),
-                io.String.Output("structured_timeline_text", display_name="structured timeline text", tooltip="Text with video length and Picture timestamps."),
+                io.String.Output("timestamps_text", display_name="timestamps_text", tooltip="All formatted timestamps in one line."),
+                io.String.Output("timeline_text", display_name="timeline_text", tooltip="Timeline text ready for a prompt."),
+                io.Float.Output("video_runtime", display_name="video_runtime", tooltip="Actual H3 generation duration in seconds at 24 fps. Timeline timestamps and duration text use this same rounded value."),
+                io.String.Output("structured_timeline_text", display_name="structured_timeline_text", tooltip="Text with video length and Picture timestamps."),
             ],
         )
 
@@ -908,6 +912,7 @@ class UC_VideoTimelineText(io.ComfyNode):
 
 
 class UC_ImageMatchPropertiesNode(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -954,6 +959,7 @@ class UC_ImageMatchPropertiesNode(io.ComfyNode):
 
 
 class UC_ImageColorRestore(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1105,6 +1111,7 @@ class UC_OpticalFlowComposite(io.ComfyNode):
 
 
 class UC_ImageInwardEdgeFill(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1127,6 +1134,7 @@ class UC_ImageInwardEdgeFill(io.ComfyNode):
 
 
 class UC_ImageIterativeStretchFill(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1152,6 +1160,7 @@ class UC_ImageIterativeStretchFill(io.ComfyNode):
 
 
 class UC_TextOverlayNode(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1275,6 +1284,7 @@ class UC_TextOverlayNode(io.ComfyNode):
 
 
 class UC_ModifyMask(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -1294,7 +1304,7 @@ class UC_ModifyMask(io.ComfyNode):
                 io.Float.Input("lower_clamp", default=0.0, max=100.0, min=0.0, step=0.1, tooltip="Minimum output mask value as a percentage."),
                 io.Float.Input("upper_clamp", default=100.0, max=100.0, min=0.0, step=0.1, tooltip="Maximum output mask value as a percentage."),
             ],
-            outputs=[io.Mask.Output(display_name="Mask"), io.Mask.Output(display_name="Inverted Mask")],
+            outputs=[io.Mask.Output(display_name="mask"), io.Mask.Output(display_name="inverted_mask")],
         )
 
     @classmethod
@@ -1383,6 +1393,7 @@ class UC_ModifyMask(io.ComfyNode):
 
 
 class UC_MaskToBoundingBox(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1391,7 +1402,7 @@ class UC_MaskToBoundingBox(io.ComfyNode):
             category="utils/mask",
             description="Finds the smallest bounding box containing all nonzero mask pixels.",
             inputs=[io.Mask.Input("mask"), io.Boolean.Input("invert", default=False), io.Image.Input("image", optional=True, tooltip="Optional image cropped to the detected bounding box.")],
-            outputs=[io.BoundingBox.Output("bounding_box", display_name="bounding box"), io.Image.Output("image", display_name="cropped image")],
+            outputs=[io.BoundingBox.Output("bounding_box", display_name="bounding_box"), io.Image.Output("image", display_name="cropped_image")],
         )
 
     @classmethod
@@ -1466,6 +1477,7 @@ def _blend_rgb(destination, source, mode):
 
 
 class UC_ImageBlendByMask(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(
@@ -1511,6 +1523,7 @@ class UC_ImageBlendByMask(io.ComfyNode):
 
 
 class UC_ImagePad(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1531,9 +1544,7 @@ class UC_ImagePad(io.ComfyNode):
                     step=1,
                     tooltip="Additional padding on all sides when target dimensions are disconnected. When target dimensions are connected, adds extra padding in directions above 0 scaled relative to the maximum directional value, or expands existing target-padded axes if all directions are 0.",
                 ),
-                io.Combo.Input(
-                    "pad_mode", default="edge", options=["edge", "edge_pixel", "color", "pillarbox_blur"], tooltip="edge: Extend the edge pixels. edge_pixel: Extend the edge pixels but keep the original edge pixel color. color: Fill with a solid color. pillarbox_blur: Fill with a blurred version of the image."
-                ),
+                io.Combo.Input("pad_mode", default="edge", options=["edge", "edge_pixel", "color", "pillarbox_blur"], tooltip="edge: Extend the edge pixels. edge_pixel: Extend the edge pixels but keep the original edge pixel color. color: Fill with a solid color. pillarbox_blur: Fill with a blurred version of the image."),
                 io.String.Input("color", multiline=False, default="0, 0, 0", tooltip="Color as RGB values in range 0-255 or 0.0-1.0, or color name or hex code"),
                 io.Mask.Input("mask", optional=True, tooltip="Optional source mask padded with value 1 outside the image; disconnected creates a mask for the added border."),
                 io.Int.Input("target_width", default=512, min=0, max=MAX_RESOLUTION, step=1, force_input=True, optional=True, tooltip="Optional final width. Connect both target dimensions to proportionally fit and center the image."),
@@ -1666,15 +1677,15 @@ class UC_ImagePad(io.ComfyNode):
                 dim = 0.35
                 bg = torch.clamp(bg * dim, 0.0, 1.0)
                 out_image[b] = bg.squeeze(0).movedim(0, -1)
-            out_image[:, pad_top : pad_top + H, pad_left : pad_left + W, :] = image
+            out_image[:, pad_top:pad_top + H, pad_left:pad_left + W, :] = image
             # Mask handling for pillarbox_blur
             if mask is not None:
                 fg_mask = mask
                 out_masks = torch.ones((B, padded_height, padded_width), dtype=image.dtype, device=image.device)
-                out_masks[:, pad_top : pad_top + H, pad_left : pad_left + W] = fg_mask
+                out_masks[:, pad_top:pad_top + H, pad_left:pad_left + W] = fg_mask
             else:
                 out_masks = torch.ones((B, padded_height, padded_width), dtype=image.dtype, device=image.device)
-                out_masks[:, pad_top : pad_top + H, pad_left : pad_left + W] = 0.0
+                out_masks[:, pad_top:pad_top + H, pad_left:pad_left + W] = 0.0
             return (out_image, out_masks)
 
         # Standard pad logic (edge/color)
@@ -1687,41 +1698,42 @@ class UC_ImagePad(io.ComfyNode):
                 left_edge = image[b, :, 0, :]
                 right_edge = image[b, :, W - 1, :]
                 out_image[b, :pad_top, :, :] = top_edge.mean(dim=0)
-                out_image[b, pad_top + H :, :, :] = bottom_edge.mean(dim=0)
+                out_image[b, pad_top + H:, :, :] = bottom_edge.mean(dim=0)
                 out_image[b, :, :pad_left, :] = left_edge.mean(dim=0)
-                out_image[b, :, pad_left + W :, :] = right_edge.mean(dim=0)
-                out_image[b, pad_top : pad_top + H, pad_left : pad_left + W, :] = image[b]
+                out_image[b, :, pad_left + W:, :] = right_edge.mean(dim=0)
+                out_image[b, pad_top:pad_top + H, pad_left:pad_left + W, :] = image[b]
             elif pad_mode == "edge_pixel":
                 # Pad with exact edge pixel values
                 for y in range(pad_top):
-                    out_image[b, y, pad_left : pad_left + W, :] = image[b, 0, :, :]
+                    out_image[b, y, pad_left:pad_left + W, :] = image[b, 0, :, :]
                 for y in range(pad_top + H, padded_height):
-                    out_image[b, y, pad_left : pad_left + W, :] = image[b, H - 1, :, :]
+                    out_image[b, y, pad_left:pad_left + W, :] = image[b, H - 1, :, :]
                 for x in range(pad_left):
-                    out_image[b, pad_top : pad_top + H, x, :] = image[b, :, 0, :]
+                    out_image[b, pad_top:pad_top + H, x, :] = image[b, :, 0, :]
                 for x in range(pad_left + W, padded_width):
-                    out_image[b, pad_top : pad_top + H, x, :] = image[b, :, W - 1, :]
+                    out_image[b, pad_top:pad_top + H, x, :] = image[b, :, W - 1, :]
                 out_image[b, :pad_top, :pad_left, :] = image[b, 0, 0, :]
-                out_image[b, :pad_top, pad_left + W :, :] = image[b, 0, W - 1, :]
-                out_image[b, pad_top + H :, :pad_left, :] = image[b, H - 1, 0, :]
-                out_image[b, pad_top + H :, pad_left + W :, :] = image[b, H - 1, W - 1, :]
-                out_image[b, pad_top : pad_top + H, pad_left : pad_left + W, :] = image[b]
+                out_image[b, :pad_top, pad_left + W:, :] = image[b, 0, W - 1, :]
+                out_image[b, pad_top + H:, :pad_left, :] = image[b, H - 1, 0, :]
+                out_image[b, pad_top + H:, pad_left + W:, :] = image[b, H - 1, W - 1, :]
+                out_image[b, pad_top:pad_top + H, pad_left:pad_left + W, :] = image[b]
             else:
                 # Pad with specified background color
                 out_image[b, :, :, :] = bg_color.unsqueeze(0).unsqueeze(0)
-                out_image[b, pad_top : pad_top + H, pad_left : pad_left + W, :] = image[b]
+                out_image[b, pad_top:pad_top + H, pad_left:pad_left + W, :] = image[b]
 
         if mask is not None:
             out_masks = torch.nn.functional.pad(mask, (pad_left, pad_right, pad_top, pad_bottom), mode="constant", value=1.0)
         else:
             out_masks = torch.ones((B, padded_height, padded_width), dtype=image.dtype, device=image.device)
             for m in range(B):
-                out_masks[m, pad_top : pad_top + H, pad_left : pad_left + W] = 0.0
+                out_masks[m, pad_top:pad_top + H, pad_left:pad_left + W] = 0.0
 
         return io.NodeOutput(out_image, out_masks)
 
 
 class UC_NoHaloLoHaloDownscale(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1738,6 +1750,7 @@ class UC_NoHaloLoHaloDownscale(io.ComfyNode):
 
 
 class UC_HighResolutionTileSplit(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1759,16 +1772,14 @@ class UC_HighResolutionTileSplit(io.ComfyNode):
                 io.Float.Input("feather_width", default=1.0, min=0.0, max=1.0, step=0.01, tooltip="Fraction of each overlap occupied by the mask transition."),
                 io.Float.Input("mask_strength", default=1.0, min=0.0, max=1.0, step=0.01, tooltip=("Overlap edge protection. 0 leaves the mask flat; 1 reaches zero at protected internal tile edges.")),
                 io.Combo.Input("differential_diffusion_mode", options=["off", "core", "advanced"], default="off", tooltip=("off leaves the model unchanged. core applies ComfyUI Core Differential Diffusion. advanced uses the threshold multiplier control.")),
-                io.Float.Input(
-                    "differential_diffusion_value", default=1.0, min=-10.0, max=10.0, step=0.001, tooltip=("Mode-dependent value. Core: strength from 0 to 1, blending its progressive binary mask with the soft mask. Advanced: nonzero threshold divisor from -10 to 10, matching KJNodes Differential Diffusion Advanced.")
-                ),
+                io.Float.Input("differential_diffusion_value", default=1.0, min=-10.0, max=10.0, step=0.001, tooltip=("Mode-dependent value. Core: strength from 0 to 1, blending its progressive binary mask with the soft mask. Advanced: nonzero threshold divisor from -10 to 10, matching KJNodes Differential Diffusion Advanced.")),
                 io.Image.Input("depth_map", optional=True, tooltip=("Optional grayscale depth image used to preserve structure across solid and feathered denoise-mask regions. It is converted to luminance and resized to the source image.")),
                 io.Float.Input("depth_influence", default=1.0, min=-1.0, max=1.0, step=0.01, tooltip=("Signed depth-mask influence. Positive values use the map as supplied, negative values use its inverse, and the magnitude controls the effect. 0 disables depth modulation.")),
             ],
             outputs=[
-                io.Image.Output("tile_images", display_name="tile images", is_output_list=True, tooltip=("The exact padded image tensors sent to VAE encoding, for spatially matched list-mapped visual conditioning.")),
-                io.Latent.Output("tile_latents", display_name="tile latents", is_output_list=True, tooltip="Matching VAE latents with Core-compatible noise masks."),
-                HighResolutionTileLayout.Output("tile_layout", display_name="tile layout", tooltip="Coordinate and overlap metadata for the tile accumulator."),
+                io.Image.Output("tile_images", display_name="tile_images", is_output_list=True, tooltip=("The exact padded image tensors sent to VAE encoding, for spatially matched list-mapped visual conditioning.")),
+                io.Latent.Output("tile_latents", display_name="tile_latents", is_output_list=True, tooltip="Matching VAE latents with Core-compatible noise masks."),
+                HighResolutionTileLayout.Output("tile_layout", display_name="tile_layout", tooltip="Coordinate and overlap metadata for the tile accumulator."),
                 io.Model.Output("model", display_name="model", tooltip=("Differential Diffusion model for the sampler guider, or the unchanged connected model when mode is off.")),
             ],
         )
@@ -1781,6 +1792,7 @@ class UC_HighResolutionTileSplit(io.ComfyNode):
 
 
 class UC_HighResolutionTileAccumulator(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1799,6 +1811,7 @@ class UC_HighResolutionTileAccumulator(io.ComfyNode):
 
 
 class UC_ListToImageBatch(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1863,16 +1876,18 @@ class UC_ListToImageBatch(io.ComfyNode):
 
 
 class UC_ImageBatchToList(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(node_id="UC_ImageBatchToList", display_name="Image Batch to List", category="utils", inputs=[io.Image.Input("images")], outputs=[io.Image.Output(display_name="images", is_output_list=True, tooltip="Splits the input image batch into a list of individual images.")])
 
     @classmethod
     def execute(cls, images):
-        return ([images[i].unsqueeze(0) for i in range(images.shape[0])],)
+        return ([images[i].unsqueeze(0) for i in range(images.shape[0])], )
 
 
 class UC_ImageBatchToBatchList(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -1886,10 +1901,11 @@ class UC_ImageBatchToBatchList(io.ComfyNode):
 
     @classmethod
     def execute(cls, images, batch_size: int = 8):
-        return (split_image_batch_into_batches(images, batch_size),)
+        return (split_image_batch_into_batches(images, batch_size), )
 
 
 class UC_StitchImageGrid(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(

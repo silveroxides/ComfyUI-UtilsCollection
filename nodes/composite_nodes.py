@@ -70,7 +70,7 @@ class UC_CropByMask(io.ComfyNode):
                 io.Int.Input("padding", default=64, min=0, max=MAX_RESOLUTION, step=8, tooltip="Pixels added around the combined nonzero mask bounds before alignment to the selected multiple."),
                 io.Int.Input("multiple", default=8, min=4, max=256, step=4, tooltip="Expand the crop dimensions to this pixel multiple without resizing the image or mask."),
             ],
-            outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.Int.Output("crop_x", display_name="X"), io.Int.Output("crop_y", display_name="Y"), io.Int.Output("crop_width", display_name="Width"), io.Int.Output("crop_height", display_name="Height")],
+            outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.Int.Output("crop_x", display_name="x"), io.Int.Output("crop_y", display_name="y"), io.Int.Output("crop_width", display_name="width"), io.Int.Output("crop_height", display_name="height")],
         )
 
     @classmethod
@@ -91,11 +91,11 @@ class UC_StagedLayerCrops(io.ComfyNode):
             display_name="Crop Staged Layers by Index",
             category="utils/image",
             inputs=[
-                io.Image.Input("image", display_name="Composed Image"),
-                io.Mask.Input("layer_masks", display_name="Layer Masks", tooltip="Mask batch in staged compositor layer order; each selected index uses the matching mask to crop the composed image."),
+                io.Image.Input("image", display_name="composed_image"),
+                io.Mask.Input("layer_masks", display_name="layer_masks", tooltip="Mask batch in staged compositor layer order; each selected index uses the matching mask to crop the composed image."),
                 io.String.Input("layer_indices", multiline=False, default="0", tooltip=("Zero-based layer indices in output order, separated by commas or spaces. Crops use tight bounds with no padding.")),
             ],
-            outputs=[io.Image.Output("images", display_name="Images", is_output_list=True)],
+            outputs=[io.Image.Output("images", display_name="images", is_output_list=True)],
         )
 
     @classmethod
@@ -224,9 +224,9 @@ class UC_BackgroundRemovalPreserveAlpha(io.ComfyNode):
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional Core background-removal model. When connected it overrides the internal BiRefNet/Lucida selector.")),
                 io.Image.Input("image"),
                 io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
-                StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True, tooltip=("Optional staged-compositor mask settings. Applies threshold, processing resolution, border cleanup, artifact cleanup, gap fill, feather, and mask resizing. RGBA inputs still preserve their embedded alpha exactly.")),
+                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip=("Optional staged-compositor mask settings. Applies threshold, processing resolution, border cleanup, artifact cleanup, gap fill, feather, and mask resizing. RGBA inputs still preserve their embedded alpha exactly.")),
             ],
-            outputs=[io.Image.Output("image", display_name="RGBA Image"), io.Mask.Output("mask", display_name="Alpha Mask")],
+            outputs=[io.Image.Output("image", display_name="rgba_image"), io.Mask.Output("mask", display_name="alpha_mask")],
         )
 
     @classmethod
@@ -259,10 +259,10 @@ class UC_FaceRemovalPreserveAlpha(io.ComfyNode):
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional Core background-removal model. When connected it overrides the internal BiRefNet/Lucida selector.")),
                 io.Image.Input("image"),
                 io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
-                StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True),
-                StagedFaceOptionsType.Input("face_options", display_name="Face Options", optional=True),
+                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True),
+                StagedFaceOptionsType.Input("face_options", display_name="face_options", optional=True),
             ],
-            outputs=[io.Image.Output("image", display_name="RGBA Face"), io.Mask.Output("mask", display_name="Face Alpha Mask")],
+            outputs=[io.Image.Output("image", display_name="rgba_face"), io.Mask.Output("mask", display_name="face_alpha_mask")],
         )
 
     @classmethod
@@ -423,7 +423,7 @@ class UC_StagedLayeredBackgroundCompositeOptions(io.ComfyNode):
                 io.Float.Input("foreground_blend", default=1.0, min=0.0, max=1.0, step=0.01, tooltip=("1.0 is fully foreground; 0.0 is a 50/50 normal blend where another foreground or face is underneath. Background-only areas remain fully foreground.")),
                 io.Int.Input("mask_processing_resolution", default=0, min=0, max=65536, step=64, advanced=True, tooltip=("Longest edge used for background-removal mask refinement. 0 uses the connected model's native image_size. Original-resolution RGB is preserved.")),
             ],
-            outputs=[StagedBackgroundOptionsType.Output(display_name="Background Options")],
+            outputs=[StagedBackgroundOptionsType.Output(display_name="background_options")],
         )
 
     @classmethod
@@ -449,7 +449,7 @@ class UC_StagedMediaPipeFaceOptions(io.ComfyNode):
                 io.Float.Input("initial_face_scale", default=0.25, min=0.05, max=10, step=0.01, tooltip="Initial face-layer size relative to the background's shortest side."),
                 io.Float.Input("face_blend", default=1.0, min=0.0, max=1.0, step=0.01, tooltip=("1.0 is fully face; 0.0 is a 50/50 normal blend where another foreground or face is underneath. Background-only areas remain fully face.")),
             ],
-            outputs=[StagedFaceOptionsType.Output(display_name="Face Options")],
+            outputs=[StagedFaceOptionsType.Output(display_name="face_options")],
         )
 
     @classmethod
@@ -472,14 +472,14 @@ class UC_StagedMediaPipeFaceBackgroundComposite(io.ComfyNode):
             description=("Automatically retains face-aware foreground cutouts while source pixels and staging settings remain unchanged. Placement edits reuse the retained images and masks without rerunning either model."),
             inputs=[
                 io.Image.Input("background"),
-                StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True),
-                StagedFaceOptionsType.Input("face_options", display_name="Face Options", optional=True),
+                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True),
+                StagedFaceOptionsType.Input("face_options", display_name="face_options", optional=True),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Frontend-managed staging request; ordinary composition validates and reuses retained cutouts automatically."),
                 io.String.Input("placement_data", default='{"version":3,"workspace_padding":0.5,"layers":{}}', advanced=True),
                 io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr"),
                 io.Autogrow.Input("foreground_images", template=foreground_template),
             ],
-            outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="Boxes"), io.Mask.Output("layer_masks", display_name="Layer Masks")],
+            outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="boxes"), io.Mask.Output("layer_masks", display_name="layer_masks")],
             hidden=[io.Hidden.unique_id],
             is_output_node=True,
         )
@@ -533,13 +533,13 @@ class UC_StagedLayeredBackgroundComposite(io.ComfyNode):
             inputs=[
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional external Core background-removal model. When connected it overrides the internal BiRefNet/Lucida selector.")),
                 io.Image.Input("background", tooltip="Single image used as the scene canvas."),
-                StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True, tooltip=("Optional Staged Composite Options. Uses the option node defaults when disconnected.")),
+                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip=("Optional Staged Composite Options. Uses the option node defaults when disconnected.")),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip=("Frontend-managed staging request. Ordinary composition fingerprints foregrounds and reuses valid cutouts; the editor's Run Staging action forces a preview refresh.")),
                 io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True, tooltip="Versioned per-layer placement data managed by the LiteGraph scene editor."),
                 io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
                 io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="Foregrounds staged and composited from foreground_0 at the back to the highest socket at the front."),
             ],
-            outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="Boxes"), io.Mask.Output("layer_masks", display_name="Layer Masks")],
+            outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="boxes"), io.Mask.Output("layer_masks", display_name="layer_masks")],
             hidden=[io.Hidden.unique_id],
             is_output_node=True,
         )
@@ -616,13 +616,13 @@ class UC_StagedIndividualComposites(io.ComfyNode):
             inputs=[
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True),
                 io.Image.Input("background"),
-                StagedBackgroundOptionsType.Input("background_options", display_name="Background Options", optional=True, tooltip="foreground_blend is ignored because each result contains one foreground."),
+                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip="foreground_blend is ignored because each result contains one foreground."),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Frontend-managed staging request; retained cutouts are validated automatically."),
                 io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True),
                 io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr"),
                 io.Autogrow.Input("foreground_images", template=foreground_template),
             ],
-            outputs=[io.Image.Output("individual_composites", display_name="Individual Composites"), io.Mask.Output("masks", display_name="Individual Masks"), io.BoundingBox.Output("bounding_boxes", display_name="Boxes")],
+            outputs=[io.Image.Output("individual_composites", display_name="individual_composites"), io.Mask.Output("masks", display_name="individual_masks"), io.BoundingBox.Output("bounding_boxes", display_name="boxes")],
             hidden=[io.Hidden.unique_id],
             is_output_node=True,
         )
@@ -836,7 +836,7 @@ class UC_MediaPipeFaceComposite(io.ComfyNode):
                 io.Image.Input("target"),
                 FaceCompositeOptionsType.Input("options", optional=True),
             ],
-            outputs=[io.Image.Output("image"), io.Image.Output("face_crop", display_name="Face Crop")],
+            outputs=[io.Image.Output("image"), io.Image.Output("face_crop", display_name="face_crop")],
         )
 
     @classmethod

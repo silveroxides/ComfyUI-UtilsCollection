@@ -178,7 +178,7 @@ def test_video_resolution_and_length_picker():
     inputs = {value.id: value for value in schema.inputs}
     assert "video" in inputs and "image" in inputs and "use_video_duration" in inputs
     assert len(schema.outputs) == 6
-    assert schema.outputs[4].display_name == "Duration (s)"
+    assert schema.outputs[4].display_name == "duration_s"
     assert schema.outputs[5].id == "audio"
 
     # Standalone execution

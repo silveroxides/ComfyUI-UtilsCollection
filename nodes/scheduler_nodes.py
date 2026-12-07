@@ -84,7 +84,7 @@ class UC_SigmaRescale(io.ComfyNode):
             category="sampling/custom_sampling/schedulers",
             description=("Rescales a sigma schedule to exact start and end noise levels without changing its shape or step count."),
             inputs=[io.Sigmas.Input("sigmas"), io.Float.Input("start_sigma", default=1.0, min=0.0, max=5000.0, step=0.01, round=False), io.Float.Input("end_sigma", default=0.0, min=0.0, max=5000.0, step=0.01, round=False)],
-            outputs=[io.Sigmas.Output("sigmas", display_name="Sigmas")],
+            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas")],
         )
 
     @classmethod
@@ -102,7 +102,7 @@ class UC_DiscardPenultimateSigma(io.ComfyNode):
             category="sampling/custom_sampling/schedulers",
             description=("Removes the second-to-last sigma while preserving the terminal sigma."),
             inputs=[io.Sigmas.Input("sigmas")],
-            outputs=[io.Sigmas.Output("sigmas", display_name="Sigmas")],
+            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas")],
         )
 
     @classmethod
@@ -250,7 +250,7 @@ class UC_DMADSchedule(io.ComfyNode):
             category="sampling/custom_sampling/schedulers",
             description="Shifted linear sigma schedule for DMAD/DMD2 distilled models (e.g. 4-step MiniMax H3).",
             inputs=[io.Int.Input("steps", default=4, min=1, max=1000, tooltip="Number of model evaluations (4 for DMAD student)."), io.Float.Input("shift", default=12.0, min=0.0, max=100.0, step=0.1, tooltip="Time shift for the sigma schedule (12.0 for H3 video).")],
-            outputs=[io.Sigmas.Output("sigmas", display_name="Sigmas")],
+            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas")],
         )
 
     @classmethod
@@ -285,11 +285,11 @@ class UC_PiFlowScheduler(io.ComfyNode):
                 io.DynamicCombo.Input(
                     "preset",
                     options=preset_options,
-                    display_name="Preset",
+                    display_name="preset",
                     tooltip="Pick the pi-H3 adapter preset matching your model (v1.5 or v1, 2-step or 4-step), or choose custom to set steps, raw range, and final step scale manually.",
                 ),
             ],
-            outputs=[io.Sigmas.Output("sigmas", display_name="Sigmas", tooltip="Noise schedule to connect to SamplerCustomAdvanced.")],
+            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas", tooltip="Noise schedule to connect to SamplerCustomAdvanced.")],
         )
 
     @classmethod
@@ -323,7 +323,7 @@ class UC_SigmasPreview(io.ComfyNode):
                 io.Boolean.Input("print_as_list", default=False, tooltip="When true, prints step numbers, sigma values, normalized progress, and step sizes to console."),
                 io.String.Input("line_color", default="blue", tooltip="Color of plotted curve and step points on graph (e.g. 'blue', 'red', '#1f77b4')."),
             ],
-            outputs=[io.Image.Output("image", display_name="Image", tooltip="Plotted sigma curve preview image as a standard image tensor.")],
+            outputs=[io.Image.Output("image", display_name="image", tooltip="Plotted sigma curve preview image as a standard image tensor.")],
         )
 
     @classmethod

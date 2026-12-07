@@ -86,7 +86,7 @@ Clip Continuation Accumulate searches both the preceding output's ending and the
 
 The console reports cuts and explains unchanged joins. Weak saved context is reported and actual-clip evidence remains usable. Unresolved competing offsets leave both clips unchanged with a warning. Visual scoring uses mean dHash similarity and a 70/30 RGB-motion score; usable audio uses the existing 60/40 visual-audio weighting. Alignment assumes 24 fps without time stretching or dropped-frame repair. Existing matching helpers remain available. Larger search windows increase runtime; synthetic tests do not establish generated-video quality.
 
-H3 Reference Video Components supports indexed extraction: set **Divide into segments** to `N`, then select **Segment index** from `0` through `N-1`. This divides the whole source on a shared 24-fps timeline and overrides manual duration/start controls. Segment boundaries do not drift through repeated H3 rounding. Required output padding holds the segment's last frame and adds silence; the preview reports padding separately. Set the count to `0` for existing manual behavior.
+H3 Reference Video Components supports indexed extraction: set `segment_count` to `N`, then select `segment_index` from `0` through `N-1`. This divides the whole source on a shared 24-fps timeline and overrides manual duration/start controls. Segment boundaries do not drift through repeated H3 rounding. Required output padding holds the segment's last frame and adds silence; the preview reports padding separately. Set the count to `0` for existing manual behavior.
 
 #### MiniMax H3 Ref
 

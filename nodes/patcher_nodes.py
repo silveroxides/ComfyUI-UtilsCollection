@@ -55,7 +55,7 @@ class UC_MiniMaxH3RadialAttentionConfig(io.ComfyNode):
                 io.Float.Input("decay_factor", default=0.2, min=0.0, max=1.0, step=0.1, tooltip="How much distant video frames stay connected. Lower is faster; higher keeps more temporal detail."),
                 io.Boolean.Input("allow_compile", default=False, tooltip="May speed up later runs after a slower first run. Leave off if compilation causes problems."),
             ],
-            outputs=[MiniMaxH3RadialAttentionConfigType.Output("minimax_h3_radial_config", display_name="Radial Config", tooltip="Connect to Unified Attention Patcher when using Sparse / MiniMax H3 Radial.")],
+            outputs=[MiniMaxH3RadialAttentionConfigType.Output("minimax_h3_radial_config", display_name="radial_config", tooltip="Connect to Unified Attention Patcher when using Sparse / MiniMax H3 Radial.")],
             is_experimental=True,
         )
 
@@ -80,7 +80,7 @@ class UC_MiniMaxH3SlaAttentionConfig(io.ComfyNode):
                 io.Boolean.Input("disable_fp16_accumulation", default=True, tooltip="Disable FP16 and BF16 reduced-precision matmul accumulation for this SLA sampling run."),
                 io.Boolean.Input("stabilize_routing", default=False, tooltip="Bias near-cutoff routing toward the prior sampling step to reduce unstable motion detail."),
             ],
-            outputs=[MiniMaxH3SlaAttentionConfigType.Output("minimax_h3_sla_config", display_name="SLA Config", tooltip="Connect to Unified Attention Patcher when using Sparse / MiniMax H3 SLA.")],
+            outputs=[MiniMaxH3SlaAttentionConfigType.Output("minimax_h3_sla_config", display_name="sla_config", tooltip="Connect to Unified Attention Patcher when using Sparse / MiniMax H3 SLA.")],
         )
 
     @classmethod
@@ -188,7 +188,7 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
                     io.Int.Input("dense_tail_steps", default=1, min=0, max=8, tooltip="Final sampler steps that keep dense attention for detail recovery."),
                     io.Combo.Input("protect_reference_media", options=list(SLA_REFERENCE_PROTECTION_MODES), default="Light", tooltip="Off keeps no visual-reference quota; Light keeps the reference SLA quota; Heavy Enforcement keeps every reference block."),
                     io.Combo.Input("dense_backend", options=list(SLA_DENSE_BACKENDS), default="comfy_kitchen", tooltip="Dense attention backend used for deliberate dense steps and SLA fallbacks."),
-                    MiniMaxH3SlaAttentionConfigType.Input("minimax_h3_sla_config", display_name="SLA Config", tooltip="Connect MiniMax H3 SLA Attention Config to override the documented defaults.", optional=True),
+                    MiniMaxH3SlaAttentionConfigType.Input("minimax_h3_sla_config", display_name="sla_config", tooltip="Connect MiniMax H3 SLA Attention Config to override the documented defaults.", optional=True),
                 ],
             ),
             io.DynamicCombo.Option(
@@ -216,7 +216,7 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
             description="Applies one selected attention backend (such as ComfyKitchen, FlashAttention, SageAttention, Spark-Attn, MiniMax H3 SLA, or MiniMax H3 Sol) to speed up generation.",
             inputs=[
                 io.Model.Input("model", tooltip="Model to speed up with the selected attention backend."),
-                io.DynamicCombo.Input("attention_mode", options=modes, display_name="Attention Mode", tooltip="Choose how the model runs attention to speed up generation. ComfyKitchen uses ComfyUI's built-in fast attention; Sparse / Spark-Attn speeds up long video or image runs on NVIDIA GPUs without needing special model weights; other modes require their matching installed package."),
+                io.DynamicCombo.Input("attention_mode", options=modes, display_name="attention_mode", tooltip="Choose how the model runs attention to speed up generation. ComfyKitchen uses ComfyUI's built-in fast attention; Sparse / Spark-Attn speeds up long video or image runs on NVIDIA GPUs without needing special model weights; other modes require their matching installed package."),
             ],
             outputs=[io.Model.Output("model", display_name="model", tooltip="Model patched with the selected attention backend.")],
             is_experimental=True,

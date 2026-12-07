@@ -2,7 +2,6 @@ import pathlib
 import sys
 import types
 
-
 CUSTOM_NODE_ROOT = pathlib.Path(__file__).parents[1]
 PACKAGE_NAME = "utils_collection_primitive_test"
 package = types.ModuleType(PACKAGE_NAME)
@@ -14,14 +13,7 @@ from comfy.cli_args import args as cli_args
 prior_cpu = cli_args.cpu
 cli_args.cpu = True
 try:
-    from utils_collection_primitive_test.nodes.utils_nodes import (
-        UC_FromSeedCluster,
-        UC_MermaidNote,
-        UC_MermaidPreview,
-        UC_SeedCluster,
-        UC_StaticFloat,
-        UC_StaticInt,
-    )
+    from utils_collection_primitive_test.nodes.utils_nodes import UC_FromSeedCluster, UC_MermaidNote, UC_MermaidPreview, UC_SeedCluster, UC_StaticFloat, UC_StaticInt
 finally:
     cli_args.cpu = prior_cpu
 
@@ -36,7 +28,7 @@ def test_static_float_schema_supports_precise_shared_values():
     assert value.step == 0.01
     assert value.min == -sys.float_info.max
     assert value.max == sys.float_info.max
-    assert UC_StaticFloat.execute(1.2345).result == (1.2345,)
+    assert UC_StaticFloat.execute(1.2345).result == (1.2345, )
 
 
 def test_static_integer_remains_the_numeric_pair_compatibility_node():
@@ -44,7 +36,7 @@ def test_static_integer_remains_the_numeric_pair_compatibility_node():
 
     assert schema.node_id == "UC_StaticInt"
     assert schema.category == "utils/primitive"
-    assert UC_StaticInt.execute(7).result == (7,)
+    assert UC_StaticInt.execute(7).result == (7, )
 
 
 def test_seed_cluster_generates_main_and_incremented_seed_list():
@@ -61,20 +53,14 @@ def test_seed_cluster_generates_main_and_incremented_seed_list():
     assert schema.outputs[0].io_type == "INT"
     assert schema.outputs[0].is_output_list is True
     assert schema.outputs[0].display_name == "seeds"
-    assert UC_SeedCluster.execute(8, 2, 4).result == (
-        [8, 10, 12, 14],
-    )
-    assert UC_SeedCluster.execute(8, 2).result == (
-        [8, 10, 12, 14, 16, 18, 20, 22],
-    )
+    assert UC_SeedCluster.execute(8, 2, 4).result == ([8, 10, 12, 14], )
+    assert UC_SeedCluster.execute(8, 2).result == ([8, 10, 12, 14, 16, 18, 20, 22], )
 
 
 def test_seed_cluster_wraps_at_comfy_seed_limit():
     maximum = 0xFFFFFFFFFFFFFFFF
 
-    assert UC_SeedCluster.execute(maximum, 2).result == (
-        [maximum, 1, 3, 5, 7, 9, 11, 13],
-    )
+    assert UC_SeedCluster.execute(maximum, 2).result == ([maximum, 1, 3, 5, 7, 9, 11, 13], )
 
 
 def test_from_seed_cluster_unpacks_and_fills_eight_integer_outputs():
@@ -83,10 +69,17 @@ def test_from_seed_cluster_unpacks_and_fills_eight_integer_outputs():
     assert schema.node_id == "UC_FromSeedCluster"
     assert schema.is_deprecated is True
     assert schema.is_input_list is False
-    assert [output.display_name for output in schema.outputs] == [f"Seed {index}" for index in range(1, 9)]
+    assert [output.display_name for output in schema.outputs] == [f"seed_{index}" for index in range(1, 9)]
     assert len(schema.outputs) == 8
     assert UC_FromSeedCluster.execute([8, 10, 12, 14]).result == (
-        8, 10, 12, 14, 14, 14, 14, 14,
+        8,
+        10,
+        12,
+        14,
+        14,
+        14,
+        14,
+        14,
     )
 
 
@@ -104,8 +97,8 @@ def test_mermaid_note_schema_and_execution():
     assert schema.outputs[0].id == "text"
 
     out = UC_MermaidNote.execute("graph TD\nA-->B")
-    assert out.result == ("graph TD\nA-->B",)
-    assert out.ui == {"mermaid_text": ("graph TD\nA-->B",)}
+    assert out.result == ("graph TD\nA-->B", )
+    assert out.ui == {"mermaid_text": ("graph TD\nA-->B", )}
 
 
 def test_mermaid_preview_schema_and_execution():
@@ -120,9 +113,9 @@ def test_mermaid_preview_schema_and_execution():
     assert schema.outputs[0].id == "text"
 
     out_str = UC_MermaidPreview.execute("pie title Pets\n\"Cats\" : 45")
-    assert out_str.result == ("pie title Pets\n\"Cats\" : 45",)
-    assert out_str.ui == {"mermaid_text": ("pie title Pets\n\"Cats\" : 45",)}
+    assert out_str.result == ("pie title Pets\n\"Cats\" : 45", )
+    assert out_str.ui == {"mermaid_text": ("pie title Pets\n\"Cats\" : 45", )}
 
     out_dict = UC_MermaidPreview.execute({"chart": "mindmap"})
     assert "mindmap" in out_dict.result[0]
-    assert out_dict.ui == {"mermaid_text": (out_dict.result[0],)}
+    assert out_dict.ui == {"mermaid_text": (out_dict.result[0], )}

@@ -28,7 +28,7 @@ class UC_AdjustedResolutionParameters(io.ComfyNode):
                 io.Float.Input(id="scale_by", default=1.0, min=0.0, max=10.0, step=0.1, tooltip="Scale used for the larger output resolution."),
                 io.Int.Input(id="multiple", default=16, min=4, max=128, step=4, tooltip="Round the larger resolution to this pixel multiple."),
             ],
-            outputs=[io.Int.Output(display_name="Width"), io.Int.Output(display_name="Height"), io.Int.Output(display_name="Upscaled Width"), io.Int.Output(display_name="Upscaled Height"), io.Int.Output(display_name="Batch")],
+            outputs=[io.Int.Output(display_name="width"), io.Int.Output(display_name="height"), io.Int.Output(display_name="upscaled_width"), io.Int.Output(display_name="upscaled_height"), io.Int.Output(display_name="batch")],
         )
 
     @classmethod
@@ -189,11 +189,11 @@ class UC_ImageScaleAndResolutionPicker(io.ComfyNode):
             ],
             outputs=[
                 io.Image.Output("image", tooltip="The adjusted/cropped base image"),
-                io.Image.Output("upscaled_image", display_name="Image", tooltip="The image after applying the scale_by factor"),
-                io.Int.Output(display_name="Width"),
-                io.Int.Output(display_name="Height"),
-                io.Int.Output(display_name="Upscaled Width"),
-                io.Int.Output(display_name="Upscaled Height"),
+                io.Image.Output("upscaled_image", display_name="image", tooltip="The image after applying the scale_by factor"),
+                io.Int.Output(display_name="width"),
+                io.Int.Output(display_name="height"),
+                io.Int.Output(display_name="upscaled_width"),
+                io.Int.Output(display_name="upscaled_height"),
             ],
         )
 
@@ -273,11 +273,11 @@ class UC_VideoResolutionAndLengthPicker(io.ComfyNode):
             ],
             outputs=[
                 io.Image.Output("images", tooltip="The adjusted/cropped base image or video frames."),
-                io.Int.Output(display_name="Width"),
-                io.Int.Output(display_name="Height"),
-                io.Int.Output(display_name="Length"),
-                io.Float.Output(display_name="Duration (s)", tooltip="The effective duration in seconds, either from the video, image batch, or duration_seconds."),
-                io.Audio.Output("audio", display_name="Audio", tooltip="Optional audio extracted from the video input, prepared for MiniMax H3 (32kHz stereo)."),
+                io.Int.Output(display_name="width"),
+                io.Int.Output(display_name="height"),
+                io.Int.Output(display_name="length"),
+                io.Float.Output(display_name="duration_s", tooltip="The effective duration in seconds, either from the video, image batch, or duration_seconds."),
+                io.Audio.Output("audio", display_name="audio", tooltip="Optional audio extracted from the video input, prepared for MiniMax H3 (32kHz stereo)."),
             ],
         )
 

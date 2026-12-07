@@ -1497,7 +1497,7 @@ def test_staged_compositor_automatically_reuses_and_refreshes_its_stage(monkeypa
     assert model_input.optional is True
     assert model_input.display_name == "background_removal_model_opt"
     assert options_input.optional is True
-    assert options_input.display_name == "Background Options"
+    assert options_input.display_name == "background_options"
     assert selector_input.options == ["birefnet_hr", "birefnet", "lucida"]
     assert selector_input.default == "birefnet_hr"
     assert foreground_input.template.input.lazy is True
@@ -3317,7 +3317,7 @@ def test_purpose_specific_background_node_schemas():
     background_options = alpha_schema.inputs[-1]
     assert background_options.io_type == "UC_STAGED_LAYERED_BACKGROUND_OPTIONS"
     assert background_options.optional is True
-    assert background_options.display_name == "Background Options"
+    assert background_options.display_name == "background_options"
     assert individual_schema.display_name == "Staged Individual Composites"
     assert [output.io_type for output in alpha_schema.outputs] == ["IMAGE", "MASK"]
     assert [output.io_type for output in individual_schema.outputs] == [
@@ -3415,8 +3415,8 @@ def test_face_removal_node_exposes_shared_options_and_lazy_rgba_bypass():
 
     assert schema.display_name == "Face Removal (Preserve Alpha)"
     assert [output.display_name for output in schema.outputs] == [
-        "RGBA Face",
-        "Face Alpha Mask",
+        "rgba_face",
+        "face_alpha_mask",
     ]
     assert composite_nodes.UC_FaceRemovalPreserveAlpha.check_lazy_status(
         torch.zeros((1, 2, 2, 4)),

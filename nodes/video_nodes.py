@@ -185,7 +185,7 @@ class UC_SaveVideo(io.ComfyNode):
             is_output_node=True,
             outputs=[
                 io.Image.Output("images", display_name="IMAGES", tooltip="The raw video frames."),
-                io.String.Output("filepath", display_name="Filepath", tooltip="Full file path to the saved video on your computer."),
+                io.String.Output("filepath", display_name="filepath", tooltip="Full file path to the saved video on your computer."),
                 io.Video.Output("video", display_name="VIDEO", tooltip="The saved video ready to connect to downstream video nodes."),
                 io.Audio.Output("audio", display_name="AUDIO", tooltip="The sound track included in the video."),
             ],
@@ -304,7 +304,7 @@ class UC_H3RefVideoSegments(io.ComfyNode):
                 io.Float.Input("megapixels", default=0.5, min=0.0, max=4.0, step=0.0125, tooltip="Target frame size. Set to 0.0 to preserve the original aspect ratio without cropping (capped at 1.0 MP). Positive values scale and center-crop frames to the nearest standard aspect ratio."),
                 io.Float.Input("duration_seconds", default=0.0, min=0.0, step=0.70833, tooltip="Segment duration in seconds when segment_count is 0. 0.0 uses default 5.17s (124-frame) H3 segment chunks. Positive values step by 17 frames (~0.708s) on the H3 5+17k grid."),
                 io.Float.Input("start_at_timestamp", default=0.0, min=0.0, step=0.1, tooltip="Seconds to skip at the start of the source video before slicing segments."),
-                io.Int.Input("segment_count", display_name="Divide into segments (0 = manual)", default=0, min=0, step=1, optional=True, tooltip="Positive count divides the source into that many sequential H3-sized segments. 0 uses duration_seconds and start_at_timestamp."),
+                io.Int.Input("segment_count", display_name="segment_count", default=0, min=0, step=1, optional=True, tooltip="Positive count divides the source into that many sequential H3-sized segments. 0 = manual (uses duration_seconds and start_at_timestamp)."),
                 io.Combo.Input("overlap_duration", options=list(H3_OVERLAP_SECONDS_OPTIONS), default="0.92s (22 frames)", optional=True, tooltip="Shared time window between adjacent segments ensuring reference windows match the looping sampler overlap."),
                 io.Custom("WHISPER_MODEL").Input("whisper_model", optional=True, tooltip="Optional Whisper speech recognition model for word-timed transcription."),
                 io.Combo.Input("timestamp_format", options=list(VIDEO_FRAME_TIMESTAMP_FORMATS), default="00.000s", optional=True, tooltip="Timestamp format for transcript outputs matching the timeline nodes."),
