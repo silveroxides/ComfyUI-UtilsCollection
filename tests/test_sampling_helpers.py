@@ -368,6 +368,9 @@ def test_node_schema():
     assert seg_schema.outputs[10].id == "scene_cuts_list"
     assert seg_schema.outputs[10].is_output_list is True
     assert seg_schema.outputs[10].tooltip
+    assert seg_schema.outputs[11].id == "scene_cuts"
+    assert seg_schema.outputs[11].is_output_list is False
+    assert seg_schema.outputs[11].tooltip
 
     # Test split_h3_video_components_into_segments with megapixels=0.0 preserves resolution
     import types
@@ -380,10 +383,11 @@ def test_node_schema():
     assert out_w == 120
     assert out_h == 60
 
-    # Test UC_H3RefVideoSegments.execute returns durations list, scene_cuts_list, and UI range preview
+    # Test UC_H3RefVideoSegments.execute returns durations list, scene_cuts_list, full-video scene_cuts, and UI range preview
     seg_out = UC_H3RefVideoSegments.execute(vid, megapixels=0.0, segment_count=1, enable_whisper=False)
-    assert len(seg_out.args) == 11
+    assert len(seg_out.args) == 12
     assert seg_out.args[10] == ["[]"]
+    assert seg_out.args[11] == "[]"
     assert seg_out.ui == {"h3_reference_range": [{"start_frame": 0, "source_end_frame": 23, "length": 39, "padded_frames": 15, "source_seconds": 1.0, "segment_count": 1, "width": 120, "height": 60}]}
     assert UC_H3RefVideoSegments.IS_CHANGED(vid, overlap_duration="0.92s (22 frames)") != UC_H3RefVideoSegments.IS_CHANGED(vid, overlap_duration="0.21s (5 frames)")
     durations = seg_out.args[9]
@@ -451,9 +455,14 @@ def test_node_schema():
     assert l_4f == [158, 192]
     assert trail_4f == [0, 0]
 
-    # Verify scene_cuts_list reports real cut timestamps aligned to video_list (and rejects single-frame flashes)
+    # Verify scene_cuts_list reports real cut timestamps aligned to video_list and scene_cuts matches full unsegmented video even across snapped seam boundaries
     cut_seg_out = UC_H3RefVideoSegments.execute(vid_345, megapixels=0.0, segment_count=2, overlap_duration="0.21s (5 frames)", enable_whisper=False)
     assert cut_seg_out.args[10] == [f"[{round(154 / 24.0, 3)}]", "[]"]
+    assert cut_seg_out.args[11] == f"[{round(154 / 24.0, 3)}]"
+    snapped_seg_out = UC_H3RefVideoSegments.execute(vid_345, megapixels=0.0, segment_count=2, overlap_duration="0.21s (5 frames)", enable_whisper=False, scene_cut_snap="±4 frames (0.17s)", trim_video_list_overlap=True)
+    full_unseg_out = UC_H3RefVideoSegments.execute(vid_345, megapixels=0.0, segment_count=1, enable_whisper=False)
+    assert snapped_seg_out.args[10] == ["[]", "[]"]
+    assert snapped_seg_out.args[11] == full_unseg_out.args[11] == f"[{round(154 / 24.0, 3)}]"
 
     # Verify scene_cut_min_gap_seconds defaults to 0.71s (17 H3 frames), collapses close-gap detections to the strongest peak, and drops edge micro-shots
     frames_close = torch.zeros(72, 32, 32, 3)

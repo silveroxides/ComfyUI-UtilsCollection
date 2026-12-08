@@ -206,7 +206,7 @@ DESCRIPTIONS = {
     "UC_MiniMaxH3ClipContinuationSampler": "Samples a list of MiniMax H3 video segments in a single run, automatically slicing each finished segment's latent video and audio tail into the next segment without re-encoding media.",
     "UC_UnifiedNoise": "Generates starting noise for image, video, and joint audio-video models such as MiniMax H3 and LTX-2, supporting standard Gaussian, fractal, pyramid, Perlin, wavelet, Brownian, and contrast-shaping patterns.",
     "UC_MiniMaxH3RefVid": "Prepares video frames, audio, and matching generation dimensions for MiniMax H3 reference video workflows.",
-    "UC_H3RefVideoSegments": "Prepares all sequential H3 reference segments as list outputs—including per-segment detected scene-cut timestamps—for multi-chunk captioning and conditioning workflows.",
+    "UC_H3RefVideoSegments": "Prepares all sequential H3 reference segments as list outputs—including per-segment and full-video detected scene-cut timestamps—for multi-chunk captioning and conditioning workflows.",
     "UC_CreateListOfSame": "Creates a list containing the input item repeated a specified number of times.",
     "UC_MiniMaxH3ContextPatcher": "Sets sliding temporal context windows for a MiniMax H3 model on its 17-frame chunk grid, with optional sequential carry-over warmup, per-window reference video slicing, and automatic window-aligned prompt configuration.",
     "UC_MiniMaxH3TimelineWindowSplitter": "Splits a long timestamped MiniMax H3 prompt into window-aligned prompts with re-zeroed local timestamps and preserved subject descriptions for context-window or clip-continuation workflows.",

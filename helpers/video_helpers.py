@@ -913,6 +913,7 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
         transcript_list = []
         trim_trailing_list = []
         scene_cuts_list = []
+        full_thumb_slices: list[torch.Tensor] = []
         raw_scene_cuts_total = 0
         kept_scene_cuts_total = 0
         soundtrack = components.audio
@@ -966,6 +967,14 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
             transcript_list.append(t_audio)
             trim_trailing_list.append(int(padded_frames))
             if return_scene_cuts:
+                if len(windows) > 1 or (trim_video_list_overlap and seg_overlap > 0):
+                    slice_start = max(0, int(seg_overlap))
+                    slice_end = max(slice_start, min(int(frames.shape[0]), int(real_end - f_start)))
+                    if slice_end > slice_start:
+                        non_overlap = frames[slice_start:slice_end, ..., :3].to(dtype=torch.float32).clamp(0.0, 1.0).movedim(-1, 1)
+                        if non_overlap.shape[2] != 128 or non_overlap.shape[3] != 128:
+                            non_overlap = F.interpolate(non_overlap, size=(128, 128), mode="bilinear", align_corners=False)
+                        full_thumb_slices.append(non_overlap.movedim(1, -1))
                 real_video_len = max(0, int(video_frames.shape[0]) - int(padded_frames))
                 if real_video_len >= 3:
                     raw_cuts = [(cut_frame, score) for cut_frame, score in _detect_h3_scene_cuts(video_frames[:real_video_len]) if 0 < cut_frame < real_video_len]
@@ -978,9 +987,26 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
                     seg_cuts = []
                 scene_cuts_list.append(json.dumps(seg_cuts, separators=(",", ":")))
 
+    full_scene_cuts = "[]"
+    if return_scene_cuts:
+        if len(windows) == 1 and not (trim_video_list_overlap and windows[0][3] > 0):
+            full_scene_cuts = scene_cuts_list[0] if scene_cuts_list else "[]"
+        elif full_thumb_slices:
+            full_thumbs = torch.cat(full_thumb_slices, dim=0)
+            del full_thumb_slices
+            full_len = int(full_thumbs.shape[0])
+            if full_len >= 3:
+                full_raw_cuts = [(cut_frame, score) for cut_frame, score in _detect_h3_scene_cuts(full_thumbs) if 0 < cut_frame < full_len]
+                full_min_gap = max(0, round(max(0.0, float(scene_cut_min_gap_seconds)) * 24.0))
+                full_filtered = _suppress_close_scene_cuts(full_raw_cuts, full_min_gap, total_frames=full_len)
+                full_cuts = [round(cut_frame / 24.0, 3) for cut_frame, _ in full_filtered]
+            else:
+                full_cuts = []
+            full_scene_cuts = json.dumps(full_cuts, separators=(",", ":"))
+
     has_src_audio = soundtrack is not None and soundtrack.get("waveform") is not None and soundtrack["waveform"].numel() > 0
     min_gap_f_log = max(0, round(max(0.0, float(scene_cut_min_gap_seconds)) * 24.0))
-    scene_cuts_log = f" | scene_cuts=[{', '.join(scene_cuts_list)}] (min_gap={float(scene_cut_min_gap_seconds):.2f}s/{min_gap_f_log}f, raw={raw_scene_cuts_total}->kept={kept_scene_cuts_total})" if return_scene_cuts else ""
+    scene_cuts_log = f" | scene_cuts_list=[{', '.join(scene_cuts_list)}] | full_scene_cuts={full_scene_cuts} (min_gap={float(scene_cut_min_gap_seconds):.2f}s/{min_gap_f_log}f, raw={raw_scene_cuts_total}->kept={kept_scene_cuts_total})" if return_scene_cuts else ""
     logging.info(
         "[UC_H3RefVideoSegments] Source %d frame(s) (%.2fs at %.2f fps) -> %d segment(s) at %dx%d | lengths=%s | overlap=%d frame(s) | padded=%s | audio=%s%s%s%s",
         source_count,
@@ -1018,7 +1044,7 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
     else:
         base_out = (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list)
     if return_scene_cuts:
-        return (*base_out, scene_cuts_list)
+        return (*base_out, scene_cuts_list, full_scene_cuts)
     return base_out
 
 
