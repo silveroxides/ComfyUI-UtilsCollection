@@ -1,7 +1,7 @@
 {
   "id": "4f048d45-74f8-4cde-becd-f98d1c00fc44",
   "revision": 0,
-  "last_node_id": 10,
+  "last_node_id": 12,
   "last_link_id": 0,
   "nodes": [
     {
@@ -278,6 +278,61 @@
       ],
       "color": "#233",
       "bgcolor": "#355"
+    },
+    {
+      "id": 11,
+      "type": "UC_MermaidNote",
+      "pos": [
+        3120,
+        990
+      ],
+      "size": [
+        600,
+        680
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UC_MermaidNote"
+      },
+      "title": "Wiring: Mode 6: Segmented Ref Video + Full-Video VLM Prompt",
+      "widgets_values": [
+        "```mermaid\nflowchart TD\n    subgraph V[\"1. Segment Video & Detect Cuts\"]\n        VID[\"Source Video\"]\n        SEG[\"H3 Reference Video\\nSegments (List)\"]\n        VID --> SEG\n    end\n\n    subgraph P[\"2. Full-Video VLM Prompt\"]\n        PRE[\"H3 VLM Schema\\nPresets\"]\n        GEM[\"Gemini VLM\\n(full video)\"]\n        COMP[\"H3 JSON to Prompt\\n(full-video prompt)\"]\n        SEG -->|\"scene_cuts\"| PRE\n        PRE -->|\"sys + schema\"| GEM\n        VID --> GEM -->|\"json\"| COMP\n        PRE -->|\"coordinator\"| COMP\n    end\n\n    subgraph E[\"3. Split & Encode Per Segment\"]\n        SPLIT[\"H3 Timeline Splitter\\nmode=clip_continuation\"]\n        ENC[\"H3 Clip Continuation\\nEncoder (list)\"]\n        COMP -->|\"prompt\"| SPLIT\n        SEG -->|\"lengths\"| SPLIT\n        SPLIT -->|\"window_prompts\"| ENC\n        SEG -->|\"lengths + frames_list + audio_list\"| ENC\n    end\n\n    subgraph S[\"4. Continuation Sample & Decode\"]\n        G[\"BasicGuider / CFGGuider\"]\n        CSAMP[\"H3 Clip Continuation\\nSampler\"]\n        DEC[\"MiniMax H3\\nVAE Decode\"]\n        ENC -->|\"positive\"| G --> CSAMP\n        ENC -->|\"latent\"| CSAMP\n        SEG -->|\"tail_frames\"| CSAMP\n        CSAMP -->|\"combined_latent\"| DEC\n    end\n```"
+      ]
+    },
+    {
+      "id": 12,
+      "type": "MarkdownNote",
+      "pos": [
+        3770,
+        990
+      ],
+      "size": [
+        680,
+        680
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "title": "Guide: Mode 6: Segmented Ref Video + Full-Video VLM Prompt",
+      "widgets_values": [
+        "# Mode 6: Segmented Ref Video + Full-Video VLM Prompt\n\n### Best For\n- Generating one coherent full-video prompt with Gemini while sampling segmented reference video clips via **H3 Clip Continuation Sampler**.\n\n### Exact Wiring\n1. Feed your source video into **H3 Reference Video Segments (List)** (`UC_H3RefVideoSegments`).\n2. For the **full-video Gemini pass**: wire `scene_cuts` (NOT `scene_cuts_list`) to `detected_scene_cuts` on **H3 VLM Schema Presets**, send `system_instruction` + `response_schema` + full video to Gemini, then compile with **H3 JSON to Prompt**.\n3. Wire the compiled full-video `prompt` and `UC_H3RefVideoSegments.lengths` into **H3 Timeline Window Splitter** (`mode = clip_continuation`, `segment_lengths = lengths`).\n4. Wire `window_prompts`, `lengths`, `width`, `height`, and (when using video/audio reference) `frames_list` + `audio_list` into **H3 Clip Continuation Encoder** (leave `context_config` unplugged).\n5. Wire `positive` -> Guider -> **H3 Clip Continuation Sampler**, plus `latent` -> `latent_image` and `UC_H3RefVideoSegments.tail_frames` -> `tail_frames` (`audio_tail_frames = -1` when `audio_list` drives each segment; `0` otherwise), then decode `combined_latent`.\n\n### Why This Works\n- `scene_cuts` computes cuts across the full unsegmented video so Gemini sees seam cuts too.\n- `lengths` carries hidden overlap and padding metadata so **H3 Timeline Window Splitter** slices exact matching windows automatically.\n"
+      ],
+      "color": "#243",
+      "bgcolor": "#354"
     }
   ],
   "links": [],
@@ -344,6 +399,19 @@
         780
       ],
       "color": "#2f5d62",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 6,
+      "title": "Mode 6: Segmented Ref Video + Full-Video VLM Prompt",
+      "bounding": [
+        3084,
+        926,
+        1402,
+        780
+      ],
+      "color": "#3d5a45",
       "font_size": 24,
       "flags": {}
     }
