@@ -3,7 +3,6 @@ from typing import Any, Callable
 
 from comfy_api.latest import io
 
-
 MATH_CATEGORY = "utils/math"
 LOGIC_CATEGORY = "utils/logic"
 
@@ -21,6 +20,7 @@ def _boolean_autogrow():
 
 
 class UC_LogicIF(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(node_id="UC_LogicIF", display_name="IF", category=LOGIC_CATEGORY, inputs=[io.Boolean.Input("if_condition"), io.AnyType.Input("when_true"), io.AnyType.Input("when_false", optional=True)], outputs=[io.AnyType.Output(display_name="result")])
@@ -63,6 +63,7 @@ class UC_LogicXOR(_BooleanAutogrowNode):
 
 
 class UC_LogicNOT(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(node_id="UC_LogicNOT", display_name="NOT", category=LOGIC_CATEGORY, inputs=[io.Boolean.Input("input")], outputs=[io.Boolean.Output()])
@@ -77,6 +78,21 @@ class _VariadicMathNode(io.ComfyNode):
     display_name = ""
     operation: Callable[[Any, Any], Any]
 
+    @staticmethod
+    def _unwrap_list_values(values):
+        return list(values[0]) if len(values) == 1 and isinstance(values[0], (list, tuple)) else values
+
+    @classmethod
+    def _reduce_values(cls, values):
+        items = iter(values)
+        try:
+            result = next(items)
+        except StopIteration as exc:
+            raise ValueError(f"{cls.display_name} requires at least one value.") from exc
+        for value in items:
+            result = cls.operation(result, value)
+        return result
+
     @classmethod
     def define_schema(cls):
         template = _math_template()
@@ -84,11 +100,28 @@ class _VariadicMathNode(io.ComfyNode):
 
     @classmethod
     def execute(cls, operands: io.Autogrow.Type):
-        values = iter(operands.values())
-        result = next(values)
-        for value in values:
-            result = cls.operation(result, value)
-        return io.NodeOutput(result)
+        return io.NodeOutput(cls._reduce_values(operands.values()))
+
+
+class _VariadicMathListNode(_VariadicMathNode):
+    input_tooltip = ""
+    output_tooltip = ""
+
+    @classmethod
+    def define_schema(cls):
+        template = _math_template()
+        return io.Schema(
+            node_id=cls.node_id,
+            display_name=cls.display_name,
+            category=MATH_CATEGORY,
+            is_input_list=True,
+            inputs=[io.MatchType.Input("values", template=template, tooltip=cls.input_tooltip)],
+            outputs=[io.MatchType.Output(template=template, display_name="result", tooltip=cls.output_tooltip)],
+        )
+
+    @classmethod
+    def execute(cls, values: list[Any]):
+        return io.NodeOutput(cls._reduce_values(cls._unwrap_list_values(values)))
 
 
 class UC_MathAdd(_VariadicMathNode):
@@ -97,10 +130,26 @@ class UC_MathAdd(_VariadicMathNode):
     operation = staticmethod(lambda left, right: left + right)
 
 
+class UC_MathAddList(_VariadicMathListNode):
+    node_id = "UC_MathAddList"
+    display_name = "Add (List)"
+    operation = UC_MathAdd.operation
+    input_tooltip = "List of numbers to add together from left to right."
+    output_tooltip = "Sum of all numbers in the connected list."
+
+
 class UC_MathSubtract(_VariadicMathNode):
     node_id = "UC_MathSubtract"
     display_name = "Subtract"
     operation = staticmethod(lambda left, right: left - right)
+
+
+class UC_MathSubtractList(_VariadicMathListNode):
+    node_id = "UC_MathSubtractList"
+    display_name = "Subtract (List)"
+    operation = UC_MathSubtract.operation
+    input_tooltip = "List of numbers to subtract from left to right, starting from the first entry."
+    output_tooltip = "Result after subtracting each following entry from the first."
 
 
 class UC_MathMultiply(_VariadicMathNode):
@@ -109,7 +158,31 @@ class UC_MathMultiply(_VariadicMathNode):
     operation = staticmethod(lambda left, right: left * right)
 
 
+class UC_MathMultiplyList(_VariadicMathListNode):
+    node_id = "UC_MathMultiplyList"
+    display_name = "Multiply (List)"
+    operation = UC_MathMultiply.operation
+    input_tooltip = "List of numbers to multiply together from left to right."
+    output_tooltip = "Product of all numbers in the connected list."
+
+
 class UC_MathDivide(io.ComfyNode):
+
+    @classmethod
+    def _divide_values(cls, values, handle_zero: bool, node_label: str = "Divide"):
+        items = iter(values)
+        try:
+            result = next(items)
+        except StopIteration as exc:
+            raise ValueError(f"{node_label} requires at least one value.") from exc
+        for value in items:
+            if value == 0:
+                if handle_zero:
+                    return io.NodeOutput(0)
+                raise ValueError("Division by zero is not allowed")
+            result /= value
+        return io.NodeOutput(result)
+
     @classmethod
     def define_schema(cls):
         template = _math_template()
@@ -123,18 +196,34 @@ class UC_MathDivide(io.ComfyNode):
 
     @classmethod
     def execute(cls, operands: io.Autogrow.Type, handle_zero: bool):
-        values = iter(operands.values())
-        result = next(values)
-        for value in values:
-            if value == 0:
-                if handle_zero:
-                    return io.NodeOutput(0)
-                raise ValueError("Division by zero is not allowed")
-            result /= value
-        return io.NodeOutput(result)
+        return cls._divide_values(operands.values(), handle_zero)
+
+
+class UC_MathDivideList(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls):
+        template = _math_template()
+        return io.Schema(
+            node_id="UC_MathDivideList",
+            display_name="Divide (List)",
+            category=MATH_CATEGORY,
+            is_input_list=True,
+            inputs=[
+                io.MatchType.Input("values", template=template, tooltip="List of numbers to divide from left to right, starting with the first entry as the numerator."),
+                io.Boolean.Input("handle_zero", default=True, tooltip="When enabled, returns 0 if any divisor after the first entry is zero instead of stopping with an error."),
+            ],
+            outputs=[io.MatchType.Output(template=template, display_name="result", tooltip="Quotient after dividing sequentially across the connected list.")],
+        )
+
+    @classmethod
+    def execute(cls, values: list[Any], handle_zero: bool | list[bool] = True):
+        allow_zero = bool(handle_zero[0] if isinstance(handle_zero, list) else handle_zero)
+        return UC_MathDivide._divide_values(_VariadicMathNode._unwrap_list_values(values), allow_zero, "Divide (List)")
 
 
 class UC_MathPower(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         template = _math_template()
@@ -172,6 +261,7 @@ class UC_MathCeil(_UnaryIntegerNode):
 
 
 class UC_MathRound(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         template = _math_template()
@@ -183,6 +273,7 @@ class UC_MathRound(io.ComfyNode):
 
 
 class UC_MathModulo(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         template = _math_template()
@@ -194,6 +285,7 @@ class UC_MathModulo(io.ComfyNode):
 
 
 class UC_MathAbs(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         template = _math_template()
@@ -205,6 +297,7 @@ class UC_MathAbs(io.ComfyNode):
 
 
 class UC_MathSqrt(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(node_id="UC_MathSqrt", display_name="Square Root", category=MATH_CATEGORY, inputs=[io.MatchType.Input("value", template=_math_template())], outputs=[io.Float.Output(display_name="result")])
@@ -254,13 +347,41 @@ class _MinMaxNode(io.ComfyNode):
     operation: Callable
 
     @classmethod
+    def _select_extreme(cls, values):
+        items = list(values)
+        if not items:
+            raise ValueError(f"{cls.display_name} requires at least one value.")
+        return cls.operation(items)
+
+    @classmethod
     def define_schema(cls):
         template = _math_template()
         return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=MATH_CATEGORY, inputs=[_math_autogrow("values", "value")], outputs=[io.MatchType.Output(template=template)])
 
     @classmethod
     def execute(cls, values: io.Autogrow.Type):
-        return io.NodeOutput(cls.operation(values.values()))
+        return io.NodeOutput(cls._select_extreme(values.values()))
+
+
+class _MinMaxListNode(_MinMaxNode):
+    input_tooltip = ""
+    output_tooltip = ""
+
+    @classmethod
+    def define_schema(cls):
+        template = _math_template()
+        return io.Schema(
+            node_id=cls.node_id,
+            display_name=cls.display_name,
+            category=MATH_CATEGORY,
+            is_input_list=True,
+            inputs=[io.MatchType.Input("values", template=template, tooltip=cls.input_tooltip)],
+            outputs=[io.MatchType.Output(template=template, display_name="result", tooltip=cls.output_tooltip)],
+        )
+
+    @classmethod
+    def execute(cls, values: list[Any]):
+        return io.NodeOutput(cls._select_extreme(_VariadicMathNode._unwrap_list_values(values)))
 
 
 class UC_MathMin(_MinMaxNode):
@@ -269,13 +390,30 @@ class UC_MathMin(_MinMaxNode):
     operation = staticmethod(min)
 
 
+class UC_MathMinList(_MinMaxListNode):
+    node_id = "UC_MathMinList"
+    display_name = "Minimum (List)"
+    operation = staticmethod(min)
+    input_tooltip = "List of numbers to compare."
+    output_tooltip = "Smallest number found in the connected list."
+
+
 class UC_MathMax(_MinMaxNode):
     node_id = "UC_MathMax"
     display_name = "Maximum"
     operation = staticmethod(max)
 
 
+class UC_MathMaxList(_MinMaxListNode):
+    node_id = "UC_MathMaxList"
+    display_name = "Maximum (List)"
+    operation = staticmethod(max)
+    input_tooltip = "List of numbers to compare."
+    output_tooltip = "Largest number found in the connected list."
+
+
 class UC_MathClamp(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         template = _math_template()
@@ -287,6 +425,7 @@ class UC_MathClamp(io.ComfyNode):
 
 
 class UC_MathNumberConvert(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(node_id="UC_MathNumberConvert", display_name="Number Convert", category=MATH_CATEGORY, inputs=[io.MatchType.Input("number_value", template=_math_template())], outputs=[io.Int.Output("result_int", display_name="result_int"), io.Float.Output("result_float", display_name="result_float")])
@@ -297,6 +436,7 @@ class UC_MathNumberConvert(io.ComfyNode):
 
 
 class UC_StringToNumber(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         template = _math_template()
@@ -311,6 +451,7 @@ class UC_StringToNumber(io.ComfyNode):
 
 
 class UC_NumberToString(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         return io.Schema(node_id="UC_NumberToString", display_name="Number To String", category=MATH_CATEGORY, inputs=[io.MatchType.Input("number", template=_math_template())], outputs=[io.String.Output(display_name="result")])
@@ -361,11 +502,10 @@ class UC_MathOperation(io.ComfyNode):
 
 
 class UC_MathAspectRatio(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
-        return io.Schema(
-            node_id="UC_MathAspectRatio", display_name="Aspect Ratio", category=MATH_CATEGORY, inputs=[io.Int.Input("width", default=1920, min=1), io.Int.Input("height", default=1080, min=1)], outputs=[io.Int.Output("ratio_width", display_name="ratio_width"), io.Int.Output("ratio_height", display_name="ratio_height")]
-        )
+        return io.Schema(node_id="UC_MathAspectRatio", display_name="Aspect Ratio", category=MATH_CATEGORY, inputs=[io.Int.Input("width", default=1920, min=1), io.Int.Input("height", default=1080, min=1)], outputs=[io.Int.Output("ratio_width", display_name="ratio_width"), io.Int.Output("ratio_height", display_name="ratio_height")])
 
     @classmethod
     def execute(cls, width: int, height: int):
@@ -375,9 +515,13 @@ class UC_MathAspectRatio(io.ComfyNode):
 
 LOGIC_MATH_NODES = [
     UC_MathAdd,
+    UC_MathAddList,
     UC_MathSubtract,
+    UC_MathSubtractList,
     UC_MathMultiply,
+    UC_MathMultiplyList,
     UC_MathDivide,
+    UC_MathDivideList,
     UC_MathPower,
     UC_MathFloor,
     UC_MathCeil,
@@ -389,7 +533,9 @@ LOGIC_MATH_NODES = [
     UC_MathCos,
     UC_MathTan,
     UC_MathMin,
+    UC_MathMinList,
     UC_MathMax,
+    UC_MathMaxList,
     UC_MathClamp,
     UC_MathNumberConvert,
     UC_StringToNumber,

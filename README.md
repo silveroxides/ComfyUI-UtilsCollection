@@ -630,9 +630,13 @@ adjustment.
 - `UC_LogicNOT`
 - `UC_LogicXOR`
 - `UC_MathAdd`
+- `UC_MathAddList`
 - `UC_MathSubtract`
+- `UC_MathSubtractList`
 - `UC_MathMultiply`
+- `UC_MathMultiplyList`
 - `UC_MathDivide`
+- `UC_MathDivideList`
 - `UC_MathPower`
 - `UC_MathFloor`
 - `UC_MathCeil`
@@ -644,7 +648,9 @@ adjustment.
 - `UC_MathCos`
 - `UC_MathTan`
 - `UC_MathMin`
+- `UC_MathMinList`
 - `UC_MathMax`
+- `UC_MathMaxList`
 - `UC_MathClamp`
 - `UC_MathNumberConvert`
 - `UC_StringToNumber`
