@@ -211,7 +211,7 @@ class UC_MathDivideList(io.ComfyNode):
             is_input_list=True,
             inputs=[
                 io.MatchType.Input("values", template=template, tooltip="List of numbers to divide from left to right, starting with the first entry as the numerator."),
-                io.Boolean.Input("handle_zero", default=True, tooltip="When enabled, returns 0 if any divisor after the first entry is zero instead of stopping with an error."),
+                io.Boolean.Input("handle_zero", default=True, tooltip="When enabled (default), returns 0 if any divisor after the first entry is zero instead of failing. Disable to stop with an error on division by zero."),
             ],
             outputs=[io.MatchType.Output(template=template, display_name="result", tooltip="Quotient after dividing sequentially across the connected list.")],
         )

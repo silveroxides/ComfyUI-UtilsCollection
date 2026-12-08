@@ -330,7 +330,7 @@ class UC_H3RefVideoSegments(io.ComfyNode):
                     max=5.0,
                     step=0.01,
                     optional=True,
-                    tooltip="Minimum shot duration in seconds for cuts reported in scene_cuts_list (does not affect video segmentation or scene_cut_snap). Default 0.71s matches MiniMax H3's 17-frame latent step, dropping cuts closer than this gap to segment edges and keeping only the strongest peak when two detections fall too close together. Set to 0.0 to report every raw detected cut.",
+                    tooltip="Minimum shot duration in seconds for cuts reported in scene_cuts_list and scene_cuts (does not affect video segmentation or scene_cut_snap). Default 0.71s matches MiniMax H3's 17-frame latent step, dropping cuts closer than this gap to clip or segment edges and keeping only the strongest peak when two detections fall too close together. Set to 0.0 to report every raw detected cut.",
                 ),
             ],
             outputs=[
