@@ -263,8 +263,10 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 io.Boolean.Input("rezero_timestamps", default=True, optional=True, advanced=True, tooltip="Shifts each slice's timeline timestamps back to 00.00s so every clip matches MiniMax H3's local timeline. Leave enabled (default) for generation; disable to keep original global timestamps."),
                 io.Boolean.Input("preserve_subject_anchors", default=True, optional=True, advanced=True, tooltip="For prompts without a subject_definitions header (such as integrated_multimodal_description), carries the opening setting and subject appearance descriptions into later slices so identities do not drift."),
                 MiniMaxH3ContextConfig.Input("context_config", optional=True, tooltip="Optional: copies window size and overlap from Context Patcher ONLY for previewing slices or manual Core ConditioningCombine. For automatic Context Windows, connect Context Patcher straight to the Encoder instead of chaining through this splitter."),
-                io.AnyType.Input("segment_lengths", optional=True, tooltip="Optional segment frame lengths list from H3 Reference Video Segments (List). When connected, splits the prompt using those exact per-segment lengths and overlap metadata instead of uniform chunk_frames division."),
+                io.AnyType.Input("segment_lengths", optional=True, tooltip="Optional segment frame lengths list from H3 Reference Video Segments (List). When connected, splits the prompt using those segment lengths instead of uniform chunk_frames division."),
                 io.Float.Input("min_segment_overlap_seconds", default=0.25, min=0.0, max=5.0, step=0.05, optional=True, advanced=True, tooltip="Minimum seconds a timeline segment must overlap a clip to be included in that clip (capped at 25% of the segment's length). Default 0.25s skips tiny slivers at clip boundaries; set to 0.0 to include every overlapping segment."),
+                io.AnyType.Input("tail_frames", optional=True, tooltip="Optional overlap frame count from H3 Reference Video Segments (List). When connected alongside segment_lengths, explicitly sets the segment overlap (including 0, 5, 22, 39, 56, 73, or 90) so plain integer segment_lengths work without hidden metadata."),
+                io.Int.Input("trim_trailing_frames", optional=True, force_input=True, tooltip="Optional trailing padded frame counts from H3 Reference Video Segments (List). When connected alongside segment_lengths, explicitly supplies per-segment padding without relying on hidden metadata."),
             ],
             outputs=[
                 io.String.Output("window_prompts", display_name="window_prompts", is_output_list=True, tooltip="Ordered list of per-clip or per-window MiniMax H3 prompts."),
@@ -288,6 +290,8 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
         context_config=None,
         segment_lengths=None,
         min_segment_overlap_seconds=0.25,
+        tail_frames=None,
+        trim_trailing_frames=None,
     ) -> io.NodeOutput:
 
         def _first(val):
@@ -305,18 +309,24 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
         context_config_val = _first(context_config)
         min_seg_ov_raw = _first(min_segment_overlap_seconds)
         min_seg_ov_val = float(min_seg_ov_raw) if min_seg_ov_raw is not None else 0.25
+        tail_frames_val = _first(tail_frames)
 
-        flat_segments = None
-        if segment_lengths is not None:
-            raw_list = segment_lengths if isinstance(segment_lengths, (list, tuple)) else [segment_lengths]
-            flat_segments = []
+        def _flatten_ints(raw_input, *, preserve_int_subclass: bool = False):
+            if raw_input is None:
+                return None
+            raw_list = raw_input if isinstance(raw_input, (list, tuple)) else [raw_input]
+            flattened = []
             for item in raw_list:
                 if isinstance(item, (list, tuple)):
-                    flat_segments.extend(sub if isinstance(sub, int) else int(sub) for sub in item if sub is not None)
+                    for sub in item:
+                        if sub is not None:
+                            flattened.append(sub if (preserve_int_subclass and isinstance(sub, int)) else int(sub))
                 elif item is not None:
-                    flat_segments.append(item if isinstance(item, int) else int(item))
-            if not flat_segments:
-                flat_segments = None
+                    flattened.append(item if (preserve_int_subclass and isinstance(item, int)) else int(item))
+            return flattened or None
+
+        flat_segments = _flatten_ints(segment_lengths, preserve_int_subclass=True)
+        flat_trim_trailing = _flatten_ints(trim_trailing_frames)
 
         cfg_disabled = isinstance(context_config_val, dict) and not context_config_val.get("enabled", True)
         eff_len = int(context_config_val.get("context_length", context_length_val)) if isinstance(context_config_val, dict) else context_length_val
@@ -333,6 +343,8 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 repeat_if_no_timeline=True,
                 segment_lengths=flat_segments,
                 min_segment_overlap_seconds=min_seg_ov_val,
+                tail_frames=tail_frames_val,
+                trim_trailing_frames=flat_trim_trailing,
             )
             window_prompts = [prompt_val]
             windows = windows[:1]
@@ -348,8 +360,21 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 repeat_if_no_timeline=True,
                 segment_lengths=flat_segments,
                 min_segment_overlap_seconds=min_seg_ov_val,
+                tail_frames=tail_frames_val,
+                trim_trailing_frames=flat_trim_trailing,
             )
         window_lengths = [int(win["frame_length"]) for win in windows]
         resolved_total = int(windows[0]["total_frames"]) if windows else (total_length_val or eff_len)
         preview = format_h3_window_preview_markdown(window_prompts, windows, mode_val)
+        if flat_segments and windows:
+            ov_summary = [f"{win.get('overlap_frames', 0)}f({win.get('overlap_source', 'chunk_overlap')})" for win in windows]
+            pad_summary = [f"{win.get('padded_frames', 0)}f({win.get('padding_source', 'none')})" for win in windows]
+            logging.info(
+                "[UC_MiniMaxH3TimelineWindowSplitter] %d window(s), total_frames=%d | lengths=%s | overlaps=%s | padding=%s",
+                len(windows),
+                resolved_total,
+                window_lengths,
+                ov_summary,
+                pad_summary,
+            )
         return io.NodeOutput(window_prompts, window_lengths, len(window_prompts), resolved_total, preview)

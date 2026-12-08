@@ -96,45 +96,90 @@ def _format_interval_header(start_s: float, end_s: float, style: dict[str, Any])
     return core
 
 
+def _parse_explicit_overlap_frames(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("tail_frames must be an integer or frame count string, not a boolean.")
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    text = str(value).strip()
+    if not text:
+        return None
+    match = re.search(r"\((\d+)\s*frames?\)", text, re.IGNORECASE)
+    if match:
+        return max(0, int(match.group(1)))
+    try:
+        return max(0, int(float(text)))
+    except ValueError as exc:
+        raise ValueError(f"Unsupported tail_frames overlap value {value!r}.") from exc
+
+
 def compute_h3_timeline_windows(
     total_frames: int,
     context_length: int = 124,
     context_overlap: int = 5,
     mode: str = "context_windows",
     segment_lengths: list[int] | tuple[int, ...] | None = None,
+    tail_frames: int | str | None = None,
+    trim_trailing_frames: list[int] | tuple[int, ...] | int | None = None,
 ) -> list[dict[str, Any]]:
     """Compute exact MiniMax H3 17n+5 temporal windows in both latent and frame/second coordinates."""
     resolved_mode = str(mode or "context_windows").strip().lower()
     if resolved_mode not in H3_TIMELINE_MODES:
         raise ValueError(f"Unsupported H3 timeline window mode '{mode}'. Expected one of {H3_TIMELINE_MODES}.")
 
+    explicit_ov = _parse_explicit_overlap_frames(tail_frames)
+    explicit_pads: list[int] | None = None
+    if trim_trailing_frames is not None:
+        raw_pads = trim_trailing_frames if isinstance(trim_trailing_frames, (list, tuple)) else [trim_trailing_frames]
+        parsed_pads = [max(0, int(item)) for item in raw_pads if item is not None]
+        if parsed_pads:
+            explicit_pads = parsed_pads
+
     if segment_lengths:
-        seg_windows: list[tuple[int, int, int]] = []
+        seg_windows: list[tuple[int, int, int, int, str, int, str]] = []
         curr_start = 0
         prev_real_end = 0
         for idx, raw_seg in enumerate(segment_lengths):
             seg_len = h3_snap_frame_count(max(H3_FRAME_BASE, int(raw_seg)))
-            seg_pad = max(0, int(getattr(raw_seg, "_uc_padded_frames", 0) or 0))
+            if explicit_pads is not None:
+                seg_pad = explicit_pads[idx] if idx < len(explicit_pads) else explicit_pads[-1]
+                pad_source = "trim_trailing_frames"
+            elif hasattr(raw_seg, "_uc_padded_frames"):
+                seg_pad = max(0, int(getattr(raw_seg, "_uc_padded_frames") or 0))
+                pad_source = "lengths_metadata"
+            else:
+                seg_pad = 0
+                pad_source = "none"
+
             if idx == 0:
                 start_frame = 0
+                seg_ov = 0
+                ov_source = "first_segment"
             else:
-                if hasattr(raw_seg, "_uc_overlap_frames"):
+                if explicit_ov is not None:
+                    seg_ov = explicit_ov
+                    ov_source = "tail_frames"
+                elif hasattr(raw_seg, "_uc_overlap_frames"):
                     seg_ov = max(0, int(getattr(raw_seg, "_uc_overlap_frames")))
+                    ov_source = "lengths_metadata"
                 else:
                     seg_ov = max(0, int(context_overlap or 0))
+                    ov_source = "chunk_overlap"
                 seg_ov = min(seg_ov, max(0, prev_real_end - curr_start - 1), max(0, seg_len - 1))
                 start_frame = max(0, prev_real_end - seg_ov)
             end_frame = start_frame + seg_len
             real_end = max(start_frame + 1, end_frame - seg_pad)
-            seg_windows.append((start_frame, end_frame, seg_len))
+            seg_windows.append((start_frame, end_frame, seg_len, seg_ov, ov_source, seg_pad, pad_source))
             curr_start = start_frame
             prev_real_end = real_end
 
-        max_end_frame = max(end_frame for _, end_frame, _ in seg_windows)
+        max_end_frame = max(end_frame for _, end_frame, *_ in seg_windows)
         snapped_total = h3_snap_frame_count(max(max_end_frame, int(total_frames))) if int(total_frames or 0) > 0 else max_end_frame
         total_lat = h3_frames_to_video_latents(snapped_total)
         windows: list[dict[str, Any]] = []
-        for idx, (start_frame, end_frame, frame_span) in enumerate(seg_windows):
+        for idx, (start_frame, end_frame, frame_span, seg_ov, ov_source, seg_pad, pad_source) in enumerate(seg_windows):
             start_lat = h3_frames_to_video_latents(start_frame) if start_frame > 0 else 0
             end_lat = h3_frames_to_video_latents(end_frame) - 1
             windows.append({
@@ -145,6 +190,10 @@ def compute_h3_timeline_windows(
                 "start_frame": start_frame,
                 "end_frame": end_frame,
                 "frame_length": frame_span,
+                "overlap_frames": seg_ov,
+                "overlap_source": ov_source,
+                "padded_frames": seg_pad,
+                "padding_source": pad_source,
                 "start_seconds": start_frame / H3_FPS,
                 "end_seconds": end_frame / H3_FPS,
                 "duration_seconds": frame_span / H3_FPS,
@@ -443,6 +492,8 @@ def slice_h3_timeline_prompt_for_windows(
     repeat_if_no_timeline: bool = False,
     segment_lengths: list[int] | tuple[int, ...] | None = None,
     min_segment_overlap_seconds: float = 0.25,
+    tail_frames: int | str | None = None,
+    trim_trailing_frames: list[int] | tuple[int, ...] | int | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Slice a long MiniMax H3 timeline prompt into per-window prompts matching exact H3 temporal windows."""
     parsed = parse_h3_timeline_prompt(prompt)
@@ -459,6 +510,8 @@ def slice_h3_timeline_prompt_for_windows(
         context_overlap=context_overlap,
         mode=mode,
         segment_lengths=segment_lengths,
+        tail_frames=tail_frames,
+        trim_trailing_frames=trim_trailing_frames,
     )
 
     if parsed is None or len(windows) <= 1:
@@ -541,9 +594,14 @@ def format_h3_window_preview_markdown(window_prompts: list[str], windows: list[d
               f"- **Total frames**: {total_frames} ({total_frames / H3_FPS:.2f}s @ 24 fps)\n")
     sections = [header]
     for win, text in zip(windows, window_prompts):
+        meta_parts = [f"frames {win['start_frame']}..{win['end_frame']}", f"{win['frame_length']}f"]
+        if "overlap_frames" in win:
+            meta_parts.append(f"overlap {win['overlap_frames']}f [{win.get('overlap_source', 'chunk_overlap')}]")
+        if "padded_frames" in win and (win["padded_frames"] > 0 or win.get("padding_source") not in (None, "none")):
+            meta_parts.append(f"padded {win['padded_frames']}f [{win.get('padding_source', 'none')}]")
+        meta_parts.append(f"latents {win['start_latent']}..{win['end_latent']}")
         title = (f"### Window {win['window_index'] + 1} — "
                  f"{win['start_seconds']:.2f}s..{win['end_seconds']:.2f}s "
-                 f"(frames {win['start_frame']}..{win['end_frame']}, {win['frame_length']}f, "
-                 f"latents {win['start_latent']}..{win['end_latent']})")
+                 f"({', '.join(meta_parts)})")
         sections.append(f"{title}\n\n```text\n{text}\n```")
     return "\n\n".join(sections)

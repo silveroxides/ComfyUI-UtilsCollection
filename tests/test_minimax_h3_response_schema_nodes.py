@@ -874,6 +874,21 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     dense_w0_segs = timeline_helpers.parse_h3_timeline_prompt(dense_prompts[0])["segments"]
     assert len(dense_w0_segs) >= 3 and all(seg["end_s"] > seg["start_s"] for seg in dense_w0_segs)
 
+    # Explicit tail_frames and trim_trailing_frames reconstruct exact segment windows even from plain ints
+    plain_prompts, plain_lengths, plain_count, plain_total, plain_preview = splitter.execute(
+        prompt=detailed_prompt,
+        total_length=0,
+        context_length=124,
+        context_overlap=5,
+        mode="clip_continuation",
+        segment_lengths=[141, 141, 124],
+        tail_frames="22",
+        trim_trailing_frames=[0, 0, 1],
+    ).args
+    assert plain_count == 3 and plain_lengths == [141, 141, 124] and plain_total == 362 and len(plain_prompts) == 3
+    assert "overlap 22f [tail_frames]" in plain_preview
+    assert "padded 1f [trim_trailing_frames]" in plain_preview
+
     # Single-wire context_config on encoder splits raw item["prompt"], isolates frame-0 continuation to window 0, and preserves V3 subclass outputs
     from utils_collection_h3_schema_test.helpers import encoder_helpers
     from utils_collection_h3_schema_test.nodes import encoder_nodes
