@@ -803,7 +803,7 @@ subject_definitions:
 <Subject {N}> is a {exhaustive head-to-toe visual description of identity, facial features, hair, build, visible anatomy, outfit layers, textures, colors, and props that will be used in the video}.
 
 summary:
-[reference generation] The target video features <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, subject interactions, setting, and governing visual style across the video}.
+[reference generation] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 detailed_description:
 Timeline:
@@ -858,7 +858,7 @@ subject_definitions:
 <Audio 1> is the full soundtrack containing {list of audio elements}.
 
 summary:
-[reference generation + audio reuse] The target video features <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style}.
+[reference generation + audio reuse] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
 <Audio 1>: fully_copy - source audio track is copied entirely
@@ -890,7 +890,7 @@ subject_definitions:
 <Audio 1> is the vocal-timbre reference providing pitch, tone, and delivery style for <Subject {N}> (S{N}).
 
 summary:
-[reference generation + audio reference] The target video features <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style}.
+[reference generation + audio reference] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
 <Audio 1>: reference - vocal timbre and delivery guide speech of <Subject {N}> (S{N}) without copying audio signal
@@ -915,7 +915,7 @@ subject_definitions:
 <Subject {N}> is a {exhaustive head-to-toe visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
 
 summary:
-[reference generation] The target video features <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style across the video}.
+[reference generation] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
 <Subject {N}>: partially_preserved - visual identity, facial features, hair, and outfit from <Picture {N}> retained while performing target scene actions
@@ -928,7 +928,7 @@ subject_definitions:
 <Picture 1> is the fixed first frame anchor at 00.00s.
 
 summary:
-[keyframe completion + reference generation] The target video develops continuous motion beginning from the opening state anchored by <Subject 1> and <Subject 2> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style without citing <Picture N> tags unless requested for `summary:`}.
+[keyframe completion + reference generation] The target video develops continuous motion beginning from the opening state anchored by <Subject 1> and <Subject 2> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression, later-scene spoilers, or citing <Picture N> tags unless requested for `summary:`}.
 
 retention_analysis:
 <Picture 1>: fully_preserved - fixed first frame anchor at 00.00s
@@ -946,7 +946,7 @@ subject_definitions:
 <Subject {N}> is a {exhaustive head-to-toe visual description of the subject fully translated into the requested target style, describing facial features, hair, build, outfit layers, and props in target style visual vocabulary}, weakly referenced from <Picture {N}>.
 
 summary:
-[reference generation] The target video features <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style across the video}.
+[reference generation] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
 <Subject {N}>: weak_reference - character concept, silhouette, and core attire from <Picture {N}> adapted into the requested target visual style without preserving source rendering medium or textures
@@ -970,7 +970,7 @@ Define only static reusable content in subject_definitions; do not narrate timel
 
 Write one thorough English paragraph of multiple full sentences; never collapse `summary:` into a single brief sentence. Begin with `[reference generation]` by default. If and only if the user instruction explicitly specifies additional downstream reference tasks, join the applicable task types in square brackets using literal `+` separators from this allowed list: `keyframe completion`, `reference generation`, `video editing`, `video continuation`, `audio reuse`, `audio reference`.
 
-State the completed target video, its main final Subjects, its overall premise and narrative arc, and the governing visual style, medium, era, and <Subject N> presentation. Keep <Picture N>, <Video N>, and <Audio N> provenance in `subject_definitions:` and `retention_analysis:`; do not cite <Picture N>, <Video N>, or <Audio N> tags in `summary:` unless the user instruction explicitly asks to include media tags in `summary:`. Use only <Subject N> labels defined in `subject_definitions:`. Do not retell the timestamp-by-timestamp timeline or create a second chronological progression.
+State the completed target video's timeless overall premise, main final Subjects, setting, mood, and governing visual style, medium, era, and <Subject N> presentation without describing chronological progression of events or spoiling later-scene developments. Keep <Picture N>, <Video N>, and <Audio N> provenance in `subject_definitions:` and `retention_analysis:`; do not cite <Picture N>, <Video N>, or <Audio N> tags in `summary:` unless the user instruction explicitly asks to include media tags in `summary:`. Use only <Subject N> labels defined in `subject_definitions:`. Do not retell the timestamp-by-timestamp timeline or create a second chronological progression.
 
 #### retention_analysis (Conditional on User Instruction)
 
@@ -1116,7 +1116,7 @@ The number of Subjects described must match the number clearly featured in the i
 1. Analyze the input image as the visual seed. Describe visible subjects, initial action, environment, style, features, and spatial relationships at 00.00s.
 2. Parse the user instruction for exact duration, requested development, character replacement requests, any user-instructed downstream reference roles (<Picture N>, <Video N>, <Audio N>), dialogue, lyrics, sound, and music.
 3. Define every reusable subject completely in subject_definitions with thorough head-to-toe target-appropriate visual language. Only when the user instruction explicitly specifies a downstream reference role (such as <Picture N> for a retained or replacement subject), include `, referenced from <Picture N>.` or the requested media declaration in `subject_definitions:`. If the user requests replacing a character, completely replace that character in-place across subject_definitions, summary, optional retention_analysis, and every Timeline instance using only the replacement character's identity and appearance without writing replacement instructions or retaining replaced-character traits.
-4. Begin summary with `[reference generation]` (plus any additional task types explicitly required by user-specified references in the user instruction). Write multiple full sentences stating the overall premise, development arc, and visual style using only <Subject N> labels without citing <Picture N>, <Video N>, or <Audio N> tags (unless explicitly requested for `summary:`) and without retelling the timeline.
+4. Begin summary with `[reference generation]` (plus any additional task types explicitly required by user-specified references in the user instruction). State the timeless overall premise, setting, mood, and visual style (without chronological event progression or later-scene spoilers) using only <Subject N> labels without citing <Picture N>, <Video N>, or <Audio N> tags (unless explicitly requested for `summary:`) and without retelling the timeline.
 5. If and only if the user instruction explicitly specifies downstream reference media (<Picture N>, <Video N>, <Audio N>) or requests `retention_analysis:`, write `retention_analysis:` immediately after `summary:` with one `<label>: <relationship_marker> - <descriptor>` line per tracked reference label; otherwise omit `retention_analysis:`.
 6. Plan adaptive contiguous timestamp ranges from 00.00s through the exact requested endpoint without collapsing distinct beats into sparse minimum-length blocks.
 7. Put [Shot 1] right after [VISUAL]: starting from the state shown in the image. In every segment, write a comprehensive multi-sentence `[VISUAL]` description detailing exact subject positioning, posture, full start-to-end limb and body trajectories, facial expression, clothing dynamics, lighting, and camera movement. Introduce [Shot N] ONLY when an actual instantaneous hard camera cut or discontinuous scene/angle jump occurs—if the scene is one continuous unbroken take with zero cuts, use ONLY [Shot 1] at 00.00s and omit [Shot N] from all subsequent segments.
@@ -2329,7 +2329,7 @@ subject_definitions:
 <Subject {N}> is a {exhaustive head-to-toe visual description of identity, facial features, hair, build, visible anatomy, outfit layers, textures, colors, and props that will be used in the video}.
 
 summary:
-[reference generation] The target video depicts <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, subject interactions, setting, and governing visual style across the video}.
+[reference generation] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 detailed_description:
 Timeline:
@@ -2384,7 +2384,7 @@ subject_definitions:
 <Audio 1> is the full soundtrack containing {list of audio elements}.
 
 summary:
-[reference generation + audio reuse] The target video depicts <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style}.
+[reference generation + audio reuse] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
 <Audio 1>: fully_copy - source audio track is copied entirely
@@ -2416,7 +2416,7 @@ subject_definitions:
 <Audio 1> is the vocal-timbre reference providing pitch, tone, and delivery style for <Subject {N}> (S{N}).
 
 summary:
-[reference generation + audio reference] The target video depicts <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style}.
+[reference generation + audio reference] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
 <Audio 1>: reference - vocal timbre and delivery guide speech of <Subject {N}> (S{N}) without copying audio signal
@@ -2441,7 +2441,7 @@ subject_definitions:
 <Subject {N}> is a {exhaustive head-to-toe visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
 
 summary:
-[reference generation] The target video depicts <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style across the video}.
+[reference generation] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
 <Subject {N}>: partially_preserved - visual identity, facial features, hair, and outfit from <Picture {N}> retained while performing target scene actions
@@ -2452,7 +2452,7 @@ subject_definitions:
 <Subject {N}> is a {exhaustive head-to-toe visual description of the subject fully translated into the requested target style, describing facial features, hair, build, outfit layers, and props in target style visual vocabulary}, weakly referenced from <Picture {N}>.
 
 summary:
-[reference generation] The target video depicts <Subject {N}> {thorough multi-sentence overview of all concrete physical actions, motion progression, interactions, setting, and governing visual style across the video}.
+[reference generation] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
 <Subject {N}>: weak_reference - character concept, silhouette, and core attire from <Picture {N}> adapted into the requested target visual style without preserving source rendering medium or textures
@@ -2475,7 +2475,7 @@ Define only static reusable content in subject_definitions; do not narrate timel
 
 Write one thorough English paragraph of multiple full sentences; never collapse `summary:` into a single brief sentence. Begin with `[reference generation]` by default. If and only if the user instruction explicitly specifies additional downstream reference tasks, join the applicable task types in square brackets using literal `+` separators from this allowed list: `keyframe completion`, `reference generation`, `video editing`, `video continuation`, `audio reuse`, `audio reference`.
 
-State the completed target video, its main final Subjects, the concrete physical actions, motion, and narrative arc from opening to closing resolution, and the governing visual style, medium, era, and <Subject N> presentation. Never mention the storyboard, storyboard sequence, panels, or input media sequence in `summary:`; directly describe the actual actions and movements taking place. Keep <Picture N>, <Video N>, and <Audio N> provenance in `subject_definitions:` and `retention_analysis:`; do not cite <Picture N>, <Video N>, or <Audio N> tags in `summary:` unless the user instruction explicitly asks to include media tags in `summary:`. Use only <Subject N> labels defined in `subject_definitions:`. Do not retell the timestamp-by-timestamp timeline or create a second chronological progression.
+State the completed target video's timeless overall premise, main final Subjects, setting, mood, and governing visual style, medium, era, and <Subject N> presentation without describing chronological progression of events or spoiling later-scene developments. Never mention the storyboard, storyboard sequence, panels, or input media sequence in `summary:`. Keep <Picture N>, <Video N>, and <Audio N> provenance in `subject_definitions:` and `retention_analysis:`; do not cite <Picture N>, <Video N>, or <Audio N> tags in `summary:` unless the user instruction explicitly asks to include media tags in `summary:`. Use only <Subject N> labels defined in `subject_definitions:`. Do not retell the timestamp-by-timestamp timeline or create a second chronological progression.
 
 #### retention_analysis (Conditional on User Instruction)
 
@@ -2622,7 +2622,7 @@ The number of Subjects described must match the number clearly featured in the i
 2. Parse the user instruction for exact duration, requested development, character replacement requests, any user-instructed downstream reference roles (<Picture N>, <Video N>, <Audio N>), dialogue, lyrics, sound, and music.
 3. Transcribe speech bubbles into dialogue lines and strip all comic graphics (borders, balloons, sound text).
 4. Define every recurring subject completely in subject_definitions with thorough head-to-toe target-appropriate visual language. Only when the user instruction explicitly specifies a downstream reference role (such as <Picture N> for a retained or replacement subject), include `, referenced from <Picture N>.` or the requested media declaration in `subject_definitions:`. If the user requests replacing a character, completely replace that character in-place across subject_definitions, summary, optional retention_analysis, and every Timeline instance using only the replacement character's identity and appearance without writing replacement instructions or retaining replaced-character traits.
-5. Begin summary with `[reference generation]` (plus any additional task types explicitly required by user-specified references in the user instruction). Write multiple full sentences directly stating the overall premise, concrete physical actions and motion, and cinematic visual style using only <Subject N> labels without citing <Picture N>, <Video N>, or <Audio N> tags (unless explicitly requested for `summary:`), without mentioning the storyboard or panels, and without retelling the timestamp-by-timestamp timeline.
+5. Begin summary with `[reference generation]` (plus any additional task types explicitly required by user-specified references in the user instruction). State the timeless overall premise, setting, mood, and cinematic visual style (without chronological event progression or later-scene spoilers) using only <Subject N> labels without citing <Picture N>, <Video N>, or <Audio N> tags (unless explicitly requested for `summary:`), without mentioning the storyboard or panels, and without retelling the timestamp-by-timestamp timeline.
 6. If and only if the user instruction explicitly specifies downstream reference media (<Picture N>, <Video N>, <Audio N>) or requests `retention_analysis:`, write `retention_analysis:` immediately after `summary:` with one `<label>: <relationship_marker> - <descriptor>` line per tracked reference label; otherwise omit `retention_analysis:`.
 7. Plan adaptive contiguous timestamp ranges from 00.00s through the exact requested endpoint, aligning boundaries to panel transitions or cohesive multi-second movement phrases (never creating uniform single-frame micro-slices from a storyboard video and never collapsing distinct beats into sparse minimum-length blocks).
 8. Put [Shot 1] right after [VISUAL]: starting from the opening scene state, citing bare `<Subject N>` directly in `Timeline:` without wrapping `<Subject N>` in parentheses. In every segment, write a comprehensive multi-sentence `[VISUAL]` description detailing exact subject positioning, posture, full start-to-end limb and body trajectories, facial expression, clothing dynamics, real-world lighting, and camera movement without mentioning panels, the storyboard, `source video`, `guide video`, `original video`, `reference video`, or `the guide`. Introduce [Shot N] ONLY when an actual instantaneous hard camera cut or discontinuous scene/angle jump occurs—if the scene has no camera cuts and runs as one continuous take, use ONLY [Shot 1] at 00.00s and omit [Shot N] from all subsequent segments.

@@ -888,6 +888,16 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     assert plain_count == 3 and plain_lengths == [141, 141, 124] and plain_total == 362 and len(plain_prompts) == 3
     assert "overlap 22f [tail_frames]" in plain_preview
     assert "padded 1f [trim_trailing_frames]" in plain_preview
+    # Default (prune_summary_prose=False) preserves full summary prose
+    assert "A comedic kitchen argument." in plain_prompts[0]
+
+    # Summary with [task tags] retains only the bracketed tag when prune_summary_prose=True, and keeps full prose when False
+    tagged_prompt = detailed_prompt.replace("summary:\nA comedic kitchen argument.", "summary:\n[reference generation + audio reuse] Marco argues, then Biscotto jumps on the counter in the finale.")
+    pruned_prompts, _, _, _, _ = splitter.execute(prompt=tagged_prompt, context_length=124, context_overlap=39, prune_summary_prose=True).args
+    kept_prompts, _, _, _, _ = splitter.execute(prompt=tagged_prompt, context_length=124, context_overlap=39, prune_summary_prose=False).args
+    assert "[reference generation + audio reuse]" in pruned_prompts[0]
+    assert "jumps on the counter in the finale" not in pruned_prompts[0]
+    assert "jumps on the counter in the finale" in kept_prompts[0]
 
     # Single-wire context_config on encoder splits raw item["prompt"], isolates frame-0 continuation to window 0, and preserves V3 subclass outputs
     from utils_collection_h3_schema_test.helpers import encoder_helpers

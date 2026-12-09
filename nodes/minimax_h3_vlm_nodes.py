@@ -267,6 +267,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 io.Float.Input("min_segment_overlap_seconds", default=0.25, min=0.0, max=5.0, step=0.05, optional=True, advanced=True, tooltip="Minimum seconds a timeline segment must overlap a clip to be included in that clip (capped at 25% of the segment's length). Default 0.25s skips tiny slivers at clip boundaries; set to 0.0 to include every overlapping segment."),
                 io.AnyType.Input("tail_frames", optional=True, tooltip="Optional overlap frame count from H3 Reference Video Segments (List). When connected alongside segment_lengths, explicitly sets the segment overlap (including 0, 5, 22, 39, 56, 73, or 90) so plain integer segment_lengths work without hidden metadata."),
                 io.Int.Input("trim_trailing_frames", optional=True, force_input=True, tooltip="Optional trailing padded frame counts from H3 Reference Video Segments (List). When connected alongside segment_lengths, explicitly supplies per-segment padding without relying on hidden metadata."),
+                io.Boolean.Input("prune_summary_prose", default=False, optional=True, tooltip="When splitting into multiple clips, keeps only square-bracket task tags (such as [reference generation + audio reuse]) in the summary section and drops full-video prose so events from later clips do not leak prematurely into earlier clips. Disabled by default to preserve full summary prose; enable if full-video summaries cause premature event leaks."),
             ],
             outputs=[
                 io.String.Output("window_prompts", display_name="window_prompts", is_output_list=True, tooltip="Ordered list of per-clip or per-window MiniMax H3 prompts."),
@@ -292,6 +293,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
         min_segment_overlap_seconds=0.25,
         tail_frames=None,
         trim_trailing_frames=None,
+        prune_summary_prose=False,
     ) -> io.NodeOutput:
 
         def _first(val):
@@ -310,6 +312,8 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
         min_seg_ov_raw = _first(min_segment_overlap_seconds)
         min_seg_ov_val = float(min_seg_ov_raw) if min_seg_ov_raw is not None else 0.25
         tail_frames_val = _first(tail_frames)
+        prune_summary_raw = _first(prune_summary_prose)
+        prune_summary_val = bool(prune_summary_raw) if prune_summary_raw is not None else False
 
         def _flatten_ints(raw_input, *, preserve_int_subclass: bool = False):
             if raw_input is None:
@@ -345,6 +349,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 min_segment_overlap_seconds=min_seg_ov_val,
                 tail_frames=tail_frames_val,
                 trim_trailing_frames=flat_trim_trailing,
+                prune_summary_prose=False,
             )
             window_prompts = [prompt_val]
             windows = windows[:1]
@@ -362,6 +367,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 min_segment_overlap_seconds=min_seg_ov_val,
                 tail_frames=tail_frames_val,
                 trim_trailing_frames=flat_trim_trailing,
+                prune_summary_prose=prune_summary_val,
             )
         window_lengths = [int(win["frame_length"]) for win in windows]
         resolved_total = int(windows[0]["total_frames"]) if windows else (total_length_val or eff_len)

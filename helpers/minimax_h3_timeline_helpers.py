@@ -23,7 +23,10 @@ def h3_snap_frame_count(n: int) -> int:
 
 _TIME_TOKEN_PATTERN = r"(?:(?P<{p}m>\d+):)?(?P<{p}s>\d+(?:\.\d+)?)(?P<{p}u>s)?"
 _TIMESTAMP_HEADER_RE = re.compile(r"^(?P<indent>[ \t]*)(?P<open>\[)?" + _TIME_TOKEN_PATTERN.format(p="a") + r"\s*[-–—]\s*" + _TIME_TOKEN_PATTERN.format(p="b") + r"(?P<close>\])?(?P<colon>:)?(?P<rest>[ \t]*.*)$")
-_FOOTER_HEADER_RE = re.compile(r"^[ \t]*(?:overall_soundscape|non_diegetic_music|audio_channels)\s*:", re.IGNORECASE)
+_FOOTER_HEADER_RE = re.compile(r"^[ \t]*(?:summary|overall_soundscape|non_diegetic_music|audio_channels)\s*:", re.IGNORECASE)
+_TOP_LEVEL_SECTION_RE = re.compile(r"^[ \t]*(?:subject_definitions|retention_analysis|summary|detailed_description|integrated_multimodal_description|overall_soundscape|non_diegetic_music|audio_channels|timeline)\s*:", re.IGNORECASE)
+_SUMMARY_HEADER_RE = re.compile(r"^([ \t]*summary\s*:)(.*)$", re.IGNORECASE)
+_SQUARE_BRACKET_TAG_RE = re.compile(r"\[[^\[\]\r\n]+\]")
 _SHOT_TAG_RE = re.compile(r"\[Shot\s+\d+\]")
 _VISUAL_PREFIX_RE = re.compile(r"^([ \t]*\[VISUAL\]\s*:\s*)(.*)$", re.IGNORECASE)
 _CHANNEL_HEADER_RE = re.compile(r"^[ \t]*\[(?:VISUAL|SPEECH|SOUNDS|MUSIC)\]\s*:", re.IGNORECASE)
@@ -481,6 +484,49 @@ def _renumber_and_anchor_lines(
     return rendered
 
 
+def _prune_summary_section(text: str) -> str:
+    """Keep only square-bracket task tags (e.g. [reference generation + audio reuse]) in any summary: section."""
+    if not text or not re.search(r"(?mi)^[ \t]*summary\s*:", text):
+        return text
+    lines = text.split("\n")
+    out: list[str] = []
+    idx = 0
+    n = len(lines)
+    while idx < n:
+        match = _SUMMARY_HEADER_RE.match(lines[idx])
+        if not match:
+            out.append(lines[idx])
+            idx += 1
+            continue
+        header = match.group(1)
+        inline_rest = match.group(2)
+        body_lines = [inline_rest] if inline_rest.strip() else []
+        idx += 1
+        trailing_blanks = 0
+        while idx < n and not _TOP_LEVEL_SECTION_RE.match(lines[idx]):
+            if lines[idx].strip():
+                body_lines.append(lines[idx])
+                trailing_blanks = 0
+            else:
+                trailing_blanks += 1
+            idx += 1
+        tags = _SQUARE_BRACKET_TAG_RE.findall("\n".join(body_lines))
+        if tags:
+            joined = " ".join(tags)
+            if inline_rest.strip():
+                out.append(f"{header} {joined}")
+            else:
+                out.append(header)
+                out.append(joined)
+            if trailing_blanks > 0 and idx < n:
+                out.append("")
+        else:
+            # Drop dangling blank line before the removed summary section if another blank line follows.
+            while out and not out[-1].strip() and idx < n:
+                out.pop()
+    return "\n".join(out).strip("\n")
+
+
 def slice_h3_timeline_prompt_for_windows(
     prompt: str,
     total_frames: int = 0,
@@ -494,6 +540,7 @@ def slice_h3_timeline_prompt_for_windows(
     min_segment_overlap_seconds: float = 0.25,
     tail_frames: int | str | None = None,
     trim_trailing_frames: list[int] | tuple[int, ...] | int | None = None,
+    prune_summary_prose: bool = False,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Slice a long MiniMax H3 timeline prompt into per-window prompts matching exact H3 temporal windows."""
     parsed = parse_h3_timeline_prompt(prompt)
@@ -521,6 +568,9 @@ def slice_h3_timeline_prompt_for_windows(
 
     prefix = parsed["prefix"]
     suffix = parsed["suffix"]
+    if prune_summary_prose:
+        prefix = _prune_summary_section(prefix)
+        suffix = _prune_summary_section(suffix)
     style = parsed["style"]
     segments = parsed["segments"]
     need_inline_anchors = bool(preserve_subject_anchors) and not parsed["has_subject_definitions"]
