@@ -113,7 +113,7 @@ Timeline:
 *   **Pacing and Flow:** Distribute major actions, dialogue beats, lyrical phrases, sound peaks, and musical changes across the complete duration. Use transitions, escalation, release, and quieter breathing room instead of keeping every channel at maximum intensity. Place timestamp boundaries at meaningful changes of foreground priority.
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
-*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -238,7 +238,7 @@ Timeline:
 *   **Pacing and Flow:** Distribute major actions, dialogue beats, lyrical phrases, sound peaks, and musical changes across the complete duration. Use transitions, escalation, release, and quieter breathing room instead of keeping every channel at maximum intensity. Place timestamp boundaries at meaningful changes of foreground priority.
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
-*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -322,7 +322,7 @@ The output must contain exactly three top-level fields in this order. Begin with
 *   **Overall Soundscape:** After the timeline, use `overall_soundscape:` for one concise paragraph summarizing ambient and physical sound across the complete duration. Do not repeat dialogue.
 *   **Non-Diegetic Music:** End with `non_diegetic_music:` describing audience-only music through concrete instrumentation, tempo, rhythm, and dynamic development. Write `N/A` when no such music is requested or supported by the scene.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
-*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -411,7 +411,7 @@ The output must contain exactly six top-level fields in this order: `subject_def
 *   **Overall Soundscape:** After the timeline, use `overall_soundscape:` for one concise paragraph summarizing ambient and physical sound across the complete duration. Cite established audio labels only where their role applies. Do not repeat dialogue.
 *   **Non-Diegetic Music:** End with `non_diegetic_music:` describing audience-only music through concrete instrumentation, tempo, rhythm, and dynamic development. Cite an established audio label only when it supplies or guides that layer. Write `N/A` when no such music is requested or supported by the scene.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
-*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 

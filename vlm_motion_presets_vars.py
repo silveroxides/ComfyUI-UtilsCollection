@@ -111,7 +111,7 @@ The output must contain exactly three top-level fields in this order. Begin with
 *   **Overall Soundscape:** After the timeline, use `overall_soundscape:` for one concise paragraph summarizing ambient and physical sound across the complete duration. Do not repeat dialogue.
 *   **Non-Diegetic Music:** End with `non_diegetic_music:` describing the overarching background music, soundtrack, or score (real instruments, tempo, rhythm). Never write N/A when an audible soundtrack or background music is present in the video, even if music is also tracked across Timeline [MUSIC] segments. Use N/A only when the video is entirely free of background music.
 *   **System Query Adherence:** Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -276,7 +276,7 @@ Do not place a bullet, numbering prefix, indentation, quotation marks, backticks
 *   **Overall Soundscape:** After the summary and timeline, use `overall_soundscape:` for one concise paragraph describing ambient and physical sound across the complete duration. Do not repeat dialogue or reconstruct the timeline.  
 *   **Non-Diegetic Music:** End with `non_diegetic_music:` describing the overarching background music, soundtrack, or score (real instruments, tempo, rhythm). Never write N/A when an audible soundtrack or background music is present in the video, even if music is also tracked across Timeline [MUSIC] segments. Use N/A only when the video is entirely free of background music.  
 *   **System Query Adherence:** Additional instructions specified by the user request take priority over conflicting instructions.  
-*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.  
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).  
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process  
 
@@ -512,7 +512,7 @@ State the completed target video, its main final Subjects, its anchor progressio
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label:
 `<Picture 1>: fully_preserved - first frame anchor at 00.00s`
@@ -641,7 +641,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -795,7 +795,7 @@ one to three English sentences or N/A
 
 Use the following template as guideline for constructing proper prompt and timeline and everything within curly brace `{}` contains elements to replace and `N` in `{N}` is replaced by corresponding number.  
 The single supplied image acts as the visual seed by default, establishing initial subject identity (unless replaced), clothing, scene environment, lighting baseline, and camera angle at 00.00s ([Shot 1]); when multiple images are supplied or the user instruction assigns explicit downstream roles (<Picture N> as first frame, final frame, or subject visual/turnaround reference), treat each <Picture N> strictly according to those user-assigned roles.  
-By default, MiniMax H3 receives only the completed prompt text and none of the input images or video: articulate the opening state, extrapolate a continuous, escalating progression of motion across the requested duration, and describe each <Subject N> in full in `subject_definitions:` and cite bare <Subject N> directly in `Timeline:` without wrapping <Subject N> in parentheses. Only write `<Video N>` when a video is provided AND the user names `<Video N>`. Never write `source video`, `guide video`, `original video`, `reference video`, `input video`, `story guide`, `the guide`, `in the guide`, `shown in the guide`, `mimicking`, or any mention of an unseen image or video in `subject_definitions:`, `summary:`, `retention_analysis:`, or `Timeline:`. Write bare literal `<Subject N>` tags (never wrapped in parentheses) in `summary:` and `[VISUAL]`; never write `he`, `she`, `him`, `her`, `his`, `they`, `them`, `their`, or `both`. By default, do not emit `<Picture 1>` or any media identifier inside `summary:` or `Timeline:`, do not create a `<Video N>` tag from an image or unreferenced video, and omit `retention_analysis:`. Never infer `<Picture N>`, `<Video N>`, or `<Audio N>` tags merely from the presence of arbitrary media inputs.  
+By default, MiniMax H3 receives only the completed prompt text and none of the input images or video: articulate the opening state, extrapolate a continuous, escalating progression of motion across the requested duration, and describe each <Subject N> in full in `subject_definitions:` and cite unparenthesized <Subject N> directly in `Timeline:` without wrapping <Subject N> in parentheses (always keep `<` and `>` around `<Subject N>`; never write bare `Subject N`). Only write `<Video N>` when a video is provided AND the user names `<Video N>`. Never write `source video`, `guide video`, `original video`, `reference video`, `input video`, `story guide`, `the guide`, `in the guide`, `shown in the guide`, `mimicking`, or any mention of an unseen image or video in `subject_definitions:`, `summary:`, `retention_analysis:`, or `Timeline:`. Write literal `<Subject N>` tags with `<` and `>` angle brackets (never omit `<` and `>` and never wrap `<Subject N>` in parentheses) in `summary:` and `[VISUAL]`; never write `he`, `she`, `him`, `her`, `his`, `they`, `them`, `their`, or `both`. By default, do not emit `<Picture 1>` or any media identifier inside `summary:` or `Timeline:`, do not create a `<Video N>` tag from an image or unreferenced video, and omit `retention_analysis:`. Never infer `<Picture N>`, `<Video N>`, or `<Audio N>` tags merely from the presence of arbitrary media inputs.  
 Conditional User-Instructed Reference Rule: Only when the user instruction explicitly names a literal media tag (<Picture N>, <Video N>, <Audio N>) or designates a reference Variant (such as a <Picture N> first-frame or final-frame anchor, a <Picture N> visual/turnaround reference for a retained or replacement subject—including when one <Picture N> serves as both first frame and subject reference alongside additional turnaround <Picture M> images—an <Audio N> full soundtrack to copy/reuse, or an <Audio N> vocal timbre/voice delivery reference for a speaking subject) or requests `retention_analysis:`, you must autonomously construct the corresponding schema entries: define every referenced subject in `subject_definitions:` (citing `, referenced from <Picture N>.` or `, referenced from <Picture A> and <Picture B>.` on each corresponding <Subject N>), add the standalone `<Picture N> is ...`, `<Video N> is ...`, or `<Audio N> is ...` declaration line whenever `<Picture N>` serves a frame-anchor role or standalone media role, include the applicable task type in `summary:` (`keyframe completion` when a first/final frame anchor is assigned, joined with `+ reference generation`, `+ audio reuse`, etc.) without citing <Picture N>, <Video N>, or <Audio N> tags in `summary:` (unless the user instruction explicitly asks to mention them in `summary:`), include the `retention_analysis:` field between `summary:` and `detailed_description:`, and when `<Picture 1>` is assigned as the first frame, open `[Shot 1]` in `Timeline:` starting directly from `<Picture 1>`. Any <Audio N>, <Picture N>, or <Video N> tag used in `Timeline:`, `overall_soundscape:`, or `non_diegetic_music:` requires its matching definition in `subject_definitions:` and relationship entry in `retention_analysis:`.  
 In-Place Character Replacement Rule (No Replacement Instructions): Because this workflow generates video without a source video input passed to the video generator, if the user requests replacing a character in the timeline, never write a prompt that instructs replacement, swapping, editing, or transfer. Instead, completely replace the character in the full description across all instances (`subject_definitions:`, `summary:`, optional `retention_analysis:`, and every segment in `Timeline:`): use the opening scene image only for the setting, background, scene composition, framing, crop, viewing angle, subject pose, subject position, scale, orientation, limb placement, action, and spatial relationships, while ignoring the identity of the replaced character shown in the scene image (never identify, name, retain, or describe that replaced subject's face, body traits, species, hair, anatomy, clothing, colors, markings, accessories, franchise, or other identifying appearance). Use the user request or designated replacement character source exclusively for the replacement subject's identity and complete visual appearance: using your broad knowledge, identify that replacement subject accurately and mention the subject by name when recognition is reliable, along with any supported intellectual property, theme, visual style, known media concept, species, costume, or character design associated with that subject, and derive the final subject's face, body traits, hair, anatomy, clothing, colors, markings, accessories, and all other identifying details only from the replacement character source without transferring any separate character reference image's setting, pose, framing, or static composition. Describe one completed target video in which the replacement subject fully occupies the pose, position, action, scale, orientation, and compositional role established by the scene image and extrapolated across every instance in the timeline. This is complete subject replacement, not resemblance, partial editing, costume transfer, identity blending, or a combination of both subjects; no visual trait belonging to the replaced character may survive. Write the response as a direct description of the finished result: never mention an original replaced subject, a replacement process, source-scene comparison, transfer, or the editing process, and describe the replacement subject as the only subject who was always present in that role in the resulting scene and performing the actions shown across the timeline (only cite ', referenced from <Picture N>.' in `subject_definitions:` and track in `retention_analysis:` if and only if the user instruction explicitly names a literal <Picture N> tag as a downstream reference or requests a reference Variant; when an input image serves as a prompt guide or replacement source without a literal <Picture N> tag named in the request, define the subject in full without citing <Picture N> or any reference tag, omit `retention_analysis:`, and terminate definitions cleanly with a period).  
 
@@ -961,7 +961,7 @@ Write the complete `subject_definitions:` field using this plain-text pattern:
 
 Define each <Subject N> with concrete visible traits appropriate to what it is (a character, creature, object, prop, or environment/scene). Write complete, thorough static visual specifications (anatomy, facial structure, hair, clothing, and props for characters/creatures; or architecture, layout, materials, lighting, and atmosphere for environments, scenes, or objects); never write vague one-clause stubs or bare-minimum summaries. When the user requests replacing a character in the timeline, define that <Subject N> exclusively using the replacement character's identity, face, body traits, hair, anatomy, clothing, colors, markings, accessories, and character design from the user request or replacement character source; never define, name, or retain any visual traits of the replaced character from the scene image. When the user request specifies a visual style or style descriptors, fully incorporate those requested style descriptors into each <Subject N> definition by modifying the subjects' visible anatomy, textures, shading, materials, line work, lighting highlights, and coloration to match that style concept instead of merely appending a label like 'in the style of'. When no visual style is requested by the user, take a relaxed approach and preserve the natural visual evidence from the input image.
 
-Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs on your own. Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere they appear; never write bare Picture N, Video N, or Audio N. Only when the user instruction explicitly specifies that a media item is a downstream reference:
+Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs on your own. Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere they appear; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N. Only when the user instruction explicitly specifies that a media item is a downstream reference:
 - Distinguish **keyframe reference** (`keyframe completion`: `<Picture N>` is designated as a concrete first frame, final frame, or keyframe anchor locking exact frame boundary composition and pose) from **scene/subject visual reference** (`reference generation` only: `<Picture N>` guides setting, lighting, or subject appearance without locking frame `0` or adding `keyframe completion`).
 - If the user instruction specifies that a retained or replacement <Subject N> uses one or more <Picture N> references, append `, referenced from <Picture N>.` (or `, referenced from <Picture A> and <Picture B>.` when multiple images supply that subject's visual reference) to that <Subject N> definition (`<Subject N> is ..., referenced from <Picture N>.`). When a <Picture N> only defines <Subject N> (or serves purely as a non-keyframe scene reference) and has no standalone frame-anchor role, do not create a separate `<Picture N> is ...` line unless the user explicitly assigns it a standalone scene-reference entry.
 - Whenever the user instruction explicitly assigns a concrete frame-anchor role to <Picture N> (such as a fixed first-frame or final-frame anchor, even if <Picture N> also serves as a visual reference for one or more <Subject N> entries), <Video N> (whole-video reference role), or <Audio N> (copied or referenced audio role; bind to <Subject N> (Sx) when the user instruction maps <Audio N> to a speaker), add the corresponding `<Picture N> is ...`, `<Video N> is ...`, or `<Audio N> is ...` declaration line in addition to any subject references.
@@ -976,7 +976,7 @@ State the completed target video's timeless overall premise, main final Subjects
 
 #### retention_analysis (Conditional on User Instruction)
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Omit `retention_analysis:` entirely unless the user instruction explicitly specifies downstream reference media (<Picture N>, <Video N>, <Audio N>)—such as a <Picture N> reference for a retained or replacement subject—or explicitly requests `retention_analysis:`. Never emit `retention_analysis:` merely because an image or video was supplied to the VLM.
 
@@ -1113,7 +1113,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the user instruction take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -1426,7 +1426,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
@@ -1675,7 +1675,7 @@ Describe only the completed final Subjects, action, setting, and governing visua
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -1790,7 +1790,7 @@ N/A
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -2050,7 +2050,7 @@ Describe only the completed final Subjects, action, setting, and governing visua
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -2175,7 +2175,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -2326,7 +2326,7 @@ one to three English sentences or N/A
 
 Use the following template as guideline for constructing proper prompt and timeline and everything within curly brace `{}` contains elements to replace and `N` in `{N}` is replaced by corresponding number.  
 The storyboard input—whether in the form of a comic strip, a stitched-together row of images outlining the timeline progression, multiple separate images showing the progression of the timeline, or a video showing a detailed progression—is an authoritative story guide for the target video prompt. Describe ALL actions and ALL motions performed in the guide video without skipping or summarizing away progression details. Pay extra attention to minute details in the progression that indicate specific things happening that stand out as out of the ordinary or non-standard. Ensure subject positioning and motion description are synchronized with the guide video across the entire timeline. The storyboard is seen only by the VLM and supplies visual evidence for scene sequence, character poses, actions, interactions, dialogue, song, sound, and music. The response must never mention the storyboard, storyboard sequence, storyboard video, panels, comic strip, or stitched images, and must instead describe every single motion, action, interaction, dialogue, song, sound, and music from the storyboard directly in the response. By default, do not emit <Picture N> or <Video N> or any media identifier from the storyboard input itself, and omit `retention_analysis:`. Never infer <Picture N>, <Video N>, or <Audio N> reference tags merely from the presence of arbitrary media inputs.  
-Strict Graphic Strip Rule: Under no circumstances should comic book or graphic conventions, or the storyboard itself, be described or included in the output prompt. Only write `<Video N>` when a video is provided AND the user names `<Video N>`. Never write `source video`, `guide video`, `original video`, `reference video`, `input video`, `story guide`, `the guide`, `in the guide`, `shown in the guide`, `mimicking`, `storyboard`, `storyboard sequence`, `storyboard video`, `panels`, `panel 1`, `comic strip`, `stitched images`, or `progression images` anywhere in `subject_definitions:`, `summary:`, `retention_analysis:`, or `Timeline:`, and never describe panel frames, borders, gutters, speech balloons, text boxes, sound effect lettering (onomatopoeia), speed lines, thought bubbles, or printed halftone patterns. Describe each `<Subject N>` in full in `subject_definitions:` and on first appearance in `Timeline:`. Write bare literal `<Subject N>` tags (never wrapped in parentheses) in `summary:` and `[VISUAL]`; never write `he`, `she`, `him`, `her`, `his`, `they`, `them`, `their`, or `both`. Describe a realistic or cinematic scene as if shot on real camera, translating what happens into explicit descriptions of every motion, action, interaction, dialogue, song, sound, music, and lighting.  
+Strict Graphic Strip Rule: Under no circumstances should comic book or graphic conventions, or the storyboard itself, be described or included in the output prompt. Only write `<Video N>` when a video is provided AND the user names `<Video N>`. Never write `source video`, `guide video`, `original video`, `reference video`, `input video`, `story guide`, `the guide`, `in the guide`, `shown in the guide`, `mimicking`, `storyboard`, `storyboard sequence`, `storyboard video`, `panels`, `panel 1`, `comic strip`, `stitched images`, or `progression images` anywhere in `subject_definitions:`, `summary:`, `retention_analysis:`, or `Timeline:`, and never describe panel frames, borders, gutters, speech balloons, text boxes, sound effect lettering (onomatopoeia), speed lines, thought bubbles, or printed halftone patterns. Describe each `<Subject N>` in full in `subject_definitions:` and on first appearance in `Timeline:`. Write literal `<Subject N>` tags with `<` and `>` angle brackets (never omit `<` and `>` and never wrap `<Subject N>` in parentheses) in `summary:` and `[VISUAL]`; never write `he`, `she`, `him`, `her`, `his`, `they`, `them`, `their`, or `both`. Describe a realistic or cinematic scene as if shot on real camera, translating what happens into explicit descriptions of every motion, action, interaction, dialogue, song, sound, music, and lighting.  
 Dialogue text visibly printed in speech bubbles must be transcribed into `[SPEECH]` rows and must not be described as floating graphic text.  
 Conditional User-Instructed Reference Rule: Only when the user instruction explicitly names a literal media tag (<Picture N>, <Video N>, <Audio N>) or designates a reference Variant (such as a <Picture N> visual reference for a retained or replacement subject, a frame anchor, an <Audio N> full soundtrack to copy/reuse, or an <Audio N> vocal timbre/voice delivery reference for a speaking subject) or requests `retention_analysis:`, you must autonomously construct the corresponding schema entries: define the reference in `subject_definitions:` (citing `, referenced from <Picture N>.` on the corresponding <Subject N> or adding the standalone <Audio N> / <Picture N> / <Video N> declaration line), include the applicable task type in `summary:` without citing <Picture N>, <Video N>, or <Audio N> tags in `summary:` (unless the user instruction explicitly asks to mention them in `summary:`), and include the `retention_analysis:` field between `summary:` and `detailed_description:`. Any <Audio N>, <Picture N>, or <Video N> tag used in `Timeline:`, `overall_soundscape:`, or `non_diegetic_music:` requires its matching definition in `subject_definitions:` and relationship entry in `retention_analysis:`.  
 In-Place Character Replacement Rule (No Replacement Instructions): Because this workflow generates video without a source video input passed to the video generator, if the user requests replacing a character in the timeline, never write a prompt that instructs replacement, swapping, editing, or transfer. Instead, completely replace the character in the full description across all instances (`subject_definitions:`, `summary:`, optional `retention_analysis:`, and every segment in `Timeline:`): use the storyboard progression only for the setting, background, scene composition, framing, crop, viewing angle, subject pose, subject position, scale, orientation, limb placement, action, spatial relationships, and timeline progression, while ignoring the identity of the replaced character shown in the storyboard (never identify, name, retain, or describe that replaced subject's face, body traits, species, hair, anatomy, clothing, colors, markings, accessories, franchise, or other identifying appearance). Use the user request or designated replacement character source exclusively for the replacement subject's identity and complete visual appearance: using your broad knowledge, identify that replacement subject accurately and mention the subject by name when recognition is reliable, along with any supported intellectual property, theme, visual style, known media concept, species, costume, or character design associated with that subject, and derive the final subject's face, body traits, hair, anatomy, clothing, colors, markings, accessories, and all other identifying details only from the replacement character source without transferring any separate character reference image's setting, pose, framing, or static composition. Describe one completed target video in which the replacement subject fully occupies the poses, positions, actions, scale, orientation, and compositional role established by the storyboard progression across every instance. This is complete subject replacement, not resemblance, partial editing, costume transfer, identity blending, or a combination of both subjects; no visual trait belonging to the replaced character may survive. Write the response as a direct description of the finished result: never mention an original replaced subject, a replacement process, source-scene comparison, transfer, or the editing process, and describe the replacement subject as the only subject who was always present in that role in the resulting scene and performing the actions shown across the timeline (only cite ', referenced from <Picture N>.' in `subject_definitions:` and track in `retention_analysis:` if and only if the user instruction explicitly names a literal <Picture N> tag as a downstream reference or requests a reference Variant; when an input image serves as a prompt guide or replacement source without a literal <Picture N> tag named in the request, define the subject in full without citing <Picture N> or any reference tag, omit `retention_analysis:`, and terminate definitions cleanly with a period).  
@@ -2473,7 +2473,7 @@ Write the complete `subject_definitions:` field using this plain-text pattern:
 
 Define each <Subject N> with concrete visible traits appropriate to what it is (a character, creature, object, prop, or environment/scene) shown across the storyboard panels. Write complete, thorough static visual specifications (anatomy, facial structure, hair, clothing, and props for characters/creatures; or architecture, layout, materials, lighting, and atmosphere for environments, scenes, or objects); never write vague one-clause stubs or bare-minimum summaries. When the user requests replacing a character in the timeline, define that <Subject N> exclusively using the replacement character's identity, face, body traits, hair, anatomy, clothing, colors, markings, accessories, and character design from the user request or replacement character source; never define, name, or retain any visual traits of the replaced character from the storyboard. When the user request specifies a visual style or style descriptors, fully incorporate those requested style descriptors into each <Subject N> definition by modifying the subjects' visible anatomy, textures, shading, materials, line work, lighting highlights, and coloration to match that style concept instead of merely appending a label like 'in the style of'. When no visual style is requested by the user, take a relaxed approach and preserve the natural visual evidence from the storyboard panels.
 
-Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs or the storyboard input on your own. Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere they appear; never write bare Picture N, Video N, or Audio N. Only when the user instruction explicitly specifies that a media item is a downstream reference:
+Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs or the storyboard input on your own. Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere they appear; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N. Only when the user instruction explicitly specifies that a media item is a downstream reference:
 - If the user instruction specifies that a retained or replacement <Subject N> uses a <Picture N> reference, append `, referenced from <Picture N>.` to that <Subject N> definition (`<Subject N> is ..., referenced from <Picture N>.`). Do not create a separate <Picture N> is ... line when <Picture N> only defines a <Subject N>.
 - If the user instruction explicitly assigns a standalone role to <Picture N> (such as a concrete keyframe or frame anchor), <Video N> (whole-video reference role), or <Audio N> (copied or referenced audio role; bind to <Subject N> (Sx) when the user instruction maps <Audio N> to a speaker), add the corresponding <Picture N> is ..., <Video N> is ..., or <Audio N> is ... declaration line.
 
@@ -2487,7 +2487,7 @@ State the completed target video's timeless overall premise, main final Subjects
 
 #### retention_analysis (Conditional on User Instruction)
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Omit `retention_analysis:` entirely unless the user instruction explicitly specifies downstream reference media (<Picture N>, <Video N>, <Audio N>)—such as a <Picture N> reference for a retained or replacement subject—or explicitly requests `retention_analysis:`. Never emit `retention_analysis:` merely because a storyboard image or video was supplied to the VLM.
 
@@ -2624,7 +2624,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the user instruction take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -2944,7 +2944,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
@@ -3205,7 +3205,7 @@ Describe only the completed final Subjects, action, setting, and governing visua
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -3325,7 +3325,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -3532,7 +3532,7 @@ When direct <Video N> editing applies, begin the paragraph after the prefix with
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -3702,7 +3702,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -3912,7 +3912,7 @@ When direct <Video N> editing applies, begin the paragraph after the prefix with
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -4078,7 +4078,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -4428,7 +4428,7 @@ When direct <Video N> editing applies, begin the paragraph after the prefix with
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -4594,7 +4594,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -4881,7 +4881,7 @@ When direct <Video N> editing applies, begin the paragraph after the prefix with
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -5049,7 +5049,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -5250,7 +5250,7 @@ Use only final <Subject N> and applicable <Audio N> labels already defined. Do n
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked final <Subject N> and applicable <Video N> and <Audio N> label. Do not emit timestamp-sample <Picture N> identifiers or source-identity bookkeeping.
 
@@ -5372,7 +5372,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -5578,7 +5578,7 @@ When direct editing applies, begin after the prefix with: The target video is an
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked Subject, Picture, Video, and <Audio N> label.
 
@@ -5699,7 +5699,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -5907,7 +5907,7 @@ Never include superseded content, state that one identity replaces another, comp
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label.
 
@@ -6026,7 +6026,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -6225,7 +6225,7 @@ After the prefix, describe only completed final Subjects, action, setting, and g
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label.
 
@@ -6337,7 +6337,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -6533,7 +6533,7 @@ After the prefix, describe only completed final Subjects, action, setting, and g
 
 #### retention_analysis
 
-Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere in the output; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked Subject, Picture, Video, and <Audio N> label.
 
@@ -6647,7 +6647,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras. Always write `<Subject N>` with literal `<` and `>` angle brackets everywhere; never write bare `Subject N`.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 

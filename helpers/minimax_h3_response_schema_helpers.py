@@ -30,6 +30,7 @@ _H3_BAD_SUBJECT_SUFFIX_RE = re.compile(r"<Subject\s+\d+>(?:'s|\u2019s|[a-zA-Z]|-
 _H3_PRONOUN_EXT_RE = re.compile(r"\b(?:he|she|him|her|his|their|theirs|they|them|both|the\s+subjects|the\s+couple|the\s+pair)\b", re.IGNORECASE)
 _H3_PRONOUN_COMPACT_RE = re.compile(r"\b(?:he|she|him|her|his|their|they|them|both|the\s+subjects|the\s+couple)\b", re.IGNORECASE)
 _H3_BARE_SUBJECT_RE = re.compile(r"(?<!<)\bSubject\s+\d+\b|\bthe\s+subjects?\b", re.IGNORECASE)
+_H3_BARE_SUBJECT_NUM_RE = re.compile(r"(?<!<)\bSubject\s+([1-9][0-9]*)\b(?!>)", re.IGNORECASE)
 _H3_BARE_MEDIA_TAG_RE = re.compile(r"(?<!<)\b(Picture|Video|Audio)\s+([1-9][0-9]*)\b(?!>)")
 _H3_STORYBOARD_LEAK_RE = re.compile(r"\b(?:storyboard(?:\s+sequence|\s+video)?|comic\s+strip|manga\s+page|stitched\s+images?|progression\s+images?|speech\s+bubbles?|speech\s+balloons?|panel\s+borders?|gutters?|halftone|panel\s+\d+)\b", re.IGNORECASE)
 _H3_VAGUE_VIDEO_RE = re.compile(r"\b(?:source\s+video|guide\s+video|original\s+video|reference\s+video|pre-existing\s+video|story\s+guide|input\s+video|the\s+guide|in\s+the\s+guide|from\s+the\s+guide|shown\s+in\s+the\s+guide|mimicking)\b", re.IGNORECASE)
@@ -1162,7 +1163,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     mapping_lines = [
         "## Final JSON Field Mapping & Active Preset Guardrails",
         "- Plain-text section instructions in the preset or query presets map strictly to these exact JSON keys and enums:",
-        "- Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere they appear; never write bare Picture N, Video N, or Audio N.",
+        "- Always wrap subject and media identifiers in literal angle brackets (<Subject N>, <Picture N>, <Video N>, <Audio N>) everywhere they appear; never omit < and > or write bare Subject N, Picture N, Video N, or Audio N.",
     ]
     if "subjects" in active_keys:
         subj_props = props["subjects"]["items"]["properties"]
@@ -1468,10 +1469,15 @@ def _format_standalone_media_line(media_type: str, media_id: int, declaration: s
     return f"{tag} is {_lowercase_leading_article(decl)}" if decl else f"{tag}:"
 
 
-def _normalize_bare_h3_media_tags(text: str, config: dict[str, Any] | None = None) -> str:
-    """Wrap bare Picture N / Video N / Audio N mentions in <...> when that media kind is active."""
+def _normalize_bare_h3_media_tags(text: str, config: dict[str, Any] | None = None, defined_subject_ids: set[int] | None = None) -> str:
+    """Wrap bare Subject N / Picture N / Video N / Audio N mentions in <...> when active."""
     if not text:
         return text
+    if defined_subject_ids:
+        text = _H3_BARE_SUBJECT_NUM_RE.sub(
+            lambda m: f"<Subject {int(m.group(1))}>" if int(m.group(1)) in defined_subject_ids else m.group(0),
+            text,
+        )
     limits = None
     if isinstance(config, dict):
         limits = {
@@ -2069,20 +2075,21 @@ def compile_h3_json_to_prompt_state(
             cut_tol = max(0.0, float(config.get("scene_cut_tolerance", 0.5) if config.get("scene_cut_tolerance") is not None else 0.5))
             scene_cut_warnings, scene_cut_log_summary = _apply_detected_scene_cuts_to_segments(segments, raw_cfg_cuts, cut_tol, precision)
 
-    # Normalize bare Picture N / Video N / Audio N references to canonical <...> tags when active.
+    # Normalize bare Subject N / Picture N / Video N / Audio N references to canonical <...> tags when active.
+    defined_subject_ids = {int(d["id"]) for d in definitions if d.get("kind") == "subject" and isinstance(d.get("id"), int)}
     for entry in definitions:
         if entry.get("raw"):
-            entry["raw"] = _normalize_bare_h3_media_tags(entry["raw"], config)
+            entry["raw"] = _normalize_bare_h3_media_tags(entry["raw"], config, defined_subject_ids)
         if entry.get("text"):
-            entry["text"] = _normalize_bare_h3_media_tags(entry["text"], config)
-    retention_lines = [_normalize_bare_h3_media_tags(line, config) for line in retention_lines]
-    summary_caption = _normalize_bare_h3_media_tags(summary_caption, config)
-    overall_soundscape = _normalize_bare_h3_media_tags(overall_soundscape, config)
-    non_diegetic_music = _normalize_bare_h3_media_tags(non_diegetic_music, config)
+            entry["text"] = _normalize_bare_h3_media_tags(entry["text"], config, defined_subject_ids)
+    retention_lines = [_normalize_bare_h3_media_tags(line, config, defined_subject_ids) for line in retention_lines]
+    summary_caption = _normalize_bare_h3_media_tags(summary_caption, config, defined_subject_ids)
+    overall_soundscape = _normalize_bare_h3_media_tags(overall_soundscape, config, defined_subject_ids)
+    non_diegetic_music = _normalize_bare_h3_media_tags(non_diegetic_music, config, defined_subject_ids)
     for seg in segments:
-        seg["visual"] = _normalize_bare_h3_media_tags(seg["visual"], config)
-        seg["sounds"]["text"] = _normalize_bare_h3_media_tags(seg["sounds"]["text"], config)
-        seg["music"]["text"] = _normalize_bare_h3_media_tags(seg["music"]["text"], config)
+        seg["visual"] = _normalize_bare_h3_media_tags(seg["visual"], config, defined_subject_ids)
+        seg["sounds"]["text"] = _normalize_bare_h3_media_tags(seg["sounds"]["text"], config, defined_subject_ids)
+        seg["music"]["text"] = _normalize_bare_h3_media_tags(seg["music"]["text"], config, defined_subject_ids)
 
     # Tag bound verification (honors flexible None bounds while rejecting <= 0 or > explicit max).
     if config and policy != "ignore":
