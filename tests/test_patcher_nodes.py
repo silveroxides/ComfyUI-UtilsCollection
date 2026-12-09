@@ -104,18 +104,47 @@ def test_unified_attention_spark_attn_guard_and_routing(monkeypatch, caplog):
     with pytest.raises(RuntimeError, match="comfy-kitchen"):
         patcher_nodes.UC_UnifiedAttentionPatcher.execute(FakeModel(), mode_payload)
 
-    # AMD/ROCm fails fast with a clear NVIDIA CUDA requirement message.
+    # AMD/ROCm with pre-PR-368 HIP backend (no sol_key_order) fails fast; PR-368+ HIP succeeds.
     calls = []
 
     def fake_sol_attn(q, k, v, tau=1.0, scale=None, sink_blocks=None, sink_q=None, topk_ratio=0.0, token_aug=0, key_order_from=None):
-        calls.append({"topk_ratio": topk_ratio, "sink_blocks": sink_blocks, "sink_q": sink_q, "key_order_from": key_order_from, "token_aug": token_aug})
+        calls.append({"head_dim": q.shape[-1], "topk_ratio": topk_ratio, "sink_blocks": sink_blocks, "sink_q": sink_q, "key_order_from": key_order_from, "token_aug": token_aug})
         return q + 1.0
 
-    new_ck = types.SimpleNamespace(sol_attn=fake_sol_attn, sol_attn_is_available=lambda device=None: True)
-    monkeypatch.setattr(patcher_helpers, "_load_comfy_kitchen", lambda: new_ck)
+    pre_hip_ck = types.SimpleNamespace(
+        sol_attn=fake_sol_attn,
+        sol_attn_is_available=lambda device=None: True,
+        backends=types.SimpleNamespace(hip=types.SimpleNamespace()),
+    )
+    monkeypatch.setattr(patcher_helpers, "_load_comfy_kitchen", lambda: pre_hip_ck)
     monkeypatch.setattr(patcher_helpers, "_is_amd_gpu", lambda: True)
-    with pytest.raises(RuntimeError, match="NVIDIA CUDA"):
+    with pytest.raises(RuntimeError, match="PR 368"):
         patcher_nodes.UC_UnifiedAttentionPatcher.execute(FakeModel(), mode_payload)
+
+    hip_ck = types.SimpleNamespace(
+        sol_attn=fake_sol_attn,
+        sol_attn_is_available=lambda device=None, head_dim=128: head_dim in (64, 96, 128, 256),
+        backends=types.SimpleNamespace(hip=types.SimpleNamespace(sol_key_order=object())),
+    )
+    monkeypatch.setattr(patcher_helpers, "_load_comfy_kitchen", lambda: hip_ck)
+    assert patcher_helpers.check_spark_attn_available(ck=hip_ck) == (True, None)
+
+    # Pre-#392 build (1-arg sol_attn_is_available) only accepts head_dim=128; #392+ accepts 64/96/128/256.
+    assert patcher_helpers._spark_head_dim_available(pre_hip_ck, torch.device("cuda"), 128) is True
+    assert patcher_helpers._spark_head_dim_available(pre_hip_ck, torch.device("cuda"), 64) is False
+    assert patcher_helpers._spark_head_dim_available(hip_ck, torch.device("cuda"), 64) is True
+    assert patcher_helpers._spark_head_dim_available(hip_ck, torch.device("cuda"), 96) is True
+    assert patcher_helpers._spark_head_dim_available(hip_ck, torch.device("cuda"), 256) is True
+    assert patcher_helpers._spark_head_dim_available(hip_ck, torch.device("cuda"), 80) is False
+
+    # Chunked RoPE constraints: head_dim=96 rejects rope_split_half=False; head_dim=256 requires rot_dim % 16 == 0.
+    pe_96 = torch.zeros((1, 1, 128, 48, 2, 2))
+    assert patcher_helpers._spark_chunked_rope_ineligible_reason(pe_96, 96, rope_split_half=False) is not None
+    assert patcher_helpers._spark_chunked_rope_ineligible_reason(pe_96, 96, rope_split_half=True) is None
+    pe_256_bad = torch.zeros((1, 1, 128, 12, 2, 2))  # rot_dim=24, not multiple of 16
+    pe_256_ok = torch.zeros((1, 1, 128, 64, 2, 2))  # rot_dim=128, multiple of 16
+    assert patcher_helpers._spark_chunked_rope_ineligible_reason(pe_256_bad, 256, rope_split_half=False) is not None
+    assert patcher_helpers._spark_chunked_rope_ineligible_reason(pe_256_ok, 256, rope_split_half=False) is None
 
     # Valid NVIDIA + updated wheel patches model and routes eligible calls.
     monkeypatch.setattr(patcher_helpers, "_is_amd_gpu", lambda: False)
@@ -137,16 +166,39 @@ def test_unified_attention_spark_attn_guard_and_routing(monkeypatch, caplog):
     out = override(fake_dense, q, q, q, heads=1, transformer_options={"minimax_h3_layout": layout, "block_index": 1})
     assert out.shape == (1, 256, 128)
     assert len(calls) == 1
-    assert calls[0] == {"topk_ratio": 0.25, "sink_blocks": [0, 2], "sink_q": [0, 2], "key_order_from": 128, "token_aug": 0}
+    assert calls[0] == {"head_dim": 128, "topk_ratio": 0.25, "sink_blocks": [0, 2], "sink_q": [0, 2], "key_order_from": 128, "token_aug": 0}
+
+    # When rounded sink blocks cover the whole sequence (sink[1]*64 >= tokens), key_order_from becomes None.
+    q_short = torch.zeros((1, 130, 64), dtype=torch.bfloat16)
+    layout_short = types.SimpleNamespace(seq_len=130, segments=[(0, 129, "text"), (129, 130, "video")])
+    out_short = override(fake_dense, q_short, q_short, q_short, heads=1, transformer_options={"minimax_h3_layout": layout_short, "block_index": 1})
+    assert out_short.shape == (1, 130, 64)
+    assert len(calls) == 2
+    assert calls[1] == {"head_dim": 64, "topk_ratio": 0.25, "sink_blocks": [0, 3], "sink_q": [0, 3], "key_order_from": None, "token_aug": 0}
 
     # Block in dense_blocks ("0, 2-3") and masked call both fall back to dense and emit WARNING logs.
     with caplog.at_level(logging.WARNING):
         override(fake_dense, q, q, q, heads=1, transformer_options={"block_index": 3})
         override(fake_dense, q, q, q, heads=1, mask=torch.ones((1, 1, 256, 256)), transformer_options={"block_index": 1})
-    assert len(calls) == 1
+    assert len(calls) == 2
     assert len(dense_calls) == 2
     assert any("Spark-Attn falling back to dense" in record.message and "dense_blocks" in record.message for record in caplog.records)
     assert any("Spark-Attn falling back to dense" in record.message and "attention mask" in record.message for record in caplog.records)
+
+    # A per-call ValueError falls back to dense for that call only without disabling subsequent eligible calls.
+    reject_once = {"flag": True}
+
+    def flaky_sol_attn(q, k, v, tau=1.0, scale=None, sink_blocks=None, sink_q=None, topk_ratio=0.0, token_aug=0, key_order_from=None):
+        if reject_once["flag"]:
+            reject_once["flag"] = False
+            raise ValueError("simulated per-layer constraint")
+        return fake_sol_attn(q, k, v, tau=tau, scale=scale, sink_blocks=sink_blocks, sink_q=sink_q, topk_ratio=topk_ratio, token_aug=token_aug, key_order_from=key_order_from)
+
+    hip_ck.sol_attn = flaky_sol_attn
+    override(fake_dense, q, q, q, heads=1, transformer_options={"block_index": 1})
+    override(fake_dense, q, q, q, heads=1, transformer_options={"block_index": 1})
+    assert len(dense_calls) == 3
+    assert len(calls) == 3
 
 
 def test_minimax_h3_projection_schema_exposes_clip_contract(monkeypatch):

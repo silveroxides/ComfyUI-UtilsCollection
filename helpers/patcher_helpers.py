@@ -2728,14 +2728,78 @@ def _pause_malloc_graph():
     return contextlib.nullcontext()
 
 
+def _hip_supports_spark_key_order(ck: Any) -> bool:
+    """Return False when a comfy-kitchen HIP backend predates PR 368 (key_order_from on HIP)."""
+    registry = getattr(ck, "registry", None)
+    get_constraints = getattr(registry, "get_constraints", None)
+    if callable(get_constraints):
+        try:
+            rules = get_constraints("hip", "sol_attn")
+        except Exception:
+            rules = None
+        if rules is not None:
+            call_rules = getattr(rules, "call_rules", ()) or ()
+            if any(getattr(rule, "__name__", "") == "sol_attn_no_row_order_call_rule" for rule in call_rules):
+                return False
+            return True
+    backends = getattr(ck, "backends", None)
+    hip_backend = getattr(backends, "hip", None) if backends is not None else None
+    if hip_backend is None:
+        return True
+    return hasattr(hip_backend, "sol_key_order")
+
+
+def _ensure_spark_aligned(tensor: torch.Tensor) -> torch.Tensor:
+    """Ensure 16-byte / 8-element stride alignment required by comfy-kitchen staging loads without copying aligned views."""
+    if tensor.stride(-1) != 1 or (tensor.data_ptr() % 16) != 0 or any(stride % 8 != 0 for stride in tensor.stride()[:-1]):
+        return tensor.contiguous()
+    return tensor
+
+
+def _spark_head_dim_available(ck: Any, device: Any, head_dim: int) -> bool:
+    """Check whether comfy-kitchen has a compiled Sol-Attn kernel for (device, head_dim).
+
+    Supports both pre-#392 builds (sol_attn_is_available(device), head_dim=128 only)
+    and #392/#398+ builds (sol_attn_is_available(device, head_dim=...)).
+    """
+    sol_attn_is_available = getattr(ck, "sol_attn_is_available", None)
+    if not callable(sol_attn_is_available):
+        return False
+    try:
+        params = inspect.signature(sol_attn_is_available).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "head_dim" in params:
+        return bool(sol_attn_is_available(device, head_dim=head_dim))
+    if head_dim != SPARK_ATTN_HEAD_DIM:
+        return False
+    return bool(sol_attn_is_available(device))
+
+
+def _spark_key_order_from(sink: tuple[int, int], tokens: int) -> int | None:
+    """Return 64-aligned key_order_from inside [0, tokens), or None when sinks cover the sequence."""
+    start = sink[1] * SPARK_ATTN_BLOCK_SIZE
+    return start if 0 <= start < tokens else None
+
+
+def _spark_chunked_rope_ineligible_reason(rope_freqs: torch.Tensor, head_dim: int, rope_split_half: bool) -> str | None:
+    """Validate comfy-kitchen #392 chunked RoPE alignment and split-half constraints before calling."""
+    if not rope_split_half and (head_dim // 32) % 2:
+        return f"chunked Spark-Attn head_dim {head_dim} requires split-half RoPE pairs"
+    if rope_freqs.ndim >= 3 and head_dim >= 16:
+        rot = int(rope_freqs.shape[-3]) * 2
+        step = head_dim // 16
+        if rot <= 0 or rot > head_dim or (step > 0 and rot % step != 0):
+            return f"chunked Spark-Attn rot_dim {rot} is not a multiple of {step} in (0, {head_dim}]"
+    return None
+
+
 def check_spark_attn_available(ck: Any = None, require_chunked: bool = False) -> tuple[bool, str | None]:
     """Verify the installed comfy-kitchen wheel and GPU support Spark-Attn (key_order_from)."""
     if ck is None:
         ck = _load_comfy_kitchen()
     if ck is None:
         return False, "Sparse / Spark-Attn requires comfy-kitchen with Spark-Attn support, but comfy_kitchen is not installed."
-    if _is_amd_gpu():
-        return False, "Sparse / Spark-Attn requires an NVIDIA CUDA GPU; AMD/ROCm is not supported."
     sol_attn = getattr(ck, "sol_attn", None)
     sol_attn_is_available = getattr(ck, "sol_attn_is_available", None)
     if not callable(sol_attn) or not callable(sol_attn_is_available):
@@ -2746,6 +2810,8 @@ def check_spark_attn_available(ck: Any = None, require_chunked: bool = False) ->
         sol_params = {}
     if "key_order_from" not in sol_params:
         return False, "Your installed comfy-kitchen package does not include Spark-Attn (missing key_order_from on sol_attn). Update comfy-kitchen to PR 367+."
+    if _is_amd_gpu() and not _hip_supports_spark_key_order(ck):
+        return False, "Your installed comfy-kitchen package does not include AMD/ROCm Spark-Attn key grouping. Update comfy-kitchen to PR 368+."
     if require_chunked:
         sol_chunked = getattr(ck, "sol_attn_chunked", None)
         if not callable(sol_chunked):
@@ -2758,9 +2824,9 @@ def check_spark_attn_available(ck: Any = None, require_chunked: bool = False) ->
             return False, "Your installed comfy-kitchen package does not include Spark-Attn chunked support (missing key_order_from on sol_attn_chunked)."
     device = comfy.model_management.get_torch_device()
     if getattr(device, "type", None) != "cuda":
-        return False, "Sparse / Spark-Attn requires an NVIDIA CUDA GPU."
+        return False, "Sparse / Spark-Attn requires a supported CUDA or AMD ROCm GPU."
     if not sol_attn_is_available(device):
-        return False, "No compiled comfy-kitchen Spark-Attn CUDA kernel is available for this GPU."
+        return False, "No compiled comfy-kitchen Spark-Attn kernel is available for this GPU."
     return True, None
 
 
@@ -2807,8 +2873,6 @@ class _SparkAttnRuntime:
                 return f"sigma {sigma:.4g} is outside [{self.sigma_end:.4g}, {self.sigma_start:.4g}]"
         if tokens < self.min_tokens:
             return f"sequence length {tokens} is below min_tokens {self.min_tokens}"
-        if _is_amd_gpu():
-            return "Spark-Attn requires an NVIDIA CUDA GPU"
         if self.dense_blocks and block_index is not None and block_index in self.dense_blocks:
             return f"block {block_index} is in dense_blocks"
         return None
@@ -2828,13 +2892,14 @@ class _SparkAttnRuntime:
         return blocks, blocks
 
     def sol_attn_chunked(self, ck: Any, key: Any, chunks: Any, n: int, heads: int, freqs: torch.Tensor, qk_norm_weights: tuple[torch.Tensor, torch.Tensor], **kwargs: Any) -> torch.Tensor:
+        head_dim = int(qk_norm_weights[0].shape[-1])
         pooled = self.pooled.get(key)
-        first = pooled is None or pooled[0].device != freqs.device or pooled[0].shape[0] != heads
+        first = pooled is None or pooled[0].device != freqs.device or pooled[0].shape != (heads, head_dim)
         if first:
             with _pause_malloc_graph():
                 pooled = (
-                    torch.empty((heads, SPARK_ATTN_HEAD_DIM), dtype=torch.float32, device=freqs.device),
-                    torch.empty((heads, SPARK_ATTN_HEAD_DIM), dtype=torch.float32, device=freqs.device),
+                    torch.empty((heads, head_dim), dtype=torch.float32, device=freqs.device),
+                    torch.empty((heads, head_dim), dtype=torch.float32, device=freqs.device),
                 )
         out, kmean, vscale = ck.sol_attn_chunked(
             chunks,
@@ -2856,14 +2921,14 @@ class _SparkAttnRuntime:
 
 
 def _spark_ineligible_reason(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, dim_head: int, ck: Any) -> str | None:
+    if q.shape[1] <= 0:
+        return "empty attention sequence"
     if q.device.type != "cuda":
-        return "attention tensors are not on CUDA"
-    if not ck.sol_attn_is_available(q.device):
-        return "no compiled comfy-kitchen Spark-Attn kernel for this GPU"
+        return "attention tensors are not on a CUDA/ROCm GPU"
+    if not _spark_head_dim_available(ck, q.device, dim_head):
+        return f"no compiled comfy-kitchen Spark-Attn kernel for this GPU at head_dim={dim_head}"
     if q.dtype not in (torch.bfloat16, torch.float16, torch.float32):
         return f"unsupported dtype {q.dtype}"
-    if dim_head != SPARK_ATTN_HEAD_DIM:
-        return f"head_dim {dim_head} != {SPARK_ATTN_HEAD_DIM}"
     if q.shape != k.shape or q.shape != v.shape:
         return "cross-attention or mismatched Q/K/V shapes"
     if k.dtype != q.dtype or v.dtype != q.dtype:
@@ -2903,6 +2968,7 @@ def _make_spark_attn_override(runtime: _SparkAttnRuntime, ck: Any) -> Callable[.
         sink, sink_q = runtime.sinks(options, tokens)
         if orig_dtype == torch.float32:
             qs, ks, vs = qs.to(torch.bfloat16), ks.to(torch.bfloat16), vs.to(torch.bfloat16)
+        qs, ks, vs = _ensure_spark_aligned(qs), _ensure_spark_aligned(ks), _ensure_spark_aligned(vs)
         try:
             out = ck.sol_attn(
                 qs,
@@ -2914,10 +2980,13 @@ def _make_spark_attn_override(runtime: _SparkAttnRuntime, ck: Any) -> Callable[.
                 sink_q=list(sink_q),
                 topk_ratio=runtime.topk_ratio,
                 token_aug=0,
-                key_order_from=sink[1] * SPARK_ATTN_BLOCK_SIZE,
+                key_order_from=_spark_key_order_from(sink, tokens),
             ).to(orig_dtype)
             runtime.report_active_once("standard", tokens)
             return out.transpose(1, 2) if skip_output_reshape else out.reshape(batch, -1, heads * dim_head)
+        except (ValueError, NotImplementedError) as error:
+            runtime.report_once(f"Spark-Attn ineligible for call ({error.__class__.__name__}: {error})", logging.WARNING)
+            return dense(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
         except Exception as error:
             runtime.sparse_disabled_reason = f"Spark-Attn kernel failed with {error.__class__.__name__}: {error}"
             runtime.report_once(runtime.sparse_disabled_reason, logging.WARNING)
@@ -2969,10 +3038,13 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
                 sink_blocks=list(sink),
                 sink_q=list(sink_q),
                 rope_eps=attn.q_norm.eps,
-                key_order_from=sink[1] * SPARK_ATTN_BLOCK_SIZE,
+                key_order_from=_spark_key_order_from(sink, n_tokens),
             )
             runtime.report_active_once("chunked_h3", n_tokens)
             return attn.out_proj(out.view(n_tokens, heads * head_dim))
+        except (ValueError, NotImplementedError) as error:
+            runtime.report_once(f"Spark-Attn chunked ineligible for call ({error.__class__.__name__}: {error})", logging.WARNING)
+            return attn(h, rope_freqs=rope_freqs, transformer_options=options)
         except Exception as error:
             runtime.sparse_disabled_reason = f"Spark-Attn chunked kernel failed with {error.__class__.__name__}: {error}"
             runtime.report_once(runtime.sparse_disabled_reason, logging.WARNING)
@@ -2984,18 +3056,22 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
         options = args.get("transformer_options") or {}
         attn = block.attn
         reason = None
-        if rope_freqs is None:
+        if x.shape[0] <= 0:
+            reason = "empty attention sequence"
+        elif rope_freqs is None:
             reason = "MiniMax H3 chunked path missing rope_freqs"
-        elif x.dtype != torch.bfloat16:
-            reason = f"MiniMax H3 chunked path requires bfloat16 (got {x.dtype})"
+        elif x.dtype not in (torch.bfloat16, torch.float16):
+            reason = f"MiniMax H3 chunked path requires bfloat16 or float16 (got {x.dtype})"
         elif x.device.type != "cuda":
-            reason = "attention tensors are not on CUDA"
-        elif attn.head_dim != SPARK_ATTN_HEAD_DIM:
-            reason = f"head_dim {attn.head_dim} != {SPARK_ATTN_HEAD_DIM}"
+            reason = "attention tensors are not on a CUDA/ROCm GPU"
+        elif attn.q_norm.weight.numel() != attn.head_dim or attn.k_norm.weight.numel() != attn.head_dim:
+            reason = f"chunked QK norm weight size does not match head_dim={attn.head_dim}"
         else:
             reason = runtime.dense_reason(options, x.shape[0], block_index)
-            if reason is None and not ck.sol_attn_is_available(x.device):
-                reason = "no compiled comfy-kitchen Spark-Attn kernel for this GPU"
+            if reason is None and not _spark_head_dim_available(ck, x.device, attn.head_dim):
+                reason = f"no compiled comfy-kitchen Spark-Attn kernel for this GPU at head_dim={attn.head_dim}"
+            if reason is None:
+                reason = _spark_chunked_rope_ineligible_reason(rope_freqs, attn.head_dim, rope_split_half=True)
         if reason is None:
             args = {**args, "attention": attention}
         else:
@@ -3009,13 +3085,20 @@ def _make_spark_chunked_override(runtime: _SparkAttnRuntime, ck: Any):
 
     def override(qkv_chunks, heads, pe, q_scale, k_scale, eps, transformer_options):
         n = pe.shape[2]
+        head_dim = int(q_scale.shape[-1])
         reason = runtime.dense_reason(transformer_options, n, transformer_options.get("block_index"))
-        if reason is None and q_scale.shape[-1] != SPARK_ATTN_HEAD_DIM:
-            reason = f"head_dim {q_scale.shape[-1]} != {SPARK_ATTN_HEAD_DIM}"
+        if reason is None and n <= 0:
+            reason = "empty attention sequence"
+        elif reason is None and pe.device.type != "cuda":
+            reason = "attention tensors are not on a CUDA/ROCm GPU"
         elif reason is None and q_scale.dtype not in (torch.bfloat16, torch.float16):
             reason = f"unsupported chunked dtype {q_scale.dtype}"
-        elif reason is None and not ck.sol_attn_is_available(pe.device):
-            reason = "no compiled comfy-kitchen Spark-Attn kernel for this GPU"
+        elif reason is None and (q_scale.numel() != head_dim or k_scale.numel() != head_dim):
+            reason = f"chunked QK norm weight size does not match head_dim={head_dim}"
+        elif reason is None and not _spark_head_dim_available(ck, pe.device, head_dim):
+            reason = f"no compiled comfy-kitchen Spark-Attn kernel for this GPU at head_dim={head_dim}"
+        elif reason is None:
+            reason = _spark_chunked_rope_ineligible_reason(pe, head_dim, rope_split_half=False)
         if reason is not None:
             runtime.report_once(reason)
             return None
@@ -3034,7 +3117,10 @@ def _make_spark_chunked_override(runtime: _SparkAttnRuntime, ck: Any):
                 key_order_from=0,
             )
             runtime.report_active_once("chunked", n)
-            return out.view(1, n, heads * SPARK_ATTN_HEAD_DIM)
+            return out.view(1, n, heads * head_dim)
+        except (ValueError, NotImplementedError) as error:
+            runtime.report_once(f"Spark-Attn chunked ineligible for call ({error.__class__.__name__}: {error})", logging.WARNING)
+            return None
         except Exception as error:
             runtime.sparse_disabled_reason = f"Spark-Attn chunked kernel failed with {error.__class__.__name__}: {error}"
             runtime.report_once(runtime.sparse_disabled_reason, logging.WARNING)

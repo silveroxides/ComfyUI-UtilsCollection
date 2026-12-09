@@ -460,11 +460,11 @@ backend. Connect its `model` output in place of the original model. The
 | `ComfyKitchen` | General model attention | ComfyUI Core `comfy_kitchen` (NVIDIA or AMD GPU) | Uses ComfyUI Core's built-in quantized INT8 attention (`comfy_kitchen_int8`), falling back to PyTorch attention when unavailable. |
 | `FlashAttention` | Attention calls without a mask | A compatible package providing `flash_attn` or `flash_attn_interface` | Uses FlashAttention. `allow_compile` permits compilation after the initial run. |
 | `SageAttention` | General model attention | `sageattention`; `sageattn3` or `sageattn3_per_block_mean` additionally need `sageattn3` | Select a Sage kernel from `sage_mode`. `allow_compile` permits compilation after the initial run. |
-| `Sparse / Spark-Attn` | General self-attention (and MiniMax H3 low-VRAM chunked path) | Updated `comfy-kitchen` with Spark-Attn (`PR 367+`) on an NVIDIA CUDA GPU | Training-free sparse attention that keeps a chosen percentage of detail exact and summarizes the rest. Works without requiring ComfyUI Core PR 17988. |
+| `Sparse / Spark-Attn` | General self-attention (and MiniMax H3 low-VRAM chunked path) | Updated `comfy-kitchen` with Spark-Attn (`PR 367+` CUDA / `PR 368+` AMD ROCm; `PR 392+` for head dims 64/96/256) | Training-free sparse attention that keeps a chosen percentage of detail exact and summarizes the rest. Works without requiring ComfyUI Core PR 17988. |
 | `Sparse / MiniMax H3 SLA` | MiniMax H3 self-attention only | CUDA and Triton | Routes each H3 attention block to selected key blocks while retaining dense attention where sparse routing is unsuitable. |
 | `Sparse / MiniMax H3 Sol` | MiniMax H3 self-attention only | CUDA and Triton | Speeds up MiniMax H3 generation in full precision without low-bit quantization, summarizing skipped regions instead of dropping them. |
 
-`Sparse / Spark-Attn` speeds up long video or image runs on NVIDIA GPUs without
+`Sparse / Spark-Attn` speeds up long video or image runs on supported CUDA or AMD ROCm GPUs without
 requiring special LoRAs or weights. Keep `keep_percent` around `20.0` as a
 balanced default (higher = closer to full quality, lower = faster). Raise
 `start_percent` or lower `end_percent` to keep early composition or final

@@ -216,7 +216,7 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
             description="Applies one selected attention backend (such as ComfyKitchen, FlashAttention, SageAttention, Spark-Attn, MiniMax H3 SLA, or MiniMax H3 Sol) to speed up generation.",
             inputs=[
                 io.Model.Input("model", tooltip="Model to speed up with the selected attention backend."),
-                io.DynamicCombo.Input("attention_mode", options=modes, display_name="attention_mode", tooltip="Choose how the model runs attention to speed up generation. ComfyKitchen uses ComfyUI's built-in fast attention; Sparse / Spark-Attn speeds up long video or image runs on NVIDIA GPUs without needing special model weights; other modes require their matching installed package."),
+                io.DynamicCombo.Input("attention_mode", options=modes, display_name="attention_mode", tooltip="Choose how the model runs attention to speed up generation. ComfyKitchen uses ComfyUI's built-in fast attention; Sparse / Spark-Attn speeds up long video or image runs on supported CUDA or AMD ROCm GPUs without needing special model weights; other modes require their matching installed package."),
             ],
             outputs=[io.Model.Output("model", display_name="model", tooltip="Model patched with the selected attention backend.")],
             is_experimental=True,
