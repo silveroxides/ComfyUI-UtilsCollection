@@ -744,7 +744,7 @@ def build_minimax_h3_response_schema(
             },
             "description": {
                 "type": "string",
-                "description": "Exhaustive static head-to-toe visual description of this subject (no timeline actions or motion; do not append 'referenced from <Picture/Video N>' or 'from <Picture/Video N>' inside description—use provenance_mode and provenance_pictures/provenance_videos instead)."
+                "description": "Exhaustive static visual description of this subject (person, character, creature, object, prop, or environment/scene; no timeline actions or motion; do not append 'referenced from <Picture/Video N>' or 'from <Picture/Video N>' inside description; use provenance_mode and provenance_pictures/provenance_videos instead)."
             },
         }
         allow_pic_prov = resolved["retention_schema_mode"] != "omit" and resolved["has_pics"]
@@ -775,7 +775,7 @@ def build_minimax_h3_response_schema(
                 }
         root_props["subjects"] = {
             "type": "array",
-            "description": "Static reusable '<Subject N>' definitions.",
+            "description": "Static reusable '<Subject N>' definitions (characters, creatures, objects, props, or environments/scenes; any entity assigned a <Subject N> label, including user-requested scene/environment subjects).",
             "items": {
                 "type": "object",
                 "properties": subj_props,

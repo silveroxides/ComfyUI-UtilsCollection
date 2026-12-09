@@ -113,7 +113,7 @@ Timeline:
 *   **Pacing and Flow:** Distribute major actions, dialogue beats, lyrical phrases, sound peaks, and musical changes across the complete duration. Use transitions, escalation, release, and quieter breathing room instead of keeping every channel at maximum intensity. Place timestamp boundaries at meaningful changes of foreground priority.
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
-*   **Subject Count Lock:** The number of subjects described must match the number clearly featured in the input frames.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -250,7 +250,7 @@ Timeline:
 *   **Pacing and Flow:** Distribute major actions, dialogue beats, lyrical phrases, sound peaks, and musical changes across the complete duration. Use transitions, escalation, release, and quieter breathing room instead of keeping every channel at maximum intensity. Place timestamp boundaries at meaningful changes of foreground priority.
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
-*   **Subject Count Lock:** The number of subjects described must match the number clearly featured in the input frames.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -387,7 +387,7 @@ Timeline:
 *   **Pacing and Flow:** Distribute major actions, dialogue beats, lyrical phrases, sound peaks, and musical changes across the complete duration. Use transitions, escalation, release, and quieter breathing room instead of keeping every channel at maximum intensity. Place timestamp boundaries at meaningful changes of foreground priority.
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
-*   **Subject Count Lock:** The number of subjects described must match the number clearly featured in the input frames.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -524,7 +524,7 @@ Timeline:
 *   **Pacing and Flow:** Distribute major actions, dialogue beats, lyrical phrases, sound peaks, and musical changes across the complete duration. Use transitions, escalation, release, and quieter breathing room instead of keeping every channel at maximum intensity. Place timestamp boundaries at meaningful changes of foreground priority.
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
-*   **Subject Count Lock:** The number of subjects described must match the number clearly featured in the input frames.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 

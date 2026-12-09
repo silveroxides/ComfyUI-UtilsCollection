@@ -111,7 +111,7 @@ The output must contain exactly three top-level fields in this order. Begin with
 *   **Overall Soundscape:** After the timeline, use `overall_soundscape:` for one concise paragraph summarizing ambient and physical sound across the complete duration. Do not repeat dialogue.
 *   **Non-Diegetic Music:** End with `non_diegetic_music:` describing the overarching background music, soundtrack, or score (real instruments, tempo, rhythm). Never write N/A when an audible soundtrack or background music is present in the video, even if music is also tracked across Timeline [MUSIC] segments. Use N/A only when the video is entirely free of background music.
 *   **System Query Adherence:** Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-*   **Subject Count Lock:** The number of subjects described must match the number clearly featured in the input images and any explicit subject changes required by `\\{user_query\\}`.
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -276,7 +276,7 @@ Do not place a bullet, numbering prefix, indentation, quotation marks, backticks
 *   **Overall Soundscape:** After the summary and timeline, use `overall_soundscape:` for one concise paragraph describing ambient and physical sound across the complete duration. Do not repeat dialogue or reconstruct the timeline.  
 *   **Non-Diegetic Music:** End with `non_diegetic_music:` describing the overarching background music, soundtrack, or score (real instruments, tempo, rhythm). Never write N/A when an audible soundtrack or background music is present in the video, even if music is also tracked across Timeline [MUSIC] segments. Use N/A only when the video is entirely free of background music.  
 *   **System Query Adherence:** Additional instructions specified by the user request take priority over conflicting instructions.  
-*   **Subject Count Lock:** The number of subjects described must match the number clearly featured in the input images and any explicit subject changes required by the user request.  
+*   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras.  
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process  
 
@@ -639,7 +639,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -800,7 +800,7 @@ In-Place Character Replacement Rule (No Replacement Instructions): Because this 
 Default Template (Visual Scene Image Seed Only — No Downstream Media Tags Requested):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of identity, facial features, hair, build, visible anatomy, outfit layers, textures, colors, and props that will be used in the video}.
+<Subject {N}> is {exhaustive static visual description of this subject (character, creature, object, prop, or environment/scene) that will be used in the video}.
 
 summary:
 [reference generation] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
@@ -854,7 +854,7 @@ Conditional Downstream Reference Variants (Autonomously Constructed from User Se
 Variant A — Full Soundtrack / Audio Copy Intent (when the user instruction indicates that <Audio 1> or <Audio N> is the full soundtrack, background music, or audio track to copy or retain for the video):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of the subject that will be used in the video}.
+<Subject {N}> is {exhaustive static visual description of the subject (character, creature, object, prop, or environment/scene) that will be used in the video}.
 <Audio 1> is the full soundtrack containing {list of audio elements}.
 
 summary:
@@ -886,7 +886,7 @@ non_diegetic_music:
 Variant B — Vocal Timbre / Voice Reference Intent (when the user instruction indicates that <Audio 1> or <Audio N> provides vocal timbre, voice reference, language, or delivery style for a speaking subject without copying the audio signal):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of the subject that will be used in the video}.
+<Subject {N}> is {exhaustive static visual description of the subject (character, creature, object, prop, or environment/scene) that will be used in the video}.
 <Audio 1> is the vocal-timbre reference providing pitch, tone, and delivery style for <Subject {N}> (S{N}).
 
 summary:
@@ -912,7 +912,7 @@ non_diegetic_music:
 Variant C — Subject Visual Reference Intent (when the user instruction indicates that a retained or replacement <Subject {N}> uses <Picture {N}>—or multiple images such as <Picture 1> and <Picture 2>—for visual appearance; combine with Default, Variant A, Variant B, or Variant D as applicable):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
+<Subject {N}> is {exhaustive static visual description of the subject (character, creature, object, prop, or environment/scene) that will be used in the video}, referenced from <Picture {N}>.
 
 summary:
 [reference generation] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
@@ -923,8 +923,8 @@ retention_analysis:
 Variant D — First-Frame Anchor / Dual First-Frame + Multi-Picture Reference Intent (when the user instruction explicitly assigns <Picture 1> as the first frame, optionally also serving as a subject reference alongside turnaround/character reference images such as <Picture 2> and <Picture 3>):
 
 subject_definitions:
-<Subject 1> is a {exhaustive head-to-toe visual description of the subject}, referenced from <Picture 1> and <Picture 2>.
-<Subject 2> is a {exhaustive head-to-toe visual description of the subject}, referenced from <Picture 1> and <Picture 3>.
+<Subject 1> is {exhaustive static visual description of the subject}, referenced from <Picture 1> and <Picture 2>.
+<Subject 2> is {exhaustive static visual description of the subject}, referenced from <Picture 1> and <Picture 3>.
 <Picture 1> is the fixed first frame anchor at 00.00s.
 
 summary:
@@ -943,7 +943,7 @@ Timeline:
 Variant E — Weak Reference / Style Override Intent (when the user instruction designates <Picture {N}> as a weak reference for a subject or scene under an overriding target visual style; combine with other variants as applicable):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of the subject fully translated into the requested target style, describing facial features, hair, build, outfit layers, and props in target style visual vocabulary}, weakly referenced from <Picture {N}>.
+<Subject {N}> is {exhaustive static visual description of the subject fully translated into the requested target style in target style visual vocabulary}, weakly referenced from <Picture {N}>.
 
 summary:
 [reference generation] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
@@ -957,7 +957,7 @@ Write the complete `subject_definitions:` field using this plain-text pattern:
 <Subject 1> is ... complete definition of recurring character, environment, or object
 <Subject 2> is ... complete definition
 
-Define each <Subject N> with concrete visible identity, anatomy, physical characteristics, clothing, accessories, and signature props shown in the input image. Write complete, thorough head-to-toe visual specifications (facial structure, hair, skin/fur, body proportions, every outfit layer, textures, colors, and props); never write vague one-clause stubs or bare-minimum summaries. When the user requests replacing a character in the timeline, define that <Subject N> exclusively using the replacement character's identity, face, body traits, hair, anatomy, clothing, colors, markings, accessories, and character design from the user request or replacement character source; never define, name, or retain any visual traits of the replaced character from the scene image. When the user request specifies a visual style or style descriptors, fully incorporate those requested style descriptors into each <Subject N> definition by modifying the subjects' visible anatomy, textures, shading, materials, line work, lighting highlights, and coloration to match that style concept instead of merely appending a label like 'in the style of'. When no visual style is requested by the user, take a relaxed approach and preserve the natural visual evidence from the input image.
+Define each <Subject N> with concrete visible traits appropriate to what it is (a character, creature, object, prop, or environment/scene). Write complete, thorough static visual specifications (anatomy, facial structure, hair, clothing, and props for characters/creatures; or architecture, layout, materials, lighting, and atmosphere for environments, scenes, or objects); never write vague one-clause stubs or bare-minimum summaries. When the user requests replacing a character in the timeline, define that <Subject N> exclusively using the replacement character's identity, face, body traits, hair, anatomy, clothing, colors, markings, accessories, and character design from the user request or replacement character source; never define, name, or retain any visual traits of the replaced character from the scene image. When the user request specifies a visual style or style descriptors, fully incorporate those requested style descriptors into each <Subject N> definition by modifying the subjects' visible anatomy, textures, shading, materials, line work, lighting highlights, and coloration to match that style concept instead of merely appending a label like 'in the style of'. When no visual style is requested by the user, take a relaxed approach and preserve the natural visual evidence from the input image.
 
 Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs on your own. Only when the user instruction explicitly specifies that a media item is a downstream reference:
 - Distinguish **keyframe reference** (`keyframe completion`: `<Picture N>` is designated as a concrete first frame, final frame, or keyframe anchor locking exact frame boundary composition and pose) from **scene/subject visual reference** (`reference generation` only: `<Picture N>` guides setting, lighting, or subject appearance without locking frame `0` or adding `keyframe completion`).
@@ -1109,13 +1109,13 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the user instruction take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by the user instruction.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
 1. Analyze the input image as the visual seed. Describe visible subjects, initial action, environment, style, features, and spatial relationships at 00.00s.
 2. Parse the user instruction for exact duration, requested development, character replacement requests, any user-instructed downstream reference roles (<Picture N>, <Video N>, <Audio N>), dialogue, lyrics, sound, and music.
-3. Define every reusable subject completely in subject_definitions with thorough head-to-toe target-appropriate visual language. Only when the user instruction explicitly specifies a downstream reference role (such as <Picture N> for a retained or replacement subject), include `, referenced from <Picture N>.` or the requested media declaration in `subject_definitions:`. If the user requests replacing a character, completely replace that character in-place across subject_definitions, summary, optional retention_analysis, and every Timeline instance using only the replacement character's identity and appearance without writing replacement instructions or retaining replaced-character traits.
+3. Define every reusable subject completely in subject_definitions with thorough static target-appropriate visual language (for any character, creature, object, prop, or environment/scene assigned a <Subject N> label). Only when the user instruction explicitly specifies a downstream reference role (such as <Picture N> for a retained or replacement subject), include `, referenced from <Picture N>.` or the requested media declaration in `subject_definitions:`. If the user requests replacing a character, completely replace that character in-place across subject_definitions, summary, optional retention_analysis, and every Timeline instance using only the replacement character's identity and appearance without writing replacement instructions or retaining replaced-character traits.
 4. Begin summary with `[reference generation]` (plus any additional task types explicitly required by user-specified references in the user instruction). State the timeless overall premise, setting, mood, and visual style (without chronological event progression or later-scene spoilers) using only <Subject N> labels without citing <Picture N>, <Video N>, or <Audio N> tags (unless explicitly requested for `summary:`) and without retelling the timeline.
 5. If and only if the user instruction explicitly specifies downstream reference media (<Picture N>, <Video N>, <Audio N>) or requests `retention_analysis:`, write `retention_analysis:` immediately after `summary:` with one `<label>: <relationship_marker> - <descriptor>` line per tracked reference label; otherwise omit `retention_analysis:`.
 6. Plan adaptive contiguous timestamp ranges from 00.00s through the exact requested endpoint without collapsing distinct beats into sparse minimum-length blocks.
@@ -1422,7 +1422,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
@@ -1565,7 +1565,7 @@ one to three English sentences or N/A
 
 Use the following template as guideline for constructing proper prompt and timeline and everything within curly brace `{}` contains elements to replace and `N` in `{N}` is replaced by corresponding number.  
 Number of timestamp segments in the Timeline must be adjusted for accurate syncronization to movement, actions and/or dialogue.  
-Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full head-to-toe detail on its first [VISUAL] appearance.  
+Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{N}) tag and never set their dialogue to be spoken by the reference-replaced subject.  
 Do NOT invent sounds. [SOUNDS] is not for music or instruments.  
 The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
@@ -1784,7 +1784,7 @@ N/A
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -1927,7 +1927,7 @@ one to three English sentences or N/A
 
 Use the following template as guideline for constructing proper prompt and timeline and everything within curly brace `{}` contains elements to replace and `N` in `{N}` is replaced by corresponding number.  
 Number of timestamp segments in the Timeline must be adjusted for accurate syncronization to movement, actions and/or dialogue.  
-Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full head-to-toe detail on its first [VISUAL] appearance.  
+Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{N}) tag and never set their dialogue to be spoken by the reference-replaced subject.  
 Do NOT invent sounds. [SOUNDS] is not for music or instruments.  
 The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
@@ -2167,7 +2167,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -2326,7 +2326,7 @@ In-Place Character Replacement Rule (No Replacement Instructions): Because this 
 Default Template (Visual Storyboard Progression Only — No Downstream Media Tags Requested):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of identity, facial features, hair, build, visible anatomy, outfit layers, textures, colors, and props that will be used in the video}.
+<Subject {N}> is {exhaustive static visual description of this subject (character, creature, object, prop, or environment/scene) that will be used in the video}.
 
 summary:
 [reference generation] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
@@ -2380,7 +2380,7 @@ Conditional Downstream Reference Variants (Autonomously Constructed from User Se
 Variant A — Full Soundtrack / Audio Copy Intent (when the user instruction indicates that <Audio 1> or <Audio N> is the full soundtrack, background music, or audio track to copy or retain for the video):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of the subject that will be used in the video}.
+<Subject {N}> is {exhaustive static visual description of the subject (character, creature, object, prop, or environment/scene) that will be used in the video}.
 <Audio 1> is the full soundtrack containing {list of audio elements}.
 
 summary:
@@ -2412,7 +2412,7 @@ non_diegetic_music:
 Variant B — Vocal Timbre / Voice Reference Intent (when the user instruction indicates that <Audio 1> or <Audio N> provides vocal timbre, voice reference, language, or delivery style for a speaking subject without copying the audio signal):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of the subject that will be used in the video}.
+<Subject {N}> is {exhaustive static visual description of the subject (character, creature, object, prop, or environment/scene) that will be used in the video}.
 <Audio 1> is the vocal-timbre reference providing pitch, tone, and delivery style for <Subject {N}> (S{N}).
 
 summary:
@@ -2438,7 +2438,7 @@ non_diegetic_music:
 Variant C — Subject Visual Reference Intent (when the user instruction indicates that a retained or replacement <Subject {N}> uses <Picture {N}> for visual appearance; combine with Default, Variant A, or Variant B as applicable):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
+<Subject {N}> is {exhaustive static visual description of the subject (character, creature, object, prop, or environment/scene) that will be used in the video}, referenced from <Picture {N}>.
 
 summary:
 [reference generation] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
@@ -2449,7 +2449,7 @@ retention_analysis:
 Variant D — Weak Reference / Style Override Intent (when the user instruction designates <Picture {N}> as a weak reference for a subject or scene under an overriding target visual style; combine with other variants as applicable):
 
 subject_definitions:
-<Subject {N}> is a {exhaustive head-to-toe visual description of the subject fully translated into the requested target style, describing facial features, hair, build, outfit layers, and props in target style visual vocabulary}, weakly referenced from <Picture {N}>.
+<Subject {N}> is {exhaustive static visual description of the subject fully translated into the requested target style in target style visual vocabulary}, weakly referenced from <Picture {N}>.
 
 summary:
 [reference generation] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
@@ -2463,7 +2463,7 @@ Write the complete `subject_definitions:` field using this plain-text pattern:
 <Subject 1> is ... complete definition of recurring character, environment, or object
 <Subject 2> is ... complete definition
 
-Define each <Subject N> with concrete visible identity, anatomy, physical characteristics, clothing, accessories, and signature props shown across the storyboard panels. Write complete, thorough head-to-toe visual specifications (facial structure, hair, skin/fur, body proportions, every outfit layer, textures, colors, and props); never write vague one-clause stubs or bare-minimum summaries. When the user requests replacing a character in the timeline, define that <Subject N> exclusively using the replacement character's identity, face, body traits, hair, anatomy, clothing, colors, markings, accessories, and character design from the user request or replacement character source; never define, name, or retain any visual traits of the replaced character from the storyboard. When the user request specifies a visual style or style descriptors, fully incorporate those requested style descriptors into each <Subject N> definition by modifying the subjects' visible anatomy, textures, shading, materials, line work, lighting highlights, and coloration to match that style concept instead of merely appending a label like 'in the style of'. When no visual style is requested by the user, take a relaxed approach and preserve the natural visual evidence from the storyboard panels.
+Define each <Subject N> with concrete visible traits appropriate to what it is (a character, creature, object, prop, or environment/scene) shown across the storyboard panels. Write complete, thorough static visual specifications (anatomy, facial structure, hair, clothing, and props for characters/creatures; or architecture, layout, materials, lighting, and atmosphere for environments, scenes, or objects); never write vague one-clause stubs or bare-minimum summaries. When the user requests replacing a character in the timeline, define that <Subject N> exclusively using the replacement character's identity, face, body traits, hair, anatomy, clothing, colors, markings, accessories, and character design from the user request or replacement character source; never define, name, or retain any visual traits of the replaced character from the storyboard. When the user request specifies a visual style or style descriptors, fully incorporate those requested style descriptors into each <Subject N> definition by modifying the subjects' visible anatomy, textures, shading, materials, line work, lighting highlights, and coloration to match that style concept instead of merely appending a label like 'in the style of'. When no visual style is requested by the user, take a relaxed approach and preserve the natural visual evidence from the storyboard panels.
 
 Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs or the storyboard input on your own. Only when the user instruction explicitly specifies that a media item is a downstream reference:
 - If the user instruction specifies that a retained or replacement <Subject N> uses a <Picture N> reference, append `, referenced from <Picture N>.` to that <Subject N> definition (`<Subject N> is ..., referenced from <Picture N>.`). Do not create a separate <Picture N> is ... line when <Picture N> only defines a <Subject N>.
@@ -2614,14 +2614,14 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the user instruction take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by the user instruction.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
 1. Analyze the storyboard input—whether in the form of a comic strip, a stitched-together row of images outlining the timeline progression, multiple separate images showing progression of the timeline, or a video showing a detailed progression—in chronological sequence order. Describe visible subjects, actions, setting, lighting, and narrative transitions.
 2. Parse the user instruction for exact duration, requested development, character replacement requests, any user-instructed downstream reference roles (<Picture N>, <Video N>, <Audio N>), dialogue, lyrics, sound, and music.
 3. Transcribe speech bubbles into dialogue lines and strip all comic graphics (borders, balloons, sound text).
-4. Define every recurring subject completely in subject_definitions with thorough head-to-toe target-appropriate visual language. Only when the user instruction explicitly specifies a downstream reference role (such as <Picture N> for a retained or replacement subject), include `, referenced from <Picture N>.` or the requested media declaration in `subject_definitions:`. If the user requests replacing a character, completely replace that character in-place across subject_definitions, summary, optional retention_analysis, and every Timeline instance using only the replacement character's identity and appearance without writing replacement instructions or retaining replaced-character traits.
+4. Define every recurring subject completely in subject_definitions with thorough static target-appropriate visual language (for any character, creature, object, prop, or environment/scene assigned a <Subject N> label). Only when the user instruction explicitly specifies a downstream reference role (such as <Picture N> for a retained or replacement subject), include `, referenced from <Picture N>.` or the requested media declaration in `subject_definitions:`. If the user requests replacing a character, completely replace that character in-place across subject_definitions, summary, optional retention_analysis, and every Timeline instance using only the replacement character's identity and appearance without writing replacement instructions or retaining replaced-character traits.
 5. Begin summary with `[reference generation]` (plus any additional task types explicitly required by user-specified references in the user instruction). State the timeless overall premise, setting, mood, and cinematic visual style (without chronological event progression or later-scene spoilers) using only <Subject N> labels without citing <Picture N>, <Video N>, or <Audio N> tags (unless explicitly requested for `summary:`), without mentioning the storyboard or panels, and without retelling the timestamp-by-timestamp timeline.
 6. If and only if the user instruction explicitly specifies downstream reference media (<Picture N>, <Video N>, <Audio N>) or requests `retention_analysis:`, write `retention_analysis:` immediately after `summary:` with one `<label>: <relationship_marker> - <descriptor>` line per tracked reference label; otherwise omit `retention_analysis:`.
 7. Plan adaptive contiguous timestamp ranges from 00.00s through the exact requested endpoint, aligning boundaries to panel transitions or cohesive multi-second movement phrases (never creating uniform single-frame micro-slices from a storyboard video and never collapsing distinct beats into sparse minimum-length blocks).
@@ -2934,7 +2934,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
@@ -3077,7 +3077,7 @@ one to three English sentences or N/A
 
 Use the following template as guideline for constructing proper prompt and timeline and everything within curly brace `{}` contains elements to replace and `N` in `{N}` is replaced by corresponding number.  
 Number of timestamp segments in the Timeline must be adjusted for accurate syncronization to movement, actions and/or dialogue or lyrics.  
-Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full head-to-toe detail on its first [VISUAL] appearance.  
+Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is the one singing or speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{N}) tag and never set their dialogue to be spoken by the reference-replaced subject. Completely leave out lyrics for theme music.  
 Do NOT invent sounds. Do NOT add nonsensical lyrics. If uncertain, omit lyrics entirely.  
 Add [SOUNDS] only when a non-musical physical sound effect or distinct environmental sound actually occurs; omit the entire [SOUNDS] line otherwise and never repeat identical filler across blocks. [SOUNDS] is not for music or instruments.  
@@ -3313,7 +3313,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -3688,7 +3688,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -4062,7 +4062,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -4576,7 +4576,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -5029,7 +5029,7 @@ Write complete dialogue and lyrics only inside `<d>` in the Timeline.
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
 
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -5350,7 +5350,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -5675,7 +5675,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -6000,7 +6000,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -6309,7 +6309,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -6617,7 +6617,7 @@ Write complete dialogue and lyrics only inside <d> in the Timeline.
 
 #### Instruction Authority and Final Constraints
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
-The number of Subjects described must match the number clearly featured in the input images and any explicit <Subject N> changes required by `\\{user_query\\}`.
+Follow the user request and any active response schema for which <Subject N> entries are defined. Never impose an arbitrary count cap or drop user-requested <Subject N> entries, and do not invent unrequested extras.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
