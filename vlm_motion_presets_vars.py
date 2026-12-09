@@ -512,6 +512,8 @@ State the completed target video, its main final Subjects, its anchor progressio
 
 #### retention_analysis
 
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+
 Write one concise line for every separately tracked label:
 `<Picture 1>: fully_preserved - first frame anchor at 00.00s`
 When <Picture 2> is present:
@@ -959,7 +961,7 @@ Write the complete `subject_definitions:` field using this plain-text pattern:
 
 Define each <Subject N> with concrete visible traits appropriate to what it is (a character, creature, object, prop, or environment/scene). Write complete, thorough static visual specifications (anatomy, facial structure, hair, clothing, and props for characters/creatures; or architecture, layout, materials, lighting, and atmosphere for environments, scenes, or objects); never write vague one-clause stubs or bare-minimum summaries. When the user requests replacing a character in the timeline, define that <Subject N> exclusively using the replacement character's identity, face, body traits, hair, anatomy, clothing, colors, markings, accessories, and character design from the user request or replacement character source; never define, name, or retain any visual traits of the replaced character from the scene image. When the user request specifies a visual style or style descriptors, fully incorporate those requested style descriptors into each <Subject N> definition by modifying the subjects' visible anatomy, textures, shading, materials, line work, lighting highlights, and coloration to match that style concept instead of merely appending a label like 'in the style of'. When no visual style is requested by the user, take a relaxed approach and preserve the natural visual evidence from the input image.
 
-Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs on your own. Only when the user instruction explicitly specifies that a media item is a downstream reference:
+Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs on your own. Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere they appear; never write bare Picture N, Video N, or Audio N. Only when the user instruction explicitly specifies that a media item is a downstream reference:
 - Distinguish **keyframe reference** (`keyframe completion`: `<Picture N>` is designated as a concrete first frame, final frame, or keyframe anchor locking exact frame boundary composition and pose) from **scene/subject visual reference** (`reference generation` only: `<Picture N>` guides setting, lighting, or subject appearance without locking frame `0` or adding `keyframe completion`).
 - If the user instruction specifies that a retained or replacement <Subject N> uses one or more <Picture N> references, append `, referenced from <Picture N>.` (or `, referenced from <Picture A> and <Picture B>.` when multiple images supply that subject's visual reference) to that <Subject N> definition (`<Subject N> is ..., referenced from <Picture N>.`). When a <Picture N> only defines <Subject N> (or serves purely as a non-keyframe scene reference) and has no standalone frame-anchor role, do not create a separate `<Picture N> is ...` line unless the user explicitly assigns it a standalone scene-reference entry.
 - Whenever the user instruction explicitly assigns a concrete frame-anchor role to <Picture N> (such as a fixed first-frame or final-frame anchor, even if <Picture N> also serves as a visual reference for one or more <Subject N> entries), <Video N> (whole-video reference role), or <Audio N> (copied or referenced audio role; bind to <Subject N> (Sx) when the user instruction maps <Audio N> to a speaker), add the corresponding `<Picture N> is ...`, `<Video N> is ...`, or `<Audio N> is ...` declaration line in addition to any subject references.
@@ -973,6 +975,8 @@ Write one thorough English paragraph of multiple full sentences; never collapse 
 State the completed target video's timeless overall premise, main final Subjects, setting, mood, and governing visual style, medium, era, and <Subject N> presentation without describing chronological progression of events or spoiling later-scene developments. Keep <Picture N>, <Video N>, and <Audio N> provenance in `subject_definitions:` and `retention_analysis:`; do not cite <Picture N>, <Video N>, or <Audio N> tags in `summary:` unless the user instruction explicitly asks to include media tags in `summary:`. Use only <Subject N> labels defined in `subject_definitions:`. Do not retell the timestamp-by-timestamp timeline or create a second chronological progression.
 
 #### retention_analysis (Conditional on User Instruction)
+
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
 
 Omit `retention_analysis:` entirely unless the user instruction explicitly specifies downstream reference media (<Picture N>, <Video N>, <Audio N>)—such as a <Picture N> reference for a retained or replacement subject—or explicitly requests `retention_analysis:`. Never emit `retention_analysis:` merely because an image or video was supplied to the VLM.
 
@@ -1671,6 +1675,8 @@ Describe only the completed final Subjects, action, setting, and governing visua
 
 #### retention_analysis
 
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
 `<Subject 1>: attribute_transfer - full visual identity, appearance, and styling transferred onto the motion definition of <Video 1>`  
@@ -2043,6 +2049,8 @@ Open with: `The target video is an edited version of <Video 1> where the on-scre
 Describe only the completed final Subjects, action, setting, and governing visual style. Use only labels already defined in subject_definitions; never introduce new labels. Do not retell the timeline or create a second chronological progression.
 
 #### retention_analysis
+
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -2465,7 +2473,7 @@ Write the complete `subject_definitions:` field using this plain-text pattern:
 
 Define each <Subject N> with concrete visible traits appropriate to what it is (a character, creature, object, prop, or environment/scene) shown across the storyboard panels. Write complete, thorough static visual specifications (anatomy, facial structure, hair, clothing, and props for characters/creatures; or architecture, layout, materials, lighting, and atmosphere for environments, scenes, or objects); never write vague one-clause stubs or bare-minimum summaries. When the user requests replacing a character in the timeline, define that <Subject N> exclusively using the replacement character's identity, face, body traits, hair, anatomy, clothing, colors, markings, accessories, and character design from the user request or replacement character source; never define, name, or retain any visual traits of the replaced character from the storyboard. When the user request specifies a visual style or style descriptors, fully incorporate those requested style descriptors into each <Subject N> definition by modifying the subjects' visible anatomy, textures, shading, materials, line work, lighting highlights, and coloration to match that style concept instead of merely appending a label like 'in the style of'. When no visual style is requested by the user, take a relaxed approach and preserve the natural visual evidence from the storyboard panels.
 
-Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs or the storyboard input on your own. Only when the user instruction explicitly specifies that a media item is a downstream reference:
+Conditional User-Specified Reference Declarations: Never assign <Picture N>, <Video N>, or <Audio N> labels from arbitrary media inputs or the storyboard input on your own. Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere they appear; never write bare Picture N, Video N, or Audio N. Only when the user instruction explicitly specifies that a media item is a downstream reference:
 - If the user instruction specifies that a retained or replacement <Subject N> uses a <Picture N> reference, append `, referenced from <Picture N>.` to that <Subject N> definition (`<Subject N> is ..., referenced from <Picture N>.`). Do not create a separate <Picture N> is ... line when <Picture N> only defines a <Subject N>.
 - If the user instruction explicitly assigns a standalone role to <Picture N> (such as a concrete keyframe or frame anchor), <Video N> (whole-video reference role), or <Audio N> (copied or referenced audio role; bind to <Subject N> (Sx) when the user instruction maps <Audio N> to a speaker), add the corresponding <Picture N> is ..., <Video N> is ..., or <Audio N> is ... declaration line.
 
@@ -2478,6 +2486,8 @@ Write one thorough English paragraph of multiple full sentences; never collapse 
 State the completed target video's timeless overall premise, main final Subjects, setting, mood, and governing visual style, medium, era, and <Subject N> presentation without describing chronological progression of events or spoiling later-scene developments. Never mention the storyboard, storyboard sequence, panels, or input media sequence in `summary:`. Keep <Picture N>, <Video N>, and <Audio N> provenance in `subject_definitions:` and `retention_analysis:`; do not cite <Picture N>, <Video N>, or <Audio N> tags in `summary:` unless the user instruction explicitly asks to include media tags in `summary:`. Use only <Subject N> labels defined in `subject_definitions:`. Do not retell the timestamp-by-timestamp timeline or create a second chronological progression.
 
 #### retention_analysis (Conditional on User Instruction)
+
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
 
 Omit `retention_analysis:` entirely unless the user instruction explicitly specifies downstream reference media (<Picture N>, <Video N>, <Audio N>)—such as a <Picture N> reference for a retained or replacement subject—or explicitly requests `retention_analysis:`. Never emit `retention_analysis:` merely because a storyboard image or video was supplied to the VLM.
 
@@ -3195,6 +3205,8 @@ Describe only the completed final Subjects, action, setting, and governing visua
 
 #### retention_analysis
 
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
 `<Subject 1>: attribute_transfer - full visual identity, appearance, and styling transferred onto the motion definition of <Video 1>`  
@@ -3519,6 +3531,8 @@ After the prefix, state the completed target video, its main final Subjects, its
 When direct <Video N> editing applies, begin the paragraph after the prefix with: The target video is an edited version of <Video N>.
 
 #### retention_analysis
+
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -3897,6 +3911,8 @@ After the prefix, state the completed target video, its main final Subjects, its
 When direct <Video N> editing applies, begin the paragraph after the prefix with: The target video is an edited version of <Video N>.
 
 #### retention_analysis
+
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
@@ -4412,6 +4428,8 @@ When direct <Video N> editing applies, begin the paragraph after the prefix with
 
 #### retention_analysis
 
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
 Every retention entry must use `<label>: <relationship_marker> - <relationship descriptor or marker-specific instruction>`. The literal separator is one space, hyphen, one space. The suffix must be nonempty. Never emit a bare `<label>: <relationship_marker>` line.
@@ -4863,6 +4881,8 @@ When direct <Video N> editing applies, begin the paragraph after the prefix with
 
 #### retention_analysis
 
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
 Every retention entry must use `<label>: <relationship_marker> -` `<relationship descriptor or marker-specific instruction>`. The literal separator is one space, hyphen, one space. The suffix must be nonempty. Never emit a bare `<label>: <relationship_marker>` line.
@@ -5230,6 +5250,8 @@ Use only final <Subject N> and applicable <Audio N> labels already defined. Do n
 
 #### retention_analysis
 
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+
 Write one concise line for every separately tracked final <Subject N> and applicable <Video N> and <Audio N> label. Do not emit timestamp-sample <Picture N> identifiers or source-identity bookkeeping.
 
 Every retention entry must use `<label>: <relationship_marker> - <relationship descriptor or marker-specific instruction>`. The literal separator is one space, hyphen, one space. The suffix must be nonempty. Never emit a bare `<label>: <relationship_marker>` line.
@@ -5555,6 +5577,8 @@ After the prefix, describe only the completed target video, final Subjects, acti
 When direct editing applies, begin after the prefix with: The target video is an edited version of <Video 1>.
 
 #### retention_analysis
+
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked Subject, Picture, Video, and <Audio N> label.
 
@@ -5883,6 +5907,8 @@ Never include superseded content, state that one identity replaces another, comp
 
 #### retention_analysis
 
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+
 Write one concise line for every separately tracked label.
 
 Every retention entry must use `<label>: <relationship_marker> - <relationship descriptor or marker-specific instruction>`. The literal separator is one space, hyphen, one space. The suffix must be nonempty. Never emit a bare `<label>: <relationship_marker>` line.
@@ -6199,6 +6225,8 @@ After the prefix, describe only completed final Subjects, action, setting, and g
 
 #### retention_analysis
 
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
+
 Write one concise line for every separately tracked label.
 
 Every retention entry must use `<label>: <relationship_marker> - <relationship descriptor or marker-specific instruction>`. The literal separator is one space, hyphen, one space. The suffix must be nonempty. Never emit a bare `<label>: <relationship_marker>` line.
@@ -6504,6 +6532,8 @@ Any full Subject, object, or visual transfer onto an actual <Video N> activates 
 After the prefix, describe only completed final Subjects, action, setting, and governing style, medium, era, and <Subject N> presentation. Never mention superseded content, replacement mechanics, or a <Video N> label. Do not duplicate the Timeline.
 
 #### retention_analysis
+
+Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere in the output; never write bare Picture N, Video N, or Audio N.
 
 Write one concise line for every separately tracked Subject, Picture, Video, and <Audio N> label.
 

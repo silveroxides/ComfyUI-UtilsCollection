@@ -30,6 +30,7 @@ _H3_BAD_SUBJECT_SUFFIX_RE = re.compile(r"<Subject\s+\d+>(?:'s|\u2019s|[a-zA-Z]|-
 _H3_PRONOUN_EXT_RE = re.compile(r"\b(?:he|she|him|her|his|their|theirs|they|them|both|the\s+subjects|the\s+couple|the\s+pair)\b", re.IGNORECASE)
 _H3_PRONOUN_COMPACT_RE = re.compile(r"\b(?:he|she|him|her|his|their|they|them|both|the\s+subjects|the\s+couple)\b", re.IGNORECASE)
 _H3_BARE_SUBJECT_RE = re.compile(r"(?<!<)\bSubject\s+\d+\b|\bthe\s+subjects?\b", re.IGNORECASE)
+_H3_BARE_MEDIA_TAG_RE = re.compile(r"(?<!<)\b(Picture|Video|Audio)\s+([1-9][0-9]*)\b(?!>)")
 _H3_STORYBOARD_LEAK_RE = re.compile(r"\b(?:storyboard(?:\s+sequence|\s+video)?|comic\s+strip|manga\s+page|stitched\s+images?|progression\s+images?|speech\s+bubbles?|speech\s+balloons?|panel\s+borders?|gutters?|halftone|panel\s+\d+)\b", re.IGNORECASE)
 _H3_VAGUE_VIDEO_RE = re.compile(r"\b(?:source\s+video|guide\s+video|original\s+video|reference\s+video|pre-existing\s+video|story\s+guide|input\s+video|the\s+guide|in\s+the\s+guide|from\s+the\s+guide|shown\s+in\s+the\s+guide|mimicking)\b", re.IGNORECASE)
 _H3_FIRST_INT_RE = re.compile(r"\d+")
@@ -918,7 +919,7 @@ def build_minimax_h3_response_schema(
                     },
                     "descriptor": {
                         "type": "string",
-                        "description": "Concise nonempty operational summary of retained, transferred, copied, or referenced traits. For <Video N> edits/continuations, state that the environment, lighting, and atmosphere persist across the full target duration (not only until the input video ends); for <Subject N> from <Picture N>, note subject appearance/wardrobe transfer only without importing <Picture N>'s background."
+                        "description": "Concise nonempty operational summary of retained, transferred, copied, or referenced traits (always cite media tags with angle brackets like <Picture N>, <Video N>, <Audio N>, never bare 'Picture N'). For <Video N> edits/continuations, state that the environment, lighting, and atmosphere persist across the full target duration (not only until the input video ends); for <Subject N> from <Picture N>, note subject appearance/wardrobe transfer only without importing <Picture N>'s background."
                     },
                 },
                 "required": ["target_type", "target_id", "marker", "descriptor"],
@@ -1161,6 +1162,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     mapping_lines = [
         "## Final JSON Field Mapping & Active Preset Guardrails",
         "- Plain-text section instructions in the preset or query presets map strictly to these exact JSON keys and enums:",
+        "- Always wrap media identifiers in literal angle brackets (<Picture N>, <Video N>, <Audio N>) everywhere they appear; never write bare Picture N, Video N, or Audio N.",
     ]
     if "subjects" in active_keys:
         subj_props = props["subjects"]["items"]["properties"]
@@ -1414,9 +1416,17 @@ def _lowercase_leading_article(text: str) -> str:
     return _H3_LEADING_ARTICLE_RE.sub(lambda m: (m.group(1) or m.group(3)).lower() + (m.group(2) or m.group(4)), text, count=1)
 
 
+_TRAILING_PROVENANCE_RE = re.compile(
+    r"(?:,\s*|\s+)(?:weakly\s+)?referenced\s+from\s+(?:<?(?:Picture|Video)\s+\d+>?(?:\s*(?:,|and)\s*<?(?:Picture|Video)\s+\d+>?)*)\s*\.?$",
+    re.IGNORECASE,
+)
+
+
 def _format_subject_line(subj_id: int, description: str, def_syntax: str, provenance_mode: str | None = None, provenance_pictures: list[int] | None = None, raw_provenance: str = "", provenance_videos: list[int] | None = None) -> str:
     tag = f"<Subject {subj_id}>"
     desc = re.sub(r"^<Subject\s+\d+>\s*:?\s*", "", description.strip(), flags=re.IGNORECASE).strip()
+    if provenance_mode != "none" and (provenance_pictures or provenance_videos):
+        desc = _TRAILING_PROVENANCE_RE.sub("", desc).rstrip(" ,.")
     missing_pics = [int(p) for p in (provenance_pictures or []) if int(p) >= 1 and f"<Picture {int(p)}>" not in desc]
     missing_vids = [int(v) for v in (provenance_videos or []) if int(v) >= 1 and f"<Video {int(v)}>" not in desc]
     prov_phrase = ""
@@ -1456,6 +1466,30 @@ def _format_standalone_media_line(media_type: str, media_id: int, declaration: s
     if decl.lower().startswith(("is ", "are ", "provides ", "serves ", "supplies ")):
         return f"{tag} {decl}"
     return f"{tag} is {_lowercase_leading_article(decl)}" if decl else f"{tag}:"
+
+
+def _normalize_bare_h3_media_tags(text: str, config: dict[str, Any] | None = None) -> str:
+    """Wrap bare Picture N / Video N / Audio N mentions in <...> when that media kind is active."""
+    if not text:
+        return text
+    limits = None
+    if isinstance(config, dict):
+        limits = {
+            "Picture": config.get("max_pictures"),
+            "Video": config.get("max_videos"),
+            "Audio": config.get("max_audios"),
+        }
+
+    def _replace(match: re.Match[str]) -> str:
+        kind = match.group(1)
+        idx = int(match.group(2))
+        if limits is not None:
+            cap = limits.get(kind)
+            if cap is not None and (cap <= 0 or idx > int(cap)):
+                return match.group(0)
+        return f"<{kind} {idx}>"
+
+    return _H3_BARE_MEDIA_TAG_RE.sub(_replace, text)
 
 
 def _strip_invalid_h3_tags_from_text(text: str, invalid_tags: set[str]) -> str:
@@ -1850,7 +1884,7 @@ def compile_h3_json_to_prompt_state(
                         else:
                             target = str(entry.get("media_target") or "").strip()
                             marker = str(entry.get("relationship_marker") or entry.get("marker") or "").strip()
-                        descriptor = str(entry.get("descriptor") or "").strip()
+                        descriptor = _normalize_bare_h3_media_tags(str(entry.get("descriptor") or "").strip(), config)
                         if target and marker:
                             retention_lines.append(f"{target}: {marker} - {descriptor}" if descriptor else f"{target}: {marker}")
 
@@ -2034,6 +2068,21 @@ def compile_h3_json_to_prompt_state(
         if raw_cfg_cuts is not None:
             cut_tol = max(0.0, float(config.get("scene_cut_tolerance", 0.5) if config.get("scene_cut_tolerance") is not None else 0.5))
             scene_cut_warnings, scene_cut_log_summary = _apply_detected_scene_cuts_to_segments(segments, raw_cfg_cuts, cut_tol, precision)
+
+    # Normalize bare Picture N / Video N / Audio N references to canonical <...> tags when active.
+    for entry in definitions:
+        if entry.get("raw"):
+            entry["raw"] = _normalize_bare_h3_media_tags(entry["raw"], config)
+        if entry.get("text"):
+            entry["text"] = _normalize_bare_h3_media_tags(entry["text"], config)
+    retention_lines = [_normalize_bare_h3_media_tags(line, config) for line in retention_lines]
+    summary_caption = _normalize_bare_h3_media_tags(summary_caption, config)
+    overall_soundscape = _normalize_bare_h3_media_tags(overall_soundscape, config)
+    non_diegetic_music = _normalize_bare_h3_media_tags(non_diegetic_music, config)
+    for seg in segments:
+        seg["visual"] = _normalize_bare_h3_media_tags(seg["visual"], config)
+        seg["sounds"]["text"] = _normalize_bare_h3_media_tags(seg["sounds"]["text"], config)
+        seg["music"]["text"] = _normalize_bare_h3_media_tags(seg["music"]["text"], config)
 
     # Tag bound verification (honors flexible None bounds while rejecting <= 0 or > explicit max).
     if config and policy != "ignore":
