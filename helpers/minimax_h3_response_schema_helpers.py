@@ -1470,7 +1470,7 @@ def _format_standalone_media_line(media_type: str, media_id: int, declaration: s
 
 
 def _normalize_bare_h3_media_tags(text: str, config: dict[str, Any] | None = None, defined_subject_ids: set[int] | None = None) -> str:
-    """Wrap bare Subject N / Picture N / Video N / Audio N mentions in <...> when active, and strip em-dashes."""
+    """Wrap bare Subject N / Picture N / Video N / Audio N mentions in <...> only within declared downstream bounds, and normalize em-dashes."""
     if not text:
         return text
     if "\u2014" in text:
@@ -1480,20 +1480,27 @@ def _normalize_bare_h3_media_tags(text: str, config: dict[str, Any] | None = Non
             lambda m: f"<Subject {int(m.group(1))}>" if int(m.group(1)) in defined_subject_ids else m.group(0),
             text,
         )
+    if isinstance(config, dict) and config.get("forbid_all_reference_tags"):
+        return text
     limits = None
     if isinstance(config, dict):
+        raw_pics = config.get("declared_downstream_pictures", config.get("max_pictures"))
+        raw_vids = config.get("declared_downstream_videos", config.get("max_videos"))
+        raw_auds = config.get("declared_downstream_audios", config.get("max_audios"))
         limits = {
-            "Picture": config.get("max_pictures"),
-            "Video": config.get("max_videos"),
-            "Audio": config.get("max_audios"),
+            "Picture": None if raw_pics is None else max(0, int(raw_pics)),
+            "Video": None if raw_vids is None else max(0, int(raw_vids)),
+            "Audio": None if raw_auds is None else max(0, int(raw_auds)),
         }
 
     def _replace(match: re.Match[str]) -> str:
         kind = match.group(1)
         idx = int(match.group(2))
+        if idx < 1:
+            return match.group(0)
         if limits is not None:
             cap = limits.get(kind)
-            if cap is not None and (cap <= 0 or idx > int(cap)):
+            if cap is not None and (cap <= 0 or idx > cap):
                 return match.group(0)
         return f"<{kind} {idx}>"
 
@@ -2092,6 +2099,21 @@ def compile_h3_json_to_prompt_state(
         seg["visual"] = _normalize_bare_h3_media_tags(seg["visual"], config, defined_subject_ids)
         seg["sounds"]["text"] = _normalize_bare_h3_media_tags(seg["sounds"]["text"], config, defined_subject_ids)
         seg["music"]["text"] = _normalize_bare_h3_media_tags(seg["music"]["text"], config, defined_subject_ids)
+        sp_items = seg["speech"] if isinstance(seg["speech"], list) else [seg["speech"]]
+        for sp in sp_items:
+            if isinstance(sp, dict) and sp.get("enabled"):
+                if sp.get("subject"):
+                    sp["subject"] = _normalize_bare_h3_media_tags(sp["subject"], config, defined_subject_ids)
+                if sp.get("delivery"):
+                    sp["delivery"] = _normalize_bare_h3_media_tags(sp["delivery"], config, defined_subject_ids)
+                if sp.get("post_note"):
+                    sp["post_note"] = _normalize_bare_h3_media_tags(sp["post_note"], config, defined_subject_ids)
+                if sp.get("raw"):
+                    d_match = re.match(r"^(.*?)(<d>\[[^\]]*\]\s*.*?</d>)(.*)$", str(sp["raw"]), flags=re.DOTALL)
+                    if d_match:
+                        pre = _normalize_bare_h3_media_tags(d_match.group(1), config, defined_subject_ids)
+                        post = _normalize_bare_h3_media_tags(d_match.group(3), config, defined_subject_ids)
+                        sp["raw"] = f"{pre}{d_match.group(2)}{post}".strip()
 
     # Tag bound verification (honors flexible None bounds while rejecting <= 0 or > explicit max).
     if config and policy != "ignore":

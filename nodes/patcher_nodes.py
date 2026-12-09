@@ -624,6 +624,7 @@ class UC_MiniMaxH3ContextPatcher(io.ComfyNode):
                 io.Boolean.Input("split_conds_to_windows", default=False, optional=True, advanced=True, tooltip="Routes combined regional conditionings (from ConditioningCombine) to matching windows in sequence. Leave disabled (default) to apply the same prompt across every window."),
                 io.Boolean.Input("slice_ref_video", default=True, optional=True, advanced=True, tooltip="Slices full-length reference videos (matching the target clip duration) and their audio per window instead of passing the entire reference clip into every window. Leave enabled (default) for video-to-video and upscaling; disable to keep full reference clips in every window."),
                 io.Boolean.Input("enabled", default=True, optional=True, advanced=True, tooltip="Enables sliding context window patching. Turn off to pass the model through untouched and evaluate the full clip in one pass."),
+                MiniMaxH3ContextConfigType.Input("context_config", optional=True, tooltip="Optional splitting configuration from H3 Timeline Window Splitter. When connected, inherits chunk_frames, chunk_overlap, and prompt-slicing options so model windowing and encoder prompt slicing stay synchronized."),
             ],
             outputs=[
                 io.Model.Output("model", display_name="model", tooltip="MiniMax H3 model configured for sliding context window sampling, ready to connect to downstream patchers, guiders, or samplers."),
@@ -636,31 +637,62 @@ class UC_MiniMaxH3ContextPatcher(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, model, context_length=124, context_overlap=5, fuse_method="pyramid", sequential_steps=0, carry_frames=5, freenoise=True, split_conds_to_windows=False, slice_ref_video=True, enabled=True) -> io.NodeOutput:
+    def execute(cls, model, context_length=124, context_overlap=5, fuse_method="pyramid", sequential_steps=0, carry_frames=5, freenoise=True, split_conds_to_windows=False, slice_ref_video=True, enabled=True, context_config=None) -> io.NodeOutput:
+        eff_enabled = bool(enabled)
+        eff_len = context_length
+        eff_ov = context_overlap
+        eff_rezero = True
+        eff_anchors = True
+        eff_min_seg_ov = 0.25
+        eff_prune = False
+        eff_segments = None
+        eff_tail = None
+        eff_trim = None
+        if isinstance(context_config, dict):
+            eff_enabled = eff_enabled and bool(context_config.get("enabled", True))
+            eff_len = context_config.get("context_length", context_length)
+            eff_ov = context_config.get("context_overlap", context_overlap)
+            eff_rezero = bool(context_config.get("rezero_timestamps", True))
+            eff_anchors = bool(context_config.get("preserve_subject_anchors", True))
+            eff_min_seg_ov = float(context_config.get("min_segment_overlap_seconds", 0.25))
+            eff_prune = bool(context_config.get("prune_summary_prose", False))
+            eff_segments = context_config.get("segment_lengths")
+            eff_tail = context_config.get("tail_frames")
+            eff_trim = context_config.get("trim_trailing_frames")
         patched = patch_minimax_h3_context_windows(
             model=model,
-            context_length=context_length,
-            context_overlap=context_overlap,
+            context_length=eff_len,
+            context_overlap=eff_ov,
             fuse_method=fuse_method,
             freenoise=freenoise,
             split_conds_to_windows=split_conds_to_windows,
             sequential_steps=sequential_steps,
             carry_frames=carry_frames,
             slice_ref_video=slice_ref_video,
-            enabled=enabled,
+            enabled=eff_enabled,
+            segment_lengths=eff_segments,
+            tail_frames=eff_tail,
+            trim_trailing_frames=eff_trim,
         )
-        context_config = build_minimax_h3_context_config(
-            context_length=context_length,
-            context_overlap=context_overlap,
+        out_config = build_minimax_h3_context_config(
+            context_length=eff_len,
+            context_overlap=eff_ov,
             fuse_method=fuse_method,
             freenoise=freenoise,
             split_conds_to_windows=split_conds_to_windows,
             sequential_steps=sequential_steps,
             carry_frames=carry_frames,
             slice_ref_video=slice_ref_video,
-            enabled=enabled,
+            enabled=eff_enabled,
+            rezero_timestamps=eff_rezero,
+            preserve_subject_anchors=eff_anchors,
+            min_segment_overlap_seconds=eff_min_seg_ov,
+            prune_summary_prose=eff_prune,
+            segment_lengths=eff_segments,
+            tail_frames=eff_tail,
+            trim_trailing_frames=eff_trim,
         )
-        return io.NodeOutput(patched, context_config)
+        return io.NodeOutput(patched, out_config)
 
 
 class UC_MiniMaxH3SpatialTilePatcher(io.ComfyNode):

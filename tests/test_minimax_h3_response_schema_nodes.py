@@ -209,13 +209,13 @@ def test_minimax_h3_json_to_prompt_contract():
 
     coord = minimax_h3_vlm_nodes.UC_MiniMaxH3VLMResponseSchemaPresets
 
-    # A. standalone_4: base (relaxed pronouns + em-dash preserved) & storyboard_t2va (optional Audio + storyboard leak check).
+    # A. standalone_4: base (relaxed pronouns + em-dash normalized to comma, bare media prose kept unwrapped) & storyboard_t2va (optional Audio + storyboard leak check).
     _, s4_schema, s4_cfg = coord.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
     s4_doc = {
         "timeline": [{
             "start_seconds": 0.0,
             "end_seconds": 5.0,
-            "visual": "Wide tracking shot — he carries a lantern across dark reeds under moonlight."
+            "visual": "Wide tracking shot — he carries a lantern past Picture 1 across dark reeds under moonlight."
         }],
         "audio_channels": {
             "overall_soundscape": "Night crickets and water ripples.",
@@ -229,7 +229,7 @@ def test_minimax_h3_json_to_prompt_contract():
     assert s4_prompt == text_helpers.compile_h3_base_prompt(s4_state)
     assert s4_prompt.startswith("integrated_multimodal_description:\nTimeline:\n")
     assert "subject_definitions:" not in s4_prompt and "summary:" not in s4_prompt and "retention_analysis:" not in s4_prompt
-    assert "\u2014" in s4_prompt and s4_rep["valid"] is True
+    assert "\u2014" not in s4_prompt and "Wide tracking shot, he carries a lantern past Picture 1" in s4_prompt and "<Picture 1>" not in s4_prompt and s4_rep["valid"] is True
 
     _, sb_schema, sb_cfg = coord.execute("video_timeline_minimax_h3_storyboard_t2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
     sb_doc = {
@@ -804,7 +804,7 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
                        "overall_soundscape:\nWarm tiled kitchen acoustics.\n\n"
                        "non_diegetic_music:\nPlayful acoustic guitar.")
     ctx_cfg = {"enabled": True, "context_length": 124, "context_overlap": 39}
-    win_prompts, win_lengths, win_count, total_frames, preview = splitter.execute(
+    win_prompts, win_lengths, win_count, total_frames, preview, out_ctx_cfg = splitter.execute(
         prompt=detailed_prompt,
         total_length=0,
         context_length=73,
@@ -816,6 +816,9 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     ).args
     assert total_frames == 243  # 10.00s -> 240 -> snapped to 17*14 + 5 = 243
     assert win_count == 3 and len(win_prompts) == 3 and win_lengths == [124, 124, 124]
+    assert out_ctx_cfg["enabled"] is True and out_ctx_cfg["context_length"] == 124 and out_ctx_cfg["context_overlap"] == 39
+    assert out_ctx_cfg["rezero_timestamps"] is True and out_ctx_cfg["preserve_subject_anchors"] is True
+    assert out_ctx_cfg["min_segment_overlap_seconds"] == 0.25 and out_ctx_cfg["prune_summary_prose"] is False
     assert "subject_definitions:" in win_prompts[-1] and "overall_soundscape:" in win_prompts[-1]
     assert "[00.00s-" in win_prompts[-1] and "[Shot 1]" in win_prompts[-1]
     assert "Marco leans over the butcher block" not in win_prompts[-1]
@@ -830,7 +833,7 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
                          "[07.50s-10.00s]:\n[VISUAL]: <Subject 1> sighs while <Subject 2> curls up.\n\n"
                          "overall_soundscape:\nScandinavian kitchen ambience.\n\n"
                          "non_diegetic_music:\nLight pizzicato melody.")
-    int_prompts, int_lengths, int_count, _, _ = splitter.execute(
+    int_prompts, int_lengths, int_count, _, _, _ = splitter.execute(
         prompt=integrated_prompt,
         total_length=243,
         context_length=124,
@@ -847,7 +850,7 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     assert ",." not in int_prompts[-1]
 
     # Disabled context_config returns single unsplit window
-    dis_prompts, dis_lengths, dis_count, _, _ = splitter.execute(
+    dis_prompts, dis_lengths, dis_count, _, _, dis_ctx_cfg = splitter.execute(
         prompt=detailed_prompt,
         total_length=243,
         context_length=73,
@@ -859,7 +862,7 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
             "context_overlap": 39
         },
     ).args
-    assert dis_count == 1 and dis_prompts == [detailed_prompt] and dis_lengths == [243]
+    assert dis_count == 1 and dis_prompts == [detailed_prompt] and dis_lengths == [243] and dis_ctx_cfg["enabled"] is False
 
     # Prose numeric ranges are not misparsed as timeline headers; dense short segments stay strictly increasing on rezero
     from utils_collection_h3_schema_test.helpers import minimax_h3_timeline_helpers as timeline_helpers
@@ -875,7 +878,7 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     assert len(dense_w0_segs) >= 3 and all(seg["end_s"] > seg["start_s"] for seg in dense_w0_segs)
 
     # Explicit tail_frames and trim_trailing_frames reconstruct exact segment windows even from plain ints
-    plain_prompts, plain_lengths, plain_count, plain_total, plain_preview = splitter.execute(
+    plain_prompts, plain_lengths, plain_count, plain_total, plain_preview, _ = splitter.execute(
         prompt=detailed_prompt,
         total_length=0,
         context_length=124,
@@ -893,11 +896,13 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
 
     # Summary with [task tags] retains only the bracketed tag when prune_summary_prose=True, and keeps full prose when False
     tagged_prompt = detailed_prompt.replace("summary:\nA comedic kitchen argument.", "summary:\n[reference generation + audio reuse] Marco argues, then Biscotto jumps on the counter in the finale.")
-    pruned_prompts, _, _, _, _ = splitter.execute(prompt=tagged_prompt, context_length=124, context_overlap=39, prune_summary_prose=True).args
-    kept_prompts, _, _, _, _ = splitter.execute(prompt=tagged_prompt, context_length=124, context_overlap=39, prune_summary_prose=False).args
+    pruned_prompts, _, _, _, _, pruned_cfg = splitter.execute(prompt=tagged_prompt, context_length=124, context_overlap=39, prune_summary_prose=True, min_segment_overlap_seconds=0.0).args
+    kept_prompts, _, _, _, _, kept_cfg = splitter.execute(prompt=tagged_prompt, context_length=124, context_overlap=39, prune_summary_prose=False).args
     assert "[reference generation + audio reuse]" in pruned_prompts[0]
     assert "jumps on the counter in the finale" not in pruned_prompts[0]
     assert "jumps on the counter in the finale" in kept_prompts[0]
+    assert pruned_cfg["prune_summary_prose"] is True and pruned_cfg["min_segment_overlap_seconds"] == 0.0
+    assert kept_cfg["prune_summary_prose"] is False and kept_cfg["min_segment_overlap_seconds"] == 0.25
 
     # Single-wire context_config on encoder splits raw item["prompt"], isolates frame-0 continuation to window 0, and preserves V3 subclass outputs
     from utils_collection_h3_schema_test.helpers import encoder_helpers
@@ -925,8 +930,8 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
         stage1 = {"clip": object(), "actual_prompt": f"frame-0 anchor: {detailed_prompt}", "prompt_length": len(detailed_prompt) + 16, "frame_count": 243, "continuation_frames": "tail", "continuation_picture": "pic"}
         combined = encoder_helpers._minimax_h3_stage3_clip(
             {
-                "prompt": detailed_prompt,
-                "context_config": ctx_cfg,
+                "prompt": tagged_prompt,
+                "context_config": pruned_cfg,
                 "continuation_media": "media"
             },
             stage1,
@@ -939,6 +944,8 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
 
     assert len(combined) == 3 and len(encoded_items) == 3
     assert encoded_items[0][0] != encoded_items[2][0] and "Marco leans over the butcher block" not in encoded_items[2][0]
+    assert "[reference generation + audio reuse]" in encoded_items[0][0]
+    assert "jumps on the counter in the finale" not in encoded_items[0][0]
     assert encoded_items[0][2] == "tail" and encoded_items[0][3] == "pic" and encoded_items[0][4] == "media"
     assert encoded_items[1][2] is None and encoded_items[1][3] is None and encoded_items[1][4] is None
     assert encoded_items[2][2] is None and encoded_items[2][3] is None and encoded_items[2][4] is None
@@ -951,9 +958,9 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     s0, s1 = _SegLen(141), _SegLen(107)
     s0._uc_overlap_frames, s0._uc_padded_frames = 0, 0
     s1._uc_overlap_frames, s1._uc_padded_frames = 22, 15
-    seg_prompts, seg_lengths, seg_count, seg_total, _ = splitter.execute([detailed_prompt], segment_lengths=[[s0, s1]]).args
+    seg_prompts, seg_lengths, seg_count, seg_total, _, _ = splitter.execute([detailed_prompt], segment_lengths=[[s0, s1]]).args
     assert seg_lengths == [141, 107] and seg_count == 2 and seg_total == 226 and len(seg_prompts) == 2
-    strict_prompts, _, _, _, _ = splitter.execute([detailed_prompt], segment_lengths=[[s0, s1]], min_segment_overlap_seconds=0.0).args
+    strict_prompts, _, _, _, _, _ = splitter.execute([detailed_prompt], segment_lengths=[[s0, s1]], min_segment_overlap_seconds=0.0).args
     assert "Marco leans over the butcher block" not in strict_prompts[1]
-    sliver_prompts, _, _, _, _ = splitter.execute(["Timeline:\n[00.00s-05.75s]:\n[VISUAL]: Part A.\n\n[05.75s-09.50s]:\n[VISUAL]: Part B."], segment_lengths=[[141, 107]], min_segment_overlap_seconds=0.0).args
+    sliver_prompts, _, _, _, _, _ = splitter.execute(["Timeline:\n[00.00s-05.75s]:\n[VISUAL]: Part A.\n\n[05.75s-09.50s]:\n[VISUAL]: Part B."], segment_lengths=[[141, 107]], min_segment_overlap_seconds=0.0).args
     assert "Part B." in sliver_prompts[0]

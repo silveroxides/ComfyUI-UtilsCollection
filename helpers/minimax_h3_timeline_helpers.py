@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from typing import Any
 
 H3_FPS = 24.0
@@ -180,11 +181,14 @@ def compute_h3_timeline_windows(
 
         max_end_frame = max(end_frame for _, end_frame, *_ in seg_windows)
         snapped_total = h3_snap_frame_count(max(max_end_frame, int(total_frames))) if int(total_frames or 0) > 0 else max_end_frame
-        total_lat = h3_frames_to_video_latents(snapped_total)
+        grid_lat = h3_frames_to_video_latents(h3_snap_frame_count(snapped_total))
+        starts = h3_latent_pixel_starts(grid_lat)
+        total_lat = max(1, bisect_left(starts, snapped_total, 1, len(starts)))
         windows: list[dict[str, Any]] = []
         for idx, (start_frame, end_frame, frame_span, seg_ov, ov_source, seg_pad, pad_source) in enumerate(seg_windows):
-            start_lat = h3_frames_to_video_latents(start_frame) if start_frame > 0 else 0
-            end_lat = h3_frames_to_video_latents(end_frame) - 1
+            # Map cumulative pixel offsets against MiniMax H3's (1, 4, 4, 4, 4) latent-start schedule rather than duration math.
+            start_lat = max(0, bisect_right(starts, start_frame, 0, grid_lat) - 1) if start_frame > 0 else 0
+            end_lat = max(start_lat, min(grid_lat - 1, bisect_left(starts, end_frame, 1, len(starts)) - 1))
             windows.append({
                 "window_index": idx,
                 "start_latent": start_lat,

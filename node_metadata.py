@@ -209,7 +209,7 @@ DESCRIPTIONS = {
     "UC_H3RefVideoSegments": "Prepares all sequential H3 reference segments as list outputs—including per-segment and full-video detected scene-cut timestamps—for multi-chunk captioning and conditioning workflows.",
     "UC_CreateListOfSame": "Creates a list containing the input item repeated a specified number of times.",
     "UC_MiniMaxH3ContextPatcher": "Sets sliding temporal context windows for a MiniMax H3 model on its 17-frame chunk grid, with optional sequential carry-over warmup, per-window reference video slicing, and automatic window-aligned prompt configuration.",
-    "UC_MiniMaxH3TimelineWindowSplitter": "Splits a long timestamped MiniMax H3 prompt into window-aligned prompts with re-zeroed local timestamps and preserved subject descriptions for context-window or clip-continuation workflows.",
+    "UC_MiniMaxH3TimelineWindowSplitter": "Splits a long timestamped MiniMax H3 prompt into window-aligned prompts with re-zeroed local timestamps and preserved subject descriptions for context-window or clip-continuation workflows, and outputs a context_config for MiniMax H3 Context Patcher.",
     "UC_MermaidNote": "Editable workflow note that renders Mermaid diagrams and plain text or Markdown notes in a lightweight panel.",
     "UC_MermaidPreview": "Displays connected Mermaid diagram code or plain text in a lightweight preview panel and passes the text through.",
     "UC_MiniMaxH3LatentUpscaleLoader": "Loads a MiniMax H3 2D or 3D neural latent upscaler safetensors model from models/latent_upscale_models through Unified Efficient Loader.",

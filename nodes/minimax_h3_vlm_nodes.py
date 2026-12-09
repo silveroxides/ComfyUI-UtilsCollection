@@ -4,6 +4,7 @@ from comfy_api.latest import io
 
 from ..helpers.minimax_h3_response_schema_helpers import MINIMAX_H3_AUDIO_MODES, build_minimax_h3_response_schema, collect_minimax_h3_vlm_presets, project_h3_instruction_for_json_schema, resolve_minimax_h3_preset_settings
 from ..helpers.minimax_h3_timeline_helpers import H3_TIMELINE_MODES, MINIMAX_H3_CONTEXT_CONFIG_TYPE, format_h3_window_preview_markdown, slice_h3_timeline_prompt_for_windows
+from ..helpers.patcher_helpers import build_minimax_h3_context_config
 from ..minimax_h3_vlm_experimental_presets import minimax_h3_system_instructions_vlm_experimental
 from ..minimax_h3_vlm_presets import minimax_h3_system_instructions_vlm, minimax_h3_vlm_jailbreak_prefix, minimax_h3_vlm_jailbreak_suffix
 from ..vlm_motion_presets import motion_system_instructions_vlm
@@ -275,6 +276,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 io.Int.Output("window_count", display_name="window_count", tooltip="Total number of generated slices."),
                 io.Int.Output("total_frames", display_name="total_frames", tooltip="Full target video length in frames on the 17n + 5 grid (use this for a single full-length latent with Context Patcher)."),
                 io.String.Output("preview", display_name="preview", tooltip="Readable Markdown summary of all time ranges and sliced prompts for inspection."),
+                MiniMaxH3ContextConfig.Output("context_config", display_name="context_config", tooltip="Splitting configuration for MiniMax H3 Context Patcher so model windowing and encoder prompt slicing match these settings."),
             ],
         )
 
@@ -383,4 +385,16 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 ov_summary,
                 pad_summary,
             )
-        return io.NodeOutput(window_prompts, window_lengths, len(window_prompts), resolved_total, preview)
+        out_context_config = build_minimax_h3_context_config(
+            context_length=eff_len,
+            context_overlap=eff_ov,
+            enabled=not cfg_disabled,
+            rezero_timestamps=rezero_val,
+            preserve_subject_anchors=preserve_val,
+            min_segment_overlap_seconds=min_seg_ov_val,
+            prune_summary_prose=prune_summary_val,
+            segment_lengths=flat_segments,
+            tail_frames=tail_frames_val,
+            trim_trailing_frames=flat_trim_trailing,
+        )
+        return io.NodeOutput(window_prompts, window_lengths, len(window_prompts), resolved_total, preview, out_context_config)

@@ -1924,6 +1924,7 @@ def test_minimax_h3_context_patcher_schema():
     assert inputs["split_conds_to_windows"].default is False
     assert inputs["slice_ref_video"].default is True
     assert inputs["enabled"].default is True
+    assert "context_config" in inputs and inputs["context_config"].optional is True
     assert all(inp.tooltip for inp in schema.inputs)
     assert len(schema.outputs) == 2
     assert [out.id for out in schema.outputs] == ["model", "context_config"]
@@ -1996,6 +1997,40 @@ def test_minimax_h3_context_patcher_execution_and_grid_snapping():
     # Disabled toggle leaves model untouched
     out_disabled = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=124, enabled=False)
     assert out_disabled.args[0] is base
+
+    # Incoming context_config from H3 Timeline Window Splitter overrides window size/overlap and forwards prompt-slicing flags
+    splitter_cfg = {
+        "enabled": True,
+        "context_length": 158,
+        "context_overlap": 22,
+        "rezero_timestamps": False,
+        "preserve_subject_anchors": False,
+        "min_segment_overlap_seconds": 0.0,
+        "prune_summary_prose": True,
+    }
+    out_forwarded = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=124, context_overlap=5, context_config=splitter_cfg)
+    fwd_patched, fwd_cfg = out_forwarded.args
+    fwd_handler = fwd_patched.model_options["context_handler"]
+    assert fwd_handler.context_length == 47 and fwd_handler.context_overlap == 7
+    assert fwd_cfg["context_length"] == 158 and fwd_cfg["context_overlap"] == 22
+    assert fwd_cfg["rezero_timestamps"] is False and fwd_cfg["preserve_subject_anchors"] is False
+    assert fwd_cfg["min_segment_overlap_seconds"] == 0.0 and fwd_cfg["prune_summary_prose"] is True
+
+    # Segment-based context_config (e.g. 2 segments, tail_frames=0) drives get_context_windows directly
+    seg_cfg = {"enabled": True, "context_length": 124, "context_overlap": 5, "segment_lengths": [192, 209], "tail_frames": 0}
+    out_seg = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, fuse_method="overlap-linear", context_config=seg_cfg)
+    seg_handler = out_seg.args[0].model_options["context_handler"]
+    seg_wins = seg_handler.get_context_windows(None, torch.zeros(1, 24, 117, 16, 16), {})
+    assert len(seg_wins) == 2
+    assert seg_wins[0].index_list[0] == 0 and seg_wins[0].index_list[-1] == 56 and seg_wins[0].context_overlap == 0
+    assert seg_wins[1].index_list[0] == 57 and seg_wins[1].index_list[-1] == 116 and seg_wins[1].context_overlap == 0
+    assert seg_handler.fuse_method.func(5, context_overlap=0) == [1.0] * 5
+    from types import SimpleNamespace
+
+    short_seg_cfg = {"enabled": True, "context_length": 124, "context_overlap": 5, "segment_lengths": [39, 56], "tail_frames": 0}
+    short_handler = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_config=short_seg_cfg).args[0].model_options["context_handler"]
+    fake_base_model = SimpleNamespace(latent_format=SimpleNamespace(temporal_downscale_ratio=4))
+    assert short_handler.should_use_context(fake_base_model, [[]], torch.zeros(1, 24, 29, 16, 16), torch.tensor([1.0]), {}) is True
 
     # Sequential carry-over warmup + joint finish + per-window cache isolation + ref video slicing
     out_seq = patcher_nodes.UC_MiniMaxH3ContextPatcher.execute(base, context_length=22, context_overlap=5, fuse_method="pyramid", sequential_steps=2, carry_frames=5, freenoise=False, slice_ref_video=True, enabled=True)

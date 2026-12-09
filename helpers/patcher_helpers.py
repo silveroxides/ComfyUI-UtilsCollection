@@ -4679,6 +4679,13 @@ def build_minimax_h3_context_config(
     carry_frames: Any = 5,
     slice_ref_video: bool = True,
     enabled: bool = True,
+    rezero_timestamps: bool = True,
+    preserve_subject_anchors: bool = True,
+    min_segment_overlap_seconds: float = 0.25,
+    prune_summary_prose: bool = False,
+    segment_lengths: list[int] | tuple[int, ...] | None = None,
+    tail_frames: int | str | None = None,
+    trim_trailing_frames: list[int] | tuple[int, ...] | int | None = None,
 ) -> dict[str, Any]:
     disabled_by_len = str(context_length).strip().lower().startswith("disable") or (isinstance(context_length, (int, float)) and not isinstance(context_length, bool) and int(context_length) <= 0)
     w_frames = h3_snap_frame_count(max(22, parse_h3_context_frames(context_length, 124)))
@@ -4687,6 +4694,8 @@ def build_minimax_h3_context_config(
     ctx_len = h3_frames_to_video_latents(w_frames)
     ctx_ov = min(h3_frames_to_video_latents(ov_frames), max(0, ctx_len - 5))
     clamped_ov_frames = 5 if ctx_ov <= 2 else ((ctx_ov - 2) // 5) * 17 + 5
+    norm_segments = [int(s) for s in segment_lengths] if segment_lengths else None
+    norm_trim = [int(t) for t in trim_trailing_frames] if isinstance(trim_trailing_frames, (list, tuple)) else (int(trim_trailing_frames) if trim_trailing_frames is not None else None)
     return {
         "enabled": bool(enabled) and not disabled_by_len,
         "context_length": w_frames,
@@ -4699,8 +4708,13 @@ def build_minimax_h3_context_config(
         "sequential_steps": max(0, int(sequential_steps or 0)),
         "carry_frames": c_frames,
         "slice_ref_video": bool(slice_ref_video),
-        "rezero_timestamps": True,
-        "preserve_subject_anchors": True,
+        "rezero_timestamps": bool(rezero_timestamps),
+        "preserve_subject_anchors": bool(preserve_subject_anchors),
+        "min_segment_overlap_seconds": max(0.0, float(min_segment_overlap_seconds)),
+        "prune_summary_prose": bool(prune_summary_prose),
+        "segment_lengths": norm_segments,
+        "tail_frames": tail_frames,
+        "trim_trailing_frames": norm_trim,
     }
 
 
@@ -4780,9 +4794,25 @@ def _build_h3_context_handler(
     sequential_steps: int,
     sequential_carry: int,
     slice_ref_video: bool,
+    segment_lengths: list[int] | tuple[int, ...] | None = None,
+    tail_frames: int | str | None = None,
+    trim_trailing_frames: list[int] | tuple[int, ...] | int | None = None,
+    segment_context_length: int = 124,
+    segment_context_overlap: int = 5,
 ) -> Any:
     import comfy.context_windows
     import comfy.utils
+
+    seg_list = [int(s) for s in segment_lengths] if segment_lengths else None
+    if seg_list and getattr(fuse_enum, "name", "") == "overlap-linear":
+        orig_fuse_func = fuse_enum.func
+
+        def _safe_overlap_linear(length, sigma=None, handler=None, full_length=None, idxs=None, context_overlap=None):
+            if not context_overlap or int(context_overlap) <= 0:
+                return [1.0] * length
+            return orig_fuse_func(length, sigma=sigma, handler=handler, full_length=full_length, idxs=idxs, context_overlap=context_overlap)
+
+        fuse_enum = comfy.context_windows.ContextFuseMethod(fuse_enum.name, _safe_overlap_linear)
 
     class _MiniMaxH3ContextHandler(comfy.context_windows.IndexListContextHandler):
 
@@ -4804,6 +4834,11 @@ def _build_h3_context_handler(
             self.sequential_steps = max(0, int(sequential_steps))
             self.sequential_carry = max(2, int(sequential_carry))
             self.slice_ref_video = bool(slice_ref_video)
+            self.segment_lengths = seg_list
+            self.tail_frames = tail_frames
+            self.trim_trailing_frames = trim_trailing_frames
+            self.segment_context_length = int(segment_context_length)
+            self.segment_context_overlap = int(segment_context_overlap)
             self._active_window_idx: int | None = None
             self._active_total_windows: int = 0
             if not self.slice_ref_video:
@@ -4839,6 +4874,47 @@ def _build_h3_context_handler(
                     _preserve_unsliced_ref_videos,
                     self.callbacks,
                 )
+
+        def should_use_context(self, model, conds, x_in, timestep, model_options):
+            if not self.segment_lengths:
+                return super().should_use_context(model, conds, x_in, timestep, model_options)
+            window_state = self._build_window_state(x_in, conds, model)
+            latents = window_state.latents[0]
+            windows = self.get_context_windows(model, latents, model_options)
+            if len(windows) > 1:
+                lengths = [len(w.index_list) for w in windows]
+                overlaps = [int(w.context_overlap) for w in windows[1:]]
+                logging.info(f"\nUsing H3 segment context windows: lengths {lengths} with overlaps {overlaps} for {latents.size(self.dim)} latent frames.")
+                return True
+            return False
+
+        def get_context_windows(self, model, x_in, model_options):
+            if not self.segment_lengths:
+                return super().get_context_windows(model, x_in, model_options)
+            from .minimax_h3_timeline_helpers import compute_h3_timeline_windows
+
+            full_length = x_in.size(self.dim)
+            total_video_frames = 5 + max(0, (full_length - 2) // 5) * 17
+            win_defs = compute_h3_timeline_windows(
+                total_frames=total_video_frames,
+                context_length=self.segment_context_length,
+                context_overlap=self.segment_context_overlap,
+                mode="clip_continuation",
+                segment_lengths=self.segment_lengths,
+                tail_frames=self.tail_frames,
+                trim_trailing_frames=self.trim_trailing_frames,
+            )
+            windows = []
+            prev_end: int | None = None
+            for w in win_defs:
+                s = max(0, int(w["start_latent"]))
+                e = min(full_length - 1, int(w["end_latent"]))
+                if e < s:
+                    continue
+                ov_lat = max(0, min(prev_end, e) - s + 1) if (prev_end is not None and s <= prev_end) else 0
+                prev_end = max(prev_end, e) if prev_end is not None else e
+                windows.append(comfy.context_windows.IndexListContextWindow(list(range(s, e + 1)), dim=self.dim, total_frames=full_length, context_overlap=ov_lat))
+            return windows or super().get_context_windows(model, x_in, model_options)
 
         def _select_window_conds(self, cond_in: list[dict], window: Any) -> tuple[list[dict], bool]:
             if not cond_in or len(cond_in) <= 1:
@@ -5095,6 +5171,9 @@ def patch_minimax_h3_context_windows(
     window_size: Any = None,
     overlap: Any = None,
     blend_profile: str | None = None,
+    segment_lengths: list[int] | tuple[int, ...] | None = None,
+    tail_frames: int | str | None = None,
+    trim_trailing_frames: list[int] | tuple[int, ...] | int | None = None,
 ) -> Any:
     """Patch a MiniMax H3 model with sliding temporal context windows aligned to its 17n+5 grid."""
     if not enabled:
@@ -5134,6 +5213,11 @@ def patch_minimax_h3_context_windows(
         sequential_steps=seq_steps,
         sequential_carry=seq_carry,
         slice_ref_video=bool(slice_ref_video),
+        segment_lengths=segment_lengths,
+        tail_frames=tail_frames,
+        trim_trailing_frames=trim_trailing_frames,
+        segment_context_length=w_frames,
+        segment_context_overlap=ov_frames,
     )
     if hasattr(patched, "remove_wrappers_with_key"):
         patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.PREPARE_SAMPLING, "ContextWindows_prepare_sampling")

@@ -3842,7 +3842,8 @@ def _minimax_h3_stage3_clip(item: dict, stage1_res: dict, cache):
         ctx_len = int(context_config.get("context_length", 124))
         ctx_ov = int(context_config.get("context_overlap", 5))
         frame_count = int(stage1_res["frame_count"])
-        if frame_count > ctx_len:
+        seg_lengths = context_config.get("segment_lengths")
+        if frame_count > ctx_len or (seg_lengths and len(seg_lengths) > 1):
             from .minimax_h3_timeline_helpers import slice_h3_timeline_prompt_for_windows
 
             raw_prompt = item.get("prompt") or ""
@@ -3851,9 +3852,14 @@ def _minimax_h3_stage3_clip(item: dict, stage1_res: dict, cache):
                 total_frames=frame_count,
                 context_length=ctx_len,
                 context_overlap=ctx_ov,
-                mode="context_windows",
+                mode="clip_continuation" if seg_lengths else "context_windows",
                 rezero_timestamps=bool(context_config.get("rezero_timestamps", True)),
                 preserve_subject_anchors=bool(context_config.get("preserve_subject_anchors", True)),
+                segment_lengths=seg_lengths,
+                min_segment_overlap_seconds=float(context_config.get("min_segment_overlap_seconds", 0.25)),
+                tail_frames=context_config.get("tail_frames"),
+                trim_trailing_frames=context_config.get("trim_trailing_frames"),
+                prune_summary_prose=bool(context_config.get("prune_summary_prose", False)),
             )
             if len(window_prompts) > 1:
                 clip = stage1_res["clip"]
