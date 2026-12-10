@@ -594,10 +594,13 @@ def test_advanced_minimax_h3_node_schema_separates_visual_roles():
         "visual_fusion_config",
         "multiplier",
         "ref_image_size",
+        "ref_image_pruning",
+        "ref_image_prune_threshold",
         "vlm_resolution",
         "vlm_video_resolution",
         "enable_caching",
         "media_config",
+        "context_config",
         "video",
         "audio",
         "audio_vae",
@@ -3107,6 +3110,207 @@ def test_advanced_minimax_h3_reference_save_exports_each_visual_span(monkeypatch
     assert key == "qwen3vl_8b"
     assert visual_indices == [0, 1]
     assert sum(encoder_helpers.is_image_token(entry) for entry in tokens["qwen3vl_32b"][0]) == 2
+
+
+def test_advanced_minimax_h3_pruned_save_blended_embeds(monkeypatch, tmp_path):
+    from utils_collection_encoder_test.helpers.helper_functions import read_uel_safetensors_dict
+
+    monkeypatch.setattr(
+        encoder_helpers.folder_paths,
+        "get_folder_paths",
+        lambda kind: [str(tmp_path)] if kind == "embeddings" else [],
+    )
+
+    monkeypatch.setattr(
+        encoder_helpers,
+        "_encode_preprocessed_clip_model",
+        lambda _m, embeds, _mask, _counts, info, **_kw: (
+            embeds.clone(),
+            {
+                "minimax_token_tags": encoder_helpers.token_tags_from_embeds_info(embeds.shape[1], info)
+            },
+        ),
+    )
+
+    class _GridClipModel:
+        transformer = object()
+
+        def process_tokens(self, rows, device):
+            chunks = []
+            info = []
+            idx = 0
+            for tok in rows[0]:
+                if isinstance(tok, dict) and tok.get("type") == "image":
+                    data = tok["data"]
+                    frames = data if data.ndim == 4 else data[None]
+                    # 64x64 -> 2x2 merged token grid; encode per-quadrant mean in col 0 and token index in col 1
+                    quads = [
+                        frames[:, :32, :32].mean(),
+                        frames[:, :32, 32:64].mean(),
+                        frames[:, 32:64, :32].mean(),
+                        frames[:, 32:64, 32:64].mean(),
+                    ]
+                    vis = torch.tensor([[float(q), float(qi), 5.0, 6.0] for qi, q in enumerate(quads)], dtype=torch.float32, device=device)
+                    info.append({
+                        "type": "image",
+                        "index": idx,
+                        "size": 4,
+                        "extra": {
+                            "grid": torch.tensor([[1, 4, 4]]),
+                            "deepstack": [vis.clone()],
+                        },
+                    })
+                    chunks.append(vis)
+                    idx += 4
+                elif tok == 151652:
+                    chunks.append(torch.tensor([[-10.0, -10.0, -10.0, -10.0]], dtype=torch.float32, device=device))
+                    idx += 1
+                elif tok == 151653:
+                    chunks.append(torch.tensor([[10.0, 10.0, 10.0, 10.0]], dtype=torch.float32, device=device))
+                    idx += 1
+                else:
+                    chunks.append(torch.tensor([[1.0, 1.0, 1.0, 1.0]], dtype=torch.float32, device=device))
+                    idx += 1
+            embeds = torch.cat(chunks, dim=0)[None]
+            return embeds, torch.ones((1, embeds.shape[1]), dtype=torch.long, device=device), [embeds.shape[1]], info
+
+        def __call__(self, _input_ids, attention_mask=None, embeds=None, **_kwargs):
+            return embeds, embeds[:, -1, :]
+
+    class _VideoCapableVAE(_RecordingMiniMaxVAE):
+
+        def encode(self, image):
+            self.images.append(image)
+            if image.ndim == 4 and image.shape[0] > 1:
+                return torch.ones(1, 24, 2, image.shape[1] // 16, image.shape[2] // 16)
+            return torch.full((1, 24, 1, image.shape[1] // 16, image.shape[2] // 16), float(image.mean()))
+
+    def _make_clip():
+        clip = _MiniMaxH3TestClip()
+        grid_model = _GridClipModel()
+        clip.cond_stage_model = _MiniMaxH3TestNamespace(
+            clip_name="qwen3vl_32b",
+            clip="qwen3vl_32b",
+            qwen3vl_32b=grid_model,
+            reset_clip_options=lambda: None,
+            set_clip_options=lambda _opts: None,
+        )
+        clip.layer_idx = None
+        clip.use_clip_schedule = False
+        clip.load_model = lambda *_a, **_kw: None
+
+        def _scheduled(tokens):
+            rows = [[t[0] for t in batch] for batch in tokens["qwen3vl_32b"]]
+            embeds, _, _, info = grid_model.process_tokens(rows, "cpu")
+            tags = encoder_helpers.token_tags_from_embeds_info(embeds.shape[1], info)
+            return [[embeds.clone(), {"minimax_token_tags": tags, "embeds_info": info}]]
+
+        clip.encode_from_tokens_scheduled = _scheduled
+        return clip
+
+    # 64x64 images: high-frequency checkerboard in only one 32x32 quadrant, flat 0.25 elsewhere
+    yy, xx = torch.meshgrid(torch.arange(32), torch.arange(32), indexing="ij")
+    checker = (((yy + xx) % 2).float() * 0.9 + 0.05).unsqueeze(-1).expand(32, 32, 3)
+    img_top_left = torch.full((1, 64, 64, 3), 0.25)
+    img_top_left[0, :32, :32] = checker
+    img_bottom_right = torch.full((1, 64, 64, 3), 0.25)
+    img_bottom_right[0, 32:64, 32:64] = checker
+
+    vid_frames = torch.full((5, 64, 64, 3), 0.25)
+    for f_idx in range(5):
+        vid_frames[f_idx, :32, :32] = checker if f_idx % 2 == 0 else (1.0 - checker)
+
+    media_cfg = UC_MiniMaxH3MediaConfig.execute(
+        video_latent_mode="full video",
+        ref_token_pruning="threshold",
+        prune_motion_threshold=5.0,
+        prune_detail_threshold=1.5,
+        prune_vlm_tokens=True,
+    ).args[0]
+
+    # 1. Unfused reference image + reference video export drops flat tokens in both saved files
+    UC_AdvancedMiniMaxH3ImageToVideo.execute(
+        _make_clip(),
+        _VideoCapableVAE(),
+        prompt="subject",
+        width=64,
+        height=64,
+        length=5,
+        vlm_resolution=0,
+        vlm_video_resolution=0,
+        ref_image_pruning="prune_vlm",
+        ref_image_prune_threshold=1.5,
+        reference_images={"reference_image_1": img_top_left},
+        video=vid_frames,
+        media_config=media_cfg,
+        visual_fusion_config={
+            "visual_fusion_method": "off",
+            "save_blended_embeds": True,
+            "save_path": "unfused.safetensors",
+            "combine_video_embeds": True,
+        },
+        enable_caching="disabled",
+    )
+    saved_img = read_uel_safetensors_dict(str(tmp_path / "unfused.safetensors"))[0]["qwen3vl_32b"]
+    saved_vid = read_uel_safetensors_dict(str(tmp_path / "unfused_2.safetensors"))[0]["qwen3vl_32b"]
+    assert saved_img.shape == (3, 4)
+    assert saved_img[0].tolist() == [-10.0, -10.0, -10.0, -10.0]
+    assert saved_img[1, 1].item() == 0.0
+    assert saved_img[-1].tolist() == [10.0, 10.0, 10.0, 10.0]
+    assert saved_vid.shape == (3, 4)
+    assert saved_vid[1, 1].item() == 0.0
+
+    # 2. Fused slot export (both token_fusion and conds_fusion) keeps union of detailed quadrants (0 and 3)
+    for method_name, fname in (("token_fusion", "fused_tok.safetensors"), ("conds_fusion", "fused_cond.safetensors")):
+        UC_AdvancedMiniMaxH3ImageToVideo.execute(
+            _make_clip(),
+            _VideoCapableVAE(),
+            prompt="subject",
+            width=64,
+            height=64,
+            length=5,
+            vlm_resolution=0,
+            ref_image_pruning="prune_vlm",
+            ref_image_prune_threshold=1.5,
+            fusion_method=method_name,
+            reference_images={"reference_image_1": img_top_left},
+            fusion_images={"fusion_image_1": img_bottom_right},
+            visual_fusion_config={
+                "visual_fusion_method": "linear",
+                "save_blended_embeds": True,
+                "save_path": fname,
+            },
+            enable_caching="disabled",
+        )
+        saved_fused = read_uel_safetensors_dict(str(tmp_path / fname))[0]["qwen3vl_32b"]
+        assert saved_fused.shape == (4, 4)
+        assert saved_fused[0].tolist() == [-10.0, -10.0, -10.0, -10.0]
+        assert saved_fused[1:-1, 1].tolist() == [0.0, 3.0]
+        assert saved_fused[-1].tolist() == [10.0, 10.0, 10.0, 10.0]
+
+    # 3. Keyframe fusion slots remain unpruned
+    UC_AdvancedMiniMaxH3ImageToVideo.execute(
+        _make_clip(),
+        _VideoCapableVAE(),
+        prompt="subject",
+        width=64,
+        height=64,
+        length=5,
+        vlm_resolution=0,
+        ref_image_pruning="prune_vlm",
+        ref_image_prune_threshold=1.5,
+        fusion_method="token_fusion",
+        first_frame=img_top_left,
+        fusion_images={"fusion_image_1": img_bottom_right},
+        visual_fusion_config={
+            "visual_fusion_method": "linear",
+            "save_blended_embeds": True,
+            "save_path": "keyframe_fused.safetensors",
+        },
+        enable_caching="disabled",
+    )
+    saved_kf = read_uel_safetensors_dict(str(tmp_path / "keyframe_fused.safetensors"))[0]["qwen3vl_32b"]
+    assert saved_kf.shape == (6, 4)
 
 
 def test_advanced_minimax_h3_none_keeps_frame_pictures_without_vae_keyframes():

@@ -6241,6 +6241,50 @@ def apply_minimax_h3_ref_row_lora(model: Any, path: str, strength: float, *, blo
     return patched
 
 
+def _log_h3_sampler_token_pruning(payload: dict[str, Any], text_rows: torch.Tensor | None, keeps: list[torch.Tensor | None], lay: _PrunedPackedLayout) -> None:
+    visual_refs = [r for r in (payload.get("refs") or ()) if isinstance(r, dict) and r.get("kind") in ("image", "video", "video_audio")]
+    lat_stats: dict[str, list[int]] = {"image": [0, 0, 0], "video": [0, 0, 0]}
+    vlm_stats = next((r["uc_ref_prune"].get("vlm_stats") for r in visual_refs if isinstance(r.get("uc_ref_prune"), dict) and isinstance(r["uc_ref_prune"].get("vlm_stats"), dict)), None)
+    for ref_blk, k in zip(visual_refs, keeps):
+        bucket = "image" if ref_blk.get("kind") == "image" else "video"
+        if torch.is_tensor(k):
+            lat_stats[bucket][0] += int(k.numel())
+            lat_stats[bucket][1] += int(k.sum().item())
+            lat_stats[bucket][2] += 1
+    vlm_active = torch.is_tensor(text_rows)
+    lat_in = lat_stats["image"][0] + lat_stats["video"][0]
+    lat_kept = lat_stats["image"][1] + lat_stats["video"][1]
+    lat_active = lat_in > 0
+    if not vlm_active and not lat_active:
+        return
+    media_kinds: list[str] = []
+    for kind in ("image", "video"):
+        vlm_cnt = int(vlm_stats.get(kind, (0, 0, 0))[2]) if isinstance(vlm_stats, dict) else 0
+        if vlm_cnt > 0 or lat_stats[kind][2] > 0:
+            media_kinds.append(kind)
+    if not media_kinds and vlm_active:
+        for ref_blk in visual_refs:
+            bucket = "image" if ref_blk.get("kind") == "image" else "video"
+            if bucket not in media_kinds:
+                media_kinds.append(bucket)
+    media_str = "+".join(media_kinds) if media_kinds else "visual"
+    target_str = "VLM+latent" if (vlm_active and lat_active) else ("VLM" if vlm_active else "latent")
+
+    def _fmt(t_in: int, t_kept: int) -> str:
+        pruned = t_in - t_kept
+        pct = (100.0 * pruned / t_in) if t_in > 0 else 0.0
+        return f"{t_in} -> {t_kept} (-{pruned}, {pct:.1f}%)"
+
+    parts: list[str] = []
+    if lat_active:
+        sub = [f"{k}[{lat_stats[k][2]}] {lat_stats[k][0]}->{lat_stats[k][1]}" for k in ("image", "video") if lat_stats[k][2] > 0]
+        parts.append(f"ref_latent {_fmt(lat_in, lat_kept)} ({', '.join(sub)})")
+    if vlm_active:
+        parts.append(f"VLM text_seg {_fmt(int(text_rows.numel()), int(text_rows.sum().item()))}")
+    parts.append(f"total H3 seq {_fmt(int(lay.full_seq_len), int(lay.seq_len))}")
+    logging.info("[UC MiniMax H3 Prune] Sampler layout (target=%s, media=%s): %s", target_str, media_str, " | ".join(parts))
+
+
 class _MiniMaxH3RefPruneWrapper:
     """Reversible DIFFUSION_MODEL wrapper applying pruned layout and condition-row narrowing."""
 
@@ -6279,6 +6323,7 @@ class _MiniMaxH3RefPruneWrapper:
                 self._layout_cache.pop(next(iter(self._layout_cache)))
             # Retain references to the small boolean keep masks while cached so Python cannot reuse their object ids.
             self._layout_cache[cache_key] = (lay, text_rows, tuple(keeps))
+            _log_h3_sampler_token_pruning(payload, text_rows, keeps, lay)
 
         new_payload = dict(payload)
         new_payload["layout"] = lay

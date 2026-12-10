@@ -1591,7 +1591,7 @@ class UC_EncoderNodesGuide(io.ComfyNode):
                               "- `dither_mask_cleanup` applies the implemented deterministic paired-cell cleanup pass.\n"
                               "- `spatial_perturbation` ranges from `0.0` through `1.0` and exchanges seeded source assignments while retaining source counts.\n"
                               "- `visual_encoder_path` selects `grid-deepstack` or `legacy-flat`.\n"
-                              "- `save_blended_embeds` writes the final isolated visual-token embedding under the relative `save_path` in ComfyUI's embeddings directory.\n\n"
+                              "- `save_blended_embeds` writes the final isolated visual-token embedding under the relative `save_path` in ComfyUI's embeddings directory, omitting pruned visual rows when MiniMax H3 VLM token pruning is active.\n\n"
                               "### Visual consensus configuration family\n\n"
                               "`UC_AdvancedVisConEncoder` instead receives `UC_VisualConsensusConfiguration`, which combines a complete `UC_VisualFusionConfig` and `UC_AdvancedConsensusConfiguration` without duplicating either configuration's controls. Fusion method `off` disables the spatial stage.\n\n"
                               "`UC_AdvancedVisConEncoderTokenFusion` receives the same configuration and preserves the same lanes, resolution sampling, and consensus stage. Its spatial stage fuses visual and DeepStack tokens before one conditioning encode per lane and resolution; the original node fuses completed per-source conditionings.\n\n"

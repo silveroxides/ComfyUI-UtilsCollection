@@ -297,7 +297,7 @@ class UC_VisualFusionConfig(io.ComfyNode):
                 ),
                 io.Int.Input("visual_block_size", default=2, min=1, max=8, step=1, tooltip="Active for spatial-block-interleave. Size of the spatial token patches to group and switch together."),
                 io.Float.Input("dither_ratio", default=0.5, min=0.0, max=1.0, step=0.01, tooltip="Active for spatial-dither-random. Probability of selecting the first image. Remaining images are selected with a checkerboard pattern."),
-                io.Boolean.Input("save_blended_embeds", default=False, tooltip="Enable to save the blended visual tokens as a standalone .safetensors embedding."),
+                io.Boolean.Input("save_blended_embeds", default=False, tooltip="Enable to save the blended or source visual tokens as a standalone .safetensors embedding. When VLM pruning is active on Advanced MiniMax H3 Image to Video, skipped plain areas are also omitted from the saved embedding."),
                 io.String.Input("save_path", default="blended_visual_embeds.safetensors", tooltip="Target filename/path under models/embeddings to save the .safetensors file."),
                 io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, control_after_generate=True, tooltip="Seed for the spatial-dither-random pattern."),
                 io.Combo.Input("visual_encoder_path", options=["grid-deepstack", "legacy-flat"], default="grid-deepstack", tooltip="Qwen3-VL encoder route used by visual fusion. grid-deepstack uses current Core grid MRoPE and DeepStack injection; legacy-flat reproduces the pre-d0008a89 flat 1D route."),
@@ -3088,7 +3088,7 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                     default="off",
                     optional=True,
                     advanced=True,
-                    tooltip="Skips flat or plain background areas of reference images to save GPU memory and run faster (faces, subjects, and details are kept). off: keep all (default). prune_latent: skip plain areas in the model only (needs MiniMax H3 Reference Token Pruner on the model). prune_vlm: skip plain areas in the text encoder only. prune_both: skip plain areas in both the model and text encoder.",
+                    tooltip="Skips flat or plain background areas of reference images to save GPU memory and run faster (faces, subjects, and details are kept). off: keep all (default). prune_latent: skip plain areas in the model only (needs MiniMax H3 Reference Token Pruner on the model). prune_vlm: skip plain areas in the text encoder and saved visual embeddings only. prune_both: skip plain areas in the model, text encoder, and saved visual embeddings.",
                 ),
                 io.Float.Input(
                     "ref_image_prune_threshold",

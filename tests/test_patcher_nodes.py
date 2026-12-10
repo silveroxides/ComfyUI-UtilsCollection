@@ -2289,12 +2289,14 @@ def test_h3_sol_sparse_attention_matches_eager_sol_and_guards_missing_triton(mon
     assert torch.allclose(actual.float(), expected.float(), atol=2e-2, rtol=2e-2)
 
 
-def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch):
+def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch, caplog):
+    import logging
+
     import comfy.conds
     import comfy.context_windows
     from comfy.ldm.minimax import model as minimax_model
     from utils_collection_patcher_test.helpers.helper_functions import atomic_uel_writer
-    from utils_collection_patcher_test.helpers.minimax_h3_reference_media_helpers import compute_h3_reference_prune_masks, qwen3vl_vision_token_prune_scope
+    from utils_collection_patcher_test.helpers.minimax_h3_reference_media_helpers import compute_h3_reference_prune_masks, log_h3_encoder_token_pruning, qwen3vl_vision_token_prune_scope
 
     # 1. Schema & tooltips contract
     schema = patcher_nodes.UC_MiniMaxH3RefTokenPruner.define_schema()
@@ -2401,7 +2403,7 @@ def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch):
 
     # 5. Pruned layout RoPE preservation + _MiniMaxH3RefPruneWrapper + context-window 3D mask slicing + node execution
     ref_vid_lat = torch.randn(1, 24, 7, 4, 4)
-    refs = [{"kind": "video", "latent": ref_vid_lat, "latent_t": 7, "latent_h": 4, "latent_w": 4, "ref_audio_t": 0, "audio_latent": None, "uc_ref_prune": {"keep": vid_masks.keep, "text_rows": vlm_state["text_rows"]}}]
+    refs = [{"kind": "video", "latent": ref_vid_lat, "latent_t": 7, "latent_h": 4, "latent_w": 4, "ref_audio_t": 0, "audio_latent": None, "uc_ref_prune": {"keep": vid_masks.keep, "text_rows": vlm_state["text_rows"], "vlm_stats": vlm_state["vlm_stats"]}}]
     pruned_lay = patcher_helpers.build_pruned_minimax_h3_layout(6, 7, 4, 4, 14, keyframes=None, refs=refs, text_rows=vlm_state["text_rows"], ref_keeps=[vid_masks.keep])
     full_lay = minimax_model.PackedLayout(8, 7, 4, 4, 14, keyframes=None, refs=refs)
     assert pruned_lay.seq_len == full_lay.seq_len - 2 - (28 - int(vid_masks.keep.sum().item()))
@@ -2515,7 +2517,26 @@ def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch):
         def __call__(self, *a, **kw):
             return fake_exec(*a, **kw)
 
+    caplog.set_level(logging.INFO)
+    caplog.clear()
+    log_h3_encoder_token_pruning(
+        refs,
+        [[torch.zeros(1, 6, 8), {
+            "uc_ref_prune_text_rows": vlm_state["text_rows"],
+            "uc_ref_prune_vlm_stats": vlm_state["vlm_stats"]
+        }]],
+    )
     wrapper(_Exec(), [torch.zeros(1, 24, 7, 4, 4), torch.zeros(1, 32, 2, 14)], torch.tensor([500.0]), torch.zeros(1, 6, 8), {"prefetch_dynamic_vbars": True}, minimax_payload={"refs": refs})
+    # Second denoising step hits _layout_cache and must not duplicate sampler layout logs
+    wrapper(_Exec(), [torch.zeros(1, 24, 7, 4, 4), torch.zeros(1, 32, 2, 14)], torch.tensor([250.0]), torch.zeros(1, 6, 8), {"prefetch_dynamic_vbars": True}, minimax_payload={"refs": refs})
+    prune_logs = [rec.getMessage() for rec in caplog.records if "[UC MiniMax H3 Prune]" in rec.getMessage()]
+    assert len(prune_logs) == 2
+    assert "Encoder (target=VLM+latent, media=image+video):" in prune_logs[0]
+    assert "VLM vision 4 -> 2 (-2, 50.0%" in prune_logs[0] and "image[1] 4->2" in prune_logs[0]
+    assert "Latent masks 28 -> 14 (-14, 50.0%" in prune_logs[0] and "video[1] 28->14" in prune_logs[0]
+    assert "Sampler layout (target=VLM+latent, media=image+video):" in prune_logs[1]
+    assert "ref_latent 28 -> 14 (-14, 50.0%) (video[1] 28->14)" in prune_logs[1]
+    assert "VLM text_seg 8 -> 6 (-2, 25.0%)" in prune_logs[1]
     assert seen["layout"].seq_len == pruned_lay.seq_len
     assert seen["rows"].shape[0] == int(vid_masks.keep.sum().item())
     assert seen["prefetch"] is True
