@@ -311,6 +311,10 @@ EXTRA_ALIASES = {
     "UC_MathDivideList": ["divide list", "math divide list", "quotient list"],
     "UC_MathMinList": ["min list", "minimum list", "smallest in list", "math min list"],
     "UC_MathMaxList": ["max list", "maximum list", "largest in list", "math max list"],
+    "UC_LegacyPromptVideoPresets": ["legacy video presets", "video prompt presets", "legacy video style"],
+    "UC_EditTargetVideoPresets": ["video edit target", "edit target video", "video region preset", "video subject target"],
+    "UC_EditOpVideoPresets": ["video edit operation", "edit op video", "video edit instruction", "video restyle preset"],
+    "UC_CameraShotVideoPresets": ["video camera shot", "camera shot video", "video framing preset", "camera motion preset"],
 }
 
 

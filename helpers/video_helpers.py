@@ -840,7 +840,11 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
                     raise ValueError("Start timestamp rounds past the end of the reference video.")
                 start_sec = start_offset_candidate / 24.0
                 dur_sec = max(1, full_total_frames - start_offset_candidate) / 24.0
-                windowed_video = InputImpl.VideoFromFile(video.get_stream_source(), start_time=start_sec, duration=dur_sec)
+                base_start = float(video.get_active_trim_window()[0]) if hasattr(video, "get_active_trim_window") else 0.0
+                crop_rect = getattr(video, "_VideoFromFile__crop", None)
+                if crop_rect is None and hasattr(video, "get_active_crop_rect"):
+                    crop_rect = video.get_active_crop_rect()
+                windowed_video = InputImpl.VideoFromFile(video.get_stream_source(), start_time=base_start + start_sec, duration=dur_sec, crop=crop_rect)
                 components = cached_h3_reference_components(windowed_video, megapixels, cache_long_window=True, cache_large_clips=cache_large_clips)
                 window_start_frame = start_offset_candidate
             except ValueError:
