@@ -35,6 +35,7 @@ from ..helpers.composite_helpers import (
     background_removal_with_alpha,
     build_moss_image_layout_prompt,
     crop_staged_layers_by_indices,
+    encode_background_removal_mask,
     execute_create_bounding_boxes,
     resolve_background_removal_model,
 )
@@ -352,7 +353,7 @@ class UC_UnifiedBackgroundReplace(io.ComfyNode):
             if foreground.shape[-1] < 3:
                 raise ValueError(f"Foreground image {index} must have at least three channels.")
             foreground = foreground[..., :3]
-            raw_mask = background_removal_model.encode_image(foreground)
+            raw_mask = encode_background_removal_mask(background_removal_model, foreground)
             if not torch.is_tensor(raw_mask):
                 raise ValueError(f"Background removal model returned an invalid mask for foreground image {index}.")
             if raw_mask.ndim == 4 and raw_mask.shape[1] == 1:
@@ -723,7 +724,7 @@ class UC_LayeredBackgroundComposite(io.ComfyNode):
             if foreground.shape[-1] < 3:
                 raise ValueError(f"Foreground input {key} must have at least three channels.")
             foreground = foreground[..., :3]
-            raw_mask = background_removal_model.encode_image(foreground)
+            raw_mask = encode_background_removal_mask(background_removal_model, foreground)
             if not torch.is_tensor(raw_mask):
                 raise ValueError(f"Background removal returned an invalid mask for {key}.")
             if raw_mask.ndim == 4 and raw_mask.shape[1] == 1:
@@ -882,7 +883,7 @@ class UC_MediaPipeFaceComposite(io.ComfyNode):
         source = source.to(target)
         source_oval_points = source_face["landmarks_xy"][ring]
         source_mask = _polygon_mask(source.shape[1], source.shape[2], source_oval_points, target.device, target.dtype)
-        foreground = background_removal_model.encode_image(source)
+        foreground = encode_background_removal_mask(background_removal_model, source)
         if foreground.shape[-2:] != source.shape[1:3]:
             foreground = _resize_mask(foreground, source.shape[2], source.shape[1], "bilinear")
         foreground = foreground[0].to(target).clamp(0.0, 1.0)

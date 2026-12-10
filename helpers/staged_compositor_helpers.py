@@ -1,22 +1,16 @@
-from collections import OrderedDict
-from collections.abc import MutableMapping
 import hashlib
 import json
 import logging
 import os
+from collections import OrderedDict
+from collections.abc import MutableMapping
 
 import folder_paths
 import numpy as np
 import torch
 import torch.nn.functional as F
-from PIL import Image
 from comfy_api.latest import io
-
-from .foreground_content_helpers import (
-    composite_foreground_content,
-    load_foreground_rgba,
-    parse_foreground_content,
-)
+from PIL import Image
 
 from .composite_helpers import (
     _DEFAULT_LAYER_PLACEMENT,
@@ -34,11 +28,11 @@ from .composite_helpers import (
     _resize_composite_mask,
     _save_editor_preview,
     _visible_placement_slices,
+    encode_background_removal_mask,
 )
-
+from .foreground_content_helpers import composite_foreground_content, load_foreground_rgba, parse_foreground_content
 
 _PAINT_LAYER_ENABLED = False
-
 
 _DEFAULT_CORNERS = ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0))
 
@@ -70,27 +64,22 @@ def staged_foreground_fingerprint(
     settings = {
         "model": model_identity,
         "background": {
-            key: background_options[key] for key in _BACKGROUND_STAGE_OPTION_KEYS
+            key: background_options[key]
+            for key in _BACKGROUND_STAGE_OPTION_KEYS
         },
     }
     if face_options is not None:
-        settings["face"] = {
-            key: face_options[key] for key in _FACE_STAGE_OPTION_KEYS
-        }
+        settings["face"] = {key: face_options[key] for key in _FACE_STAGE_OPTION_KEYS}
 
     digest = hashlib.sha256()
-    digest.update(
-        json.dumps(settings, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    )
+    digest.update(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     for socket, image in _ordered_single_foregrounds(foreground_images):
         if not torch.is_tensor(image):
             raise ValueError(f"Foreground input {socket} must be an IMAGE tensor.")
         pixels = image.detach().contiguous().to(device="cpu")
         digest.update(socket.encode("utf-8"))
         digest.update(str(pixels.dtype).encode("ascii"))
-        digest.update(
-            json.dumps(list(pixels.shape), separators=(",", ":")).encode("ascii")
-        )
+        digest.update(json.dumps(list(pixels.shape), separators=(",", ":")).encode("ascii"))
         digest.update(pixels.view(torch.uint8).numpy().tobytes())
     return digest.hexdigest()
 
@@ -142,9 +131,7 @@ def load_staged_paint_rgba(paint, width, height, device, dtype):
             if image.format != "PNG" or int(getattr(image, "n_frames", 1)) != 1:
                 raise ValueError("The staged paint asset must be one RGBA PNG image.")
             if image.mode != "RGBA":
-                raise ValueError(
-                    "The staged paint asset must preserve an RGBA channel."
-                )
+                raise ValueError("The staged paint asset must preserve an RGBA channel.")
             pixels = np.asarray(image, dtype=np.float32).copy() / 255.0
     except ValueError:
         raise
@@ -168,20 +155,17 @@ def paint_alpha_bounds(alpha):
 def _stored_tensor(tensor):
     import comfy.model_management
 
-    stored = (
-        tensor.detach()
-        .to(
-            device=comfy.model_management.intermediate_device(),
-            dtype=comfy.model_management.intermediate_dtype(),
-        )
-        .contiguous()
-    )
+    stored = (tensor.detach().to(
+        device=comfy.model_management.intermediate_device(),
+        dtype=comfy.model_management.intermediate_dtype(),
+    ).contiguous())
     if stored.untyped_storage().data_ptr() == tensor.untyped_storage().data_ptr():
         stored = stored.clone()
     return stored
 
 
 class RetainedStageCache(MutableMapping):
+
     def __init__(self, max_entries=8):
         self.max_entries = max(1, int(max_entries))
         self._entries = OrderedDict()
@@ -192,14 +176,11 @@ class RetainedStageCache(MutableMapping):
         return value
 
     def __setitem__(self, key, value):
-        layers = [
-            {
-                **layer,
-                "image": _stored_tensor(layer["image"]),
-                "mask": _stored_tensor(layer["mask"]),
-            }
-            for layer in value["layers"]
-        ]
+        layers = [{
+            **layer,
+            "image": _stored_tensor(layer["image"]),
+            "mask": _stored_tensor(layer["mask"]),
+        } for layer in value["layers"]]
         stored = {**value, "layers": layers, "_preview_cache": {}}
         self._entries.pop(key, None)
         self._entries[key] = stored
@@ -247,12 +228,7 @@ def bounded_editor_preview(image, longest_edge):
 def is_identity_projective_transform(corners, rotation):
     if float(rotation) != 0.0 or len(corners) != 4:
         return False
-    return all(
-        len(corner) == 2
-        and float(corner[0]) == expected[0]
-        and float(corner[1]) == expected[1]
-        for corner, expected in zip(corners, _DEFAULT_CORNERS)
-    )
+    return all(len(corner) == 2 and float(corner[0]) == expected[0] and float(corner[1]) == expected[1] for corner, expected in zip(corners, _DEFAULT_CORNERS))
 
 
 def projective_geometry(width, height, corners, rotation, *, device, dtype):
@@ -262,21 +238,15 @@ def projective_geometry(width, height, corners, rotation, *, device, dtype):
     destination = torch.tensor(corners, device=device, dtype=dtype)
     destination = destination * destination.new_tensor((half_width, half_height))
     angle = torch.deg2rad(destination.new_tensor(float(rotation)))
-    matrix = torch.stack(
-        (
-            torch.stack((torch.cos(angle), -torch.sin(angle))),
-            torch.stack((torch.sin(angle), torch.cos(angle))),
-        )
-    )
+    matrix = torch.stack((
+        torch.stack((torch.cos(angle), -torch.sin(angle))),
+        torch.stack((torch.sin(angle), torch.cos(angle))),
+    ))
     destination = destination @ matrix.T
     minimum = destination.amin(dim=0)
     maximum = destination.amax(dim=0)
-    output_width = max(
-        1, int(torch.ceil(maximum[0] - minimum[0] - 1e-6).item()) + 1
-    )
-    output_height = max(
-        1, int(torch.ceil(maximum[1] - minimum[1] - 1e-6).item()) + 1
-    )
+    output_width = max(1, int(torch.ceil(maximum[0] - minimum[0] - 1e-6).item()) + 1)
+    output_height = max(1, int(torch.ceil(maximum[1] - minimum[1] - 1e-6).item()) + 1)
     return destination - minimum, output_width, output_height
 
 
@@ -295,23 +265,19 @@ def projective_warp(image, mask, corners, rotation=0.0):
         device=device,
         dtype=dtype,
     )
-    source = destination.new_tensor(
-        (
-            (0.0, 0.0),
-            (float(width - 1), 0.0),
-            (float(width - 1), float(height - 1)),
-            (0.0, float(height - 1)),
-        )
-    )
+    source = destination.new_tensor((
+        (0.0, 0.0),
+        (float(width - 1), 0.0),
+        (float(width - 1), float(height - 1)),
+        (0.0, float(height - 1)),
+    ))
     rows, values = [], []
     for (x, y), (u, v) in zip(source, destination):
         zero, one = x.new_tensor(0), x.new_tensor(1)
-        rows.extend(
-            [
-                torch.stack((x, y, one, zero, zero, zero, -u * x, -u * y)),
-                torch.stack((zero, zero, zero, x, y, one, -v * x, -v * y)),
-            ]
-        )
+        rows.extend([
+            torch.stack((x, y, one, zero, zero, zero, -u * x, -u * y)),
+            torch.stack((zero, zero, zero, x, y, one, -v * x, -v * y)),
+        ])
         values.extend((u, v))
     solved = torch.linalg.solve(torch.stack(rows), torch.stack(values))
     inverse = torch.linalg.inv(torch.cat((solved, solved.new_ones(1))).reshape(3, 3))
@@ -319,32 +285,10 @@ def projective_warp(image, mask, corners, rotation=0.0):
     xs = torch.arange(output_width, device=device, dtype=dtype)
     x_coordinates = xs.unsqueeze(0)
     y_coordinates = ys.unsqueeze(1)
-    denominator = (
-        inverse[2, 0] * x_coordinates
-        + inverse[2, 1] * y_coordinates
-        + inverse[2, 2]
-    ).clamp(min=1e-8)
+    denominator = (inverse[2, 0] * x_coordinates + inverse[2, 1] * y_coordinates + inverse[2, 2]).clamp(min=1e-8)
     grid = image.new_empty((output_height, output_width, 2))
-    grid[..., 0] = (
-        (
-            inverse[0, 0] * x_coordinates
-            + inverse[0, 1] * y_coordinates
-            + inverse[0, 2]
-        )
-        / denominator
-        * (2.0 / max(width - 1, 1))
-        - 1.0
-    )
-    grid[..., 1] = (
-        (
-            inverse[1, 0] * x_coordinates
-            + inverse[1, 1] * y_coordinates
-            + inverse[1, 2]
-        )
-        / denominator
-        * (2.0 / max(height - 1, 1))
-        - 1.0
-    )
+    grid[..., 0] = ((inverse[0, 0] * x_coordinates + inverse[0, 1] * y_coordinates + inverse[0, 2]) / denominator * (2.0 / max(width - 1, 1)) - 1.0)
+    grid[..., 1] = ((inverse[1, 0] * x_coordinates + inverse[1, 1] * y_coordinates + inverse[1, 2]) / denominator * (2.0 / max(height - 1, 1)) - 1.0)
     rgba = torch.cat((image.movedim(-1, 1), mask.unsqueeze(1)), dim=1)
     warped = F.grid_sample(
         rgba,
@@ -370,9 +314,7 @@ def _stage_layered_foregrounds(
 ):
     foregrounds = _ordered_single_foregrounds(foreground_images)
     if not foregrounds:
-        raise ValueError(
-            "Layered foreground staging requires at least one foreground image."
-        )
+        raise ValueError("Layered foreground staging requires at least one foreground image.")
     layers = []
     full_alpha_by_socket = {}
     placements = _parse_layer_placements(placement_data)
@@ -381,9 +323,7 @@ def _stage_layered_foregrounds(
     processing_size = requested_size or model_size
     for key, foreground in foregrounds:
         if foreground.shape[-1] < 3:
-            raise ValueError(
-                f"Foreground input {key} must have at least three channels."
-            )
+            raise ValueError(f"Foreground input {key} must have at least three channels.")
         embedded_alpha = foreground[..., 3] if foreground.shape[-1] >= 4 else None
         foreground = foreground[..., :3]
         source_height, source_width = foreground.shape[1:3]
@@ -391,17 +331,9 @@ def _stage_layered_foregrounds(
         if embedded_alpha is not None:
             # A supplied alpha channel is an explicit foreground matte. Preserve
             # it exactly instead of replacing it with a removal-model estimate.
-            refined = (
-                embedded_alpha[0]
-                .to(device=foreground.device, dtype=foreground.dtype)
-                .clamp(0.0, 1.0)
-            )
+            refined = (embedded_alpha[0].to(device=foreground.device, dtype=foreground.dtype).clamp(0.0, 1.0))
             full_alpha = refined
-            if (
-                retain_full_alpha
-                and processing_size > 0
-                and max(source_height, source_width) > processing_size
-            ):
+            if (retain_full_alpha and processing_size > 0 and max(source_height, source_width) > processing_size):
                 scale = processing_size / max(source_height, source_width)
                 full_alpha = _resize_composite_mask(
                     full_alpha[None],
@@ -413,10 +345,7 @@ def _stage_layered_foregrounds(
             channel_minimum = foreground.amin(dim=(1, 2))
             channel_maximum = foreground.amax(dim=(1, 2))
             solid_color = torch.equal(channel_minimum, channel_maximum)
-            if (
-                processing_size > 0
-                and max(source_height, source_width) > processing_size
-            ):
+            if (processing_size > 0 and max(source_height, source_width) > processing_size):
                 scale = processing_size / max(source_height, source_width)
                 mask_input_height = max(1, round(source_height * scale))
                 mask_input_width = max(1, round(source_width * scale))
@@ -428,19 +357,15 @@ def _stage_layered_foregrounds(
                 )
             else:
                 mask_input = foreground
-            raw_mask = background_removal_model.encode_image(mask_input)
+            raw_mask = encode_background_removal_mask(background_removal_model, mask_input)
             if not torch.is_tensor(raw_mask):
-                raise ValueError(
-                    f"Background removal returned an invalid mask for {key}."
-                )
+                raise ValueError(f"Background removal returned an invalid mask for {key}.")
             if raw_mask.ndim == 4 and raw_mask.shape[1] == 1:
                 raw_mask = raw_mask[:, 0]
             elif raw_mask.ndim == 4 and raw_mask.shape[-1] == 1:
                 raw_mask = raw_mask[..., 0]
             if raw_mask.ndim != 3 or raw_mask.shape[0] != 1:
-                raise ValueError(
-                    f"Background removal must return one [batch, height, width] mask for {key}."
-                )
+                raise ValueError(f"Background removal must return one [batch, height, width] mask for {key}.")
             if raw_mask.shape[-2:] != mask_input.shape[1:3]:
                 raw_mask = _resize_composite_mask(
                     raw_mask,
@@ -448,11 +373,7 @@ def _stage_layered_foregrounds(
                     mask_input.shape[1],
                     mask_resize_method,
                 )
-            working_alpha = (
-                raw_mask[0]
-                .to(device=foreground.device, dtype=foreground.dtype)
-                .clamp(0.0, 1.0)
-            )
+            working_alpha = (raw_mask[0].to(device=foreground.device, dtype=foreground.dtype).clamp(0.0, 1.0))
             full_alpha = working_alpha
             refined = _refine_foreground_mask(
                 raw_mask[0],
@@ -477,9 +398,7 @@ def _stage_layered_foregrounds(
         occupied_rows = torch.nonzero(occupied.any(dim=1), as_tuple=False).flatten()
         occupied_columns = torch.nonzero(occupied.any(dim=0), as_tuple=False).flatten()
         if occupied_rows.numel() == 0 or occupied_columns.numel() == 0:
-            raise ValueError(
-                f"Background removal produced an empty foreground mask for {key}."
-            )
+            raise ValueError(f"Background removal produced an empty foreground mask for {key}.")
         mask_height, mask_width = refined.shape
         mask_top = int(occupied_rows[0])
         mask_bottom = int(occupied_rows[-1]) + 1
@@ -501,21 +420,19 @@ def _stage_layered_foregrounds(
                 mask_resize_method,
             )
         if flip_horizontal:
-            cropped_image = torch.flip(cropped_image, dims=(2,))
-            cropped_mask = torch.flip(cropped_mask, dims=(2,))
+            cropped_image = torch.flip(cropped_image, dims=(2, ))
+            cropped_mask = torch.flip(cropped_mask, dims=(2, ))
         if flip_vertical:
-            cropped_image = torch.flip(cropped_image, dims=(1,))
-            cropped_mask = torch.flip(cropped_mask, dims=(1,))
-        layers.append(
-            {
-                "socket": key,
-                "image": cropped_image,
-                "mask": cropped_mask,
-                "flip_horizontal": flip_horizontal,
-                "flip_vertical": flip_vertical,
-                "uses_embedded_alpha": uses_embedded_alpha,
-            }
-        )
+            cropped_image = torch.flip(cropped_image, dims=(1, ))
+            cropped_mask = torch.flip(cropped_mask, dims=(1, ))
+        layers.append({
+            "socket": key,
+            "image": cropped_image,
+            "mask": cropped_mask,
+            "flip_horizontal": flip_horizontal,
+            "flip_vertical": flip_vertical,
+            "uses_embedded_alpha": uses_embedded_alpha,
+        })
     staged = {
         "version": 1,
         "layers": layers,
@@ -524,29 +441,18 @@ def _stage_layered_foregrounds(
     return (staged, full_alpha_by_socket) if retain_full_alpha else staged
 
 
-
-
-def _apply_staged_layer_options(
-    staged, foreground_blend, face_blend, face_feather_radius
-):
+def _apply_staged_layer_options(staged, foreground_blend, face_blend, face_feather_radius):
     foreground_factor = 0.5 + 0.5 * float(foreground_blend)
     face_factor = 0.5 + 0.5 * float(face_blend)
     return {
         **staged,
-        "layers": [
-            {
-                **layer,
-                "blend_factor": face_factor
-                if layer.get("is_face")
-                else foreground_factor,
-                **(
-                    {"feather_radius": int(face_feather_radius)}
-                    if layer.get("is_face")
-                    else {}
-                ),
-            }
-            for layer in staged["layers"]
-        ],
+        "layers": [{
+            **layer,
+            "blend_factor": face_factor if layer.get("is_face") else foreground_factor,
+            **({
+                "feather_radius": int(face_feather_radius)
+            } if layer.get("is_face") else {}),
+        } for layer in staged["layers"]],
     }
 
 
@@ -558,45 +464,32 @@ def _preview_staged_foregrounds(
     image_resize_method="auto",
     mask_resize_method="auto",
 ):
-    if (
-        not torch.is_tensor(background)
-        or background.ndim != 4
-        or background.shape[0] != 1
-    ):
-        raise ValueError(
-            "Staged Layered Background Composite requires exactly one background image."
-        )
+    if (not torch.is_tensor(background) or background.ndim != 4 or background.shape[0] != 1):
+        raise ValueError("Staged Layered Background Composite requires exactly one background image.")
     if background.shape[-1] < 3:
         raise ValueError("Background image must have at least three channels.")
-    if (
-        not isinstance(staged_foregrounds, dict)
-        or staged_foregrounds.get("version") != 1
-    ):
+    if (not isinstance(staged_foregrounds, dict) or staged_foregrounds.get("version") != 1):
         raise ValueError("Staged foreground data is missing or incompatible.")
     layers = staged_foregrounds.get("layers")
     if not isinstance(layers, list) or not layers:
         raise ValueError("Staged foreground data contains no layers.")
     background_height, background_width = background.shape[1:3]
-    preview_resolution = int(
-        staged_foregrounds.get("mask_processing_resolution", 0) or 0
-    )
+    preview_resolution = int(staged_foregrounds.get("mask_processing_resolution", 0) or 0)
     editor_metadata = {
         "version": 1,
         "stage_mode": "fresh",
-        "background": {"width": background_width, "height": background_height},
+        "background": {
+            "width": background_width,
+            "height": background_height
+        },
         "layers": [],
     }
     if staged_foregrounds.get("background_removal_model_name"):
-        editor_metadata["background_removal_model_name"] = staged_foregrounds[
-            "background_removal_model_name"
-        ]
+        editor_metadata["background_removal_model_name"] = staged_foregrounds["background_removal_model_name"]
     for layer in layers:
         crop = layer["image"]
         layer_feather = int(layer.get("feather_radius", feather_radius))
-        applies_feather = bool(
-            layer_feather
-            and (layer.get("is_face") or not layer.get("uses_embedded_alpha", False))
-        )
+        applies_feather = bool(layer_feather and (layer.get("is_face") or not layer.get("uses_embedded_alpha", False)))
         entry = {
             "socket": layer["socket"],
             "crop_width": crop.shape[2],
@@ -612,9 +505,7 @@ def _preview_staged_foregrounds(
                 alpha = layer["mask"][0]
                 if applies_feather:
                     alpha = _feather_mask(alpha, -layer_feather)
-                rgba = torch.cat(
-                    (crop[0], alpha.unsqueeze(-1)), dim=-1
-                ).unsqueeze(0)
+                rgba = torch.cat((crop[0], alpha.unsqueeze(-1)), dim=-1).unsqueeze(0)
                 return bounded_editor_preview(rgba, preview_resolution)
 
             entry["preview"] = cached_layer_preview(
@@ -626,9 +517,7 @@ def _preview_staged_foregrounds(
                     preview_resolution,
                 ),
                 build_preview_tensor,
-                lambda image: _save_editor_preview(
-                    image, f"UC_layered_{layer['socket']}"
-                ),
+                lambda image: _save_editor_preview(image, f"UC_layered_{layer['socket']}"),
             )
         except Exception:
             logging.warning(
@@ -656,20 +545,14 @@ def _ordered_staged_layers(staged_foregrounds, placement_data):
     placement_version, _, _, workspace_padding = _parse_layer_payload(placement_data)
     paint = _parse_paint_layer(placement_data) if _PAINT_LAYER_ENABLED else None
     content = parse_foreground_content(placement_data)
-    layers_by_socket = {
-        layer["socket"]: {**layer, "foreground_content": content.get(layer["socket"], {})}
-        for layer in layers
-    }
+    layers_by_socket = {layer["socket"]: {**layer, "foreground_content": content.get(layer["socket"], {})} for layer in layers}
     if paint is not None:
         layers_by_socket[_PAINT_LAYER_KEY] = {
             "socket": _PAINT_LAYER_KEY,
             "is_paint": True,
             "paint": paint,
         }
-    ordered = [
-        layers_by_socket[key]
-        for key in _ordered_layer_keys(placement_data, layers_by_socket)
-    ]
+    ordered = [layers_by_socket[key] for key in _ordered_layer_keys(placement_data, layers_by_socket)]
     return ordered, placements, placement_version, workspace_padding
 
 
@@ -695,11 +578,7 @@ def _prepare_staged_layer(
     placement = placements.get(
         key,
         {
-            **(
-                _DEFAULT_LAYER_PLACEMENT_V2
-                if placement_version >= 2
-                else _DEFAULT_LAYER_PLACEMENT
-            ),
+            **(_DEFAULT_LAYER_PLACEMENT_V2 if placement_version >= 2 else _DEFAULT_LAYER_PLACEMENT),
             "_version": placement_version,
         },
     )
@@ -708,24 +587,18 @@ def _prepare_staged_layer(
     excluded = not placement.get("included", True)
     staged_flip = bool(layer.get("flip_horizontal", False))
     if staged_flip != bool(placement.get("flip_horizontal", False)):
-        crop = torch.flip(crop, dims=(2,))
-        crop_mask = torch.flip(crop_mask, dims=(2,))
+        crop = torch.flip(crop, dims=(2, ))
+        crop_mask = torch.flip(crop_mask, dims=(2, ))
     staged_flip_vertical = bool(layer.get("flip_vertical", False))
     if staged_flip_vertical != bool(placement.get("flip_vertical", False)):
-        crop = torch.flip(crop, dims=(1,))
-        crop_mask = torch.flip(crop_mask, dims=(1,))
-    target_longest = max(
-        1, round(min(background_height, background_width) * placement["scale"])
-    )
+        crop = torch.flip(crop, dims=(1, ))
+        crop_mask = torch.flip(crop_mask, dims=(1, ))
+    target_longest = max(1, round(min(background_height, background_width) * placement["scale"]))
     scale = target_longest / max(crop_height, crop_width)
     placed_height = max(1, round(crop_height * scale))
     placed_width = max(1, round(crop_width * scale))
-    resized_foreground = _resize_composite_image(
-        crop, placed_width, placed_height, image_resize_method
-    ).to(reference)
-    resized_mask = _resize_composite_mask(
-        crop_mask, placed_width, placed_height, mask_resize_method
-    ).to(reference)
+    resized_foreground = _resize_composite_image(crop, placed_width, placed_height, image_resize_method).to(reference)
+    resized_mask = _resize_composite_mask(crop_mask, placed_width, placed_height, mask_resize_method).to(reference)
     if placement_version == 3:
         resized_foreground, resized_mask = projective_warp(
             resized_foreground,
@@ -736,38 +609,26 @@ def _prepare_staged_layer(
         placed_height, placed_width = resized_foreground.shape[1:3]
     resized_mask = resized_mask[0]
     layer_feather = int(layer.get("feather_radius", feather_radius))
-    placed_feather = (
-        max(1, round(layer_feather * scale))
-        if layer.get("is_face") and layer_feather
-        else layer_feather
-    )
-    alpha = (
-        resized_mask
-        if (layer.get("uses_embedded_alpha", False) and not layer.get("is_face"))
-        or not placed_feather
-        else _feather_mask(resized_mask, -placed_feather)
-    )
+    placed_feather = (max(1, round(layer_feather * scale)) if layer.get("is_face") and layer_feather else layer_feather)
+    alpha = (resized_mask if (layer.get("uses_embedded_alpha", False) and not layer.get("is_face")) or not placed_feather else _feather_mask(resized_mask, -placed_feather))
     # Annotations are canonical/unflipped, unlike retained crops. Transform them
     # to the same placed frame, then combine after the original matte is feathered.
     for kind in ("object_erase", "brush", "text"):
         part = layer.get("foreground_content", {}).get(kind, {})
-        visible = (
-            layer.get("foreground_content", {}).get("brush", {}).get("visible", True)
-            if kind == "object_erase" else part.get("visible", True)
-        )
+        visible = (layer.get("foreground_content", {}).get("brush", {}).get("visible", True) if kind == "object_erase" else part.get("visible", True))
         if visible and part.get("asset"):
             overlay = load_foreground_rgba(part["asset"], reference)
-            overlay = resize_paint_rgba(
-                overlay, max(1, round(crop_width * scale)), max(1, round(crop_height * scale))
-            )
+            overlay = resize_paint_rgba(overlay, max(1, round(crop_width * scale)), max(1, round(crop_height * scale)))
             if placement.get("flip_horizontal", False):
-                overlay = torch.flip(overlay, dims=(2,))
+                overlay = torch.flip(overlay, dims=(2, ))
             if placement.get("flip_vertical", False):
-                overlay = torch.flip(overlay, dims=(1,))
+                overlay = torch.flip(overlay, dims=(1, ))
             if placement_version == 3:
                 overlay_rgb, overlay_alpha = projective_warp(
-                    overlay[..., :3], overlay[..., 3],
-                    placement.get("corners", _DEFAULT_CORNERS), placement.get("rotation", 0.0),
+                    overlay[..., :3],
+                    overlay[..., 3],
+                    placement.get("corners", _DEFAULT_CORNERS),
+                    placement.get("rotation", 0.0),
                 )
                 overlay = torch.cat((overlay_rgb, overlay_alpha[..., None]), dim=-1)
             if kind == "object_erase":
@@ -782,18 +643,14 @@ def _prepare_staged_layer(
         placement,
         workspace_padding if placement_version >= 2 else 0.0,
     )
-    slices = (
-        None
-        if excluded
-        else _visible_placement_slices(
-            background_width,
-            background_height,
-            placed_width,
-            placed_height,
-            offset_x,
-            offset_y,
-        )
-    )
+    slices = (None if excluded else _visible_placement_slices(
+        background_width,
+        background_height,
+        placed_width,
+        placed_height,
+        offset_x,
+        offset_y,
+    ))
     return {
         "socket": key,
         "image": resized_foreground,
@@ -804,10 +661,7 @@ def _prepare_staged_layer(
         "preview_crop": preview_crop,
         "preview_mask": preview_mask,
         "preview_feather": layer_feather,
-        "preview_applies_feather": bool(
-            layer_feather
-            and (layer.get("is_face") or not layer.get("uses_embedded_alpha", False))
-        ),
+        "preview_applies_feather": bool(layer_feather and (layer.get("is_face") or not layer.get("uses_embedded_alpha", False))),
         "flip_horizontal": staged_flip,
         "flip_vertical": staged_flip_vertical,
         "is_face": bool(layer.get("is_face", False)),
@@ -825,30 +679,17 @@ def _composite_staged_foregrounds(
     image_resize_method="auto",
     mask_resize_method="auto",
 ):
-    if (
-        not torch.is_tensor(background)
-        or background.ndim != 4
-        or background.shape[0] != 1
-    ):
-        raise ValueError(
-            "Staged Layered Background Composite requires exactly one background image."
-        )
+    if (not torch.is_tensor(background) or background.ndim != 4 or background.shape[0] != 1):
+        raise ValueError("Staged Layered Background Composite requires exactly one background image.")
     if background.shape[-1] < 3:
         raise ValueError("Background image must have at least three channels.")
-    if (
-        not isinstance(staged_foregrounds, dict)
-        or staged_foregrounds.get("version") != 1
-    ):
+    if (not isinstance(staged_foregrounds, dict) or staged_foregrounds.get("version") != 1):
         raise ValueError("Staged foreground data is missing or incompatible.")
-    layers, placements, placement_version, workspace_padding = (
-        _ordered_staged_layers(staged_foregrounds, placement_data)
-    )
+    layers, placements, placement_version, workspace_padding = (_ordered_staged_layers(staged_foregrounds, placement_data))
     scene = background[..., :3].clone()
     background_height, background_width = scene.shape[1:3]
     combined_mask = scene.new_zeros((1, background_height, background_width))
-    layer_masks = scene.new_zeros(
-        (len(layers), background_height, background_width)
-    )
+    layer_masks = scene.new_zeros((len(layers), background_height, background_width))
     layer_boxes = []
     editor_layers = []
 
@@ -866,12 +707,8 @@ def _composite_staged_foregrounds(
             layer_mask = paint_alpha if included else torch.zeros_like(paint_alpha)
             layer_box = paint_alpha_bounds(layer_mask)
             if included:
-                scene[0] = scene[0] * (1.0 - paint_alpha.unsqueeze(-1)) + paint_rgba[
-                    0, ..., :3
-                ] * paint_alpha.unsqueeze(-1)
-                combined_mask[0] = combined_mask[0] + paint_alpha * (
-                    1.0 - combined_mask[0]
-                )
+                scene[0] = scene[0] * (1.0 - paint_alpha.unsqueeze(-1)) + paint_rgba[0, ..., :3] * paint_alpha.unsqueeze(-1)
+                combined_mask[0] = combined_mask[0] + paint_alpha * (1.0 - combined_mask[0])
             layer_boxes.append(layer_box)
             layer_masks[layer_index].copy_(layer_mask)
             continue
@@ -900,9 +737,7 @@ def _composite_staged_foregrounds(
                 source_left,
                 source_right,
             ) = slices
-            base_alpha = prepared["alpha"][
-                source_top:source_bottom, source_left:source_right
-            ]
+            base_alpha = prepared["alpha"][source_top:source_bottom, source_left:source_right]
             layer_masks[
                 layer_index,
                 destination_top:destination_bottom,
@@ -921,9 +756,7 @@ def _composite_staged_foregrounds(
             ]
             blend_factor = prepared["blend_factor"]
             placed_alpha = base_alpha * (1.0 - mask_region * (1.0 - blend_factor))
-            placed_foreground = prepared["image"][
-                0, source_top:source_bottom, source_left:source_right
-            ]
+            placed_foreground = prepared["image"][0, source_top:source_bottom, source_left:source_right]
             region = scene[
                 0,
                 destination_top:destination_bottom,
@@ -933,9 +766,7 @@ def _composite_staged_foregrounds(
                 0,
                 destination_top:destination_bottom,
                 destination_left:destination_right,
-            ] = region * (
-                1.0 - placed_alpha.unsqueeze(-1)
-            ) + placed_foreground * placed_alpha.unsqueeze(-1)
+            ] = region * (1.0 - placed_alpha.unsqueeze(-1)) + placed_foreground * placed_alpha.unsqueeze(-1)
             combined_mask[
                 0,
                 destination_top:destination_bottom,
@@ -946,13 +777,14 @@ def _composite_staged_foregrounds(
 
     editor_metadata = {
         "version": 1,
-        "background": {"width": background_width, "height": background_height},
+        "background": {
+            "width": background_width,
+            "height": background_height
+        },
         "layers": [],
     }
     if staged_foregrounds.get("background_removal_model_name"):
-        editor_metadata["background_removal_model_name"] = staged_foregrounds[
-            "background_removal_model_name"
-        ]
+        editor_metadata["background_removal_model_name"] = staged_foregrounds["background_removal_model_name"]
     if stage_mode:
         editor_metadata["stage_mode"] = stage_mode
     for layer in editor_layers:
@@ -975,9 +807,7 @@ def _composite_staged_foregrounds(
                 alpha = layer["preview_mask"][0]
                 if layer["preview_applies_feather"]:
                     alpha = _feather_mask(alpha, -layer["preview_feather"])
-                return torch.cat(
-                    (layer["preview_crop"][0], alpha.unsqueeze(-1)), dim=-1
-                ).unsqueeze(0)
+                return torch.cat((layer["preview_crop"][0], alpha.unsqueeze(-1)), dim=-1).unsqueeze(0)
 
             entry["preview"] = cached_layer_preview(
                 staged_foregrounds,
@@ -987,9 +817,7 @@ def _composite_staged_foregrounds(
                     layer["preview_feather"] if layer["preview_applies_feather"] else 0,
                 ),
                 build_preview_tensor,
-                lambda image: _save_editor_preview(
-                    image, f"UC_layered_{layer['socket']}"
-                ),
+                lambda image: _save_editor_preview(image, f"UC_layered_{layer['socket']}"),
             )
         except Exception:
             logging.warning(
@@ -1016,24 +844,13 @@ def _composite_staged_individual_foregrounds(
     image_resize_method="auto",
     mask_resize_method="auto",
 ):
-    if (
-        not torch.is_tensor(background)
-        or background.ndim != 4
-        or background.shape[0] != 1
-    ):
-        raise ValueError(
-            "Staged Individual Composites requires exactly one background image."
-        )
+    if (not torch.is_tensor(background) or background.ndim != 4 or background.shape[0] != 1):
+        raise ValueError("Staged Individual Composites requires exactly one background image.")
     if background.shape[-1] < 3:
         raise ValueError("Background image must have at least three channels.")
-    if (
-        not isinstance(staged_foregrounds, dict)
-        or staged_foregrounds.get("version") != 1
-    ):
+    if (not isinstance(staged_foregrounds, dict) or staged_foregrounds.get("version") != 1):
         raise ValueError("Staged foreground data is missing or incompatible.")
-    layers, placements, placement_version, workspace_padding = (
-        _ordered_staged_layers(staged_foregrounds, placement_data)
-    )
+    layers, placements, placement_version, workspace_padding = (_ordered_staged_layers(staged_foregrounds, placement_data))
     background_rgb = background[..., :3]
     background_height, background_width = background_rgb.shape[1:3]
     included_layers = []
@@ -1044,12 +861,8 @@ def _composite_staged_individual_foregrounds(
             included = placements.get(layer["socket"], {}).get("included", True)
         if included:
             included_layers.append(layer)
-    composites = background_rgb.new_empty(
-        (len(included_layers), background_height, background_width, 3)
-    )
-    masks = background_rgb.new_zeros(
-        (len(included_layers), background_height, background_width)
-    )
+    composites = background_rgb.new_empty((len(included_layers), background_height, background_width, 3))
+    masks = background_rgb.new_zeros((len(included_layers), background_height, background_width))
     boxes = []
     for layer_index, layer in enumerate(included_layers):
         individual = background_rgb.clone()
@@ -1092,12 +905,8 @@ def _composite_staged_individual_foregrounds(
                     source_left,
                     source_right,
                 ) = slices
-                alpha = prepared["alpha"][
-                    source_top:source_bottom, source_left:source_right
-                ].unsqueeze(-1)
-                foreground = prepared["image"][
-                    0, source_top:source_bottom, source_left:source_right
-                ]
+                alpha = prepared["alpha"][source_top:source_bottom, source_left:source_right].unsqueeze(-1)
+                foreground = prepared["image"][0, source_top:source_bottom, source_left:source_right]
                 masks[
                     layer_index,
                     destination_top:destination_bottom,

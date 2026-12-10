@@ -1,3 +1,4 @@
+import inspect
 import json
 import logging
 import math
@@ -118,6 +119,20 @@ def resolve_background_removal_model(model=None):
     return model if model is not None else _load_internal_background_removal_model(_DEFAULT_BACKGROUND_REMOVAL_MODEL)
 
 
+def encode_background_removal_mask(model, image):
+    """Forward model.image_size (such as 2048 for BiRefNet HR) when encode_image accepts image_size, preserving 1-arg custom wrappers."""
+    encode_fn = model.encode_image
+    model_size = int(getattr(model, "image_size", 0) or 0)
+    if model_size > 0:
+        try:
+            params = inspect.signature(encode_fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "image_size" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return encode_fn(image, image_size=model_size)
+    return encode_fn(image)
+
+
 def background_removal_with_alpha(image, model, background_options=None):
     """Return source-resolution straight RGBA and its exact alpha mask."""
     if not torch.is_tensor(image) or image.ndim != 4:
@@ -148,7 +163,7 @@ def background_removal_with_alpha(image, model, background_options=None):
                     "auto",
                 )
 
-        raw_mask = model.encode_image(mask_input)
+        raw_mask = encode_background_removal_mask(model, mask_input)
         if not torch.is_tensor(raw_mask):
             raise ValueError("Background removal returned an invalid mask.")
         if raw_mask.ndim == 4 and raw_mask.shape[1] == 1:
