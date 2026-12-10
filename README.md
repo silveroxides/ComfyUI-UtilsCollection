@@ -468,11 +468,13 @@ backend. Connect its `model` output in place of the original model. The
 requiring special LoRAs or weights. Keep `keep_percent` around `20.0` as a
 balanced default (higher = closer to full quality, lower = faster). Raise
 `start_percent` or lower `end_percent` to keep early composition or final
-finishing steps at full quality (connect the optional `sigmas` input when using
-manual sigmas, distilled low-step schedules, or partial denoise so those
-percentages align with your exact steps). If your installed `comfy-kitchen` wheel does
-not include Spark-Attn yet, the node stops with a clear update message instead
-of failing with an internal error.
+finishing steps at full quality; active step ranges are resolved automatically
+from the sampler's active sigma schedule at runtime. On MiniMax H3 reference-video
+or multi-reference runs, switch `sink_conditioning` from `exact_kv_and_rows` to
+`text_and_audio` to keep prompt and audio at full quality while letting large
+reference visuals benefit from sparse speedup. If your installed
+`comfy-kitchen` wheel does not include Spark-Attn yet, the node stops with a
+clear update message instead of failing with an internal error.
 
 SLA uses its selected `dense_backend` for deliberate dense steps and sparse
 fallbacks. `auto` retains the incoming ComfyUI-selected attention callable. No
@@ -483,7 +485,8 @@ precision via Triton without INT8 quality loss. Keep `start_percent=0.0` and
 `end_percent=1.0` for 2-step or 4-step pi-H3 adapters, or raise `start_percent`
 on longer runs to keep early scene layout at full quality.
 `sink_conditioning="exact_kv_and_rows"` keeps prompt, reference media, and
-generated audio at full quality.
+generated audio at full quality, while `text_and_audio` protects prompt and
+audio only so large reference videos run faster.
 
 #### SageAttention MiniMax H3 memory option
 
@@ -614,7 +617,7 @@ scheduler selectors. The Power Shift scheduler was inspired by
 values without changing its shape or number of steps.
 
 `UC_PiFlowScheduler` builds a shifted few-step schedule with an independently
-scaled final step using the connected model's flow shift. Pick a `Preset`
+scaled final step using the connected model's flow shift. Pick a `preset`
 (`pi-H3 v1.5 (4-step)`, `pi-H3 v1.5 (2-step)`, `pi-H3 v1 (4-step)`, or
 `pi-H3 v1 (2-step)`) to apply the matching schedule with a single dropdown, or
 select `custom` to expose manual `steps`, `min_raw_t`, `max_raw_t`, and
@@ -628,6 +631,14 @@ scheduler when setting image-to-image noise levels. Connect
 sigma removal. Radiance Shift performs its required compensated removal
 internally. Sigmoid Offset retains its model-specific `start_sigma`
 adjustment.
+
+### Unified Noise
+
+`UC_UnifiedNoise` generates starting noise for `SamplerCustomAdvanced` across
+image, video, and joint audio-video models (`NestedTensor` latents such as
+MiniMax H3 and LTX-2), supporting standard Gaussian, fractal, pyramid, Perlin,
+wavelet, Brownian, Laplacian, and Student-t noise patterns along with optional
+temporal frame coherence for video latents.
 
 ### Logic and math
 

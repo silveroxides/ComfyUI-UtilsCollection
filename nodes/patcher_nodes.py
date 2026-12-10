@@ -169,7 +169,7 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
                         options=list(SOL_SINK_CONDITIONING_MODES),
                         default="exact_kv_and_rows",
                         advanced=True,
-                        tooltip="MiniMax H3 only (safely ignored on other models). Controls how strongly your prompt, reference media, and audio are protected at full quality. exact_kv_and_rows (default) protects everything; exact_kv protects reference inputs only; off disables protection for maximum speed.",
+                        tooltip="MiniMax H3 only (safely ignored on other models). Controls which inputs stay at full quality instead of sparse speedup. exact_kv_and_rows (default) protects prompt, reference media, and audio in full; text_and_audio protects prompt and all audio in full while speeding up large reference images or reference videos alongside generated frames; exact_kv protects reference keys only; off disables protection for maximum speed.",
                     ),
                     io.Combo.Input(
                         "dense_backend",
@@ -198,7 +198,7 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
                     io.Combo.Input("block_size", options=[64, 128], default=64, tooltip="Size of each attention region. 64 (default) keeps finer detail; 128 can run faster on long clips."),
                     io.Float.Input("start_percent", default=0.0, min=0.0, max=1.0, step=0.01, tooltip="When speedup begins during generation. Default 0.0 speeds up from the first step (best for 2-step and 4-step pi-H3). Raise to around 0.2 on longer runs to protect early scene layout at full quality."),
                     io.Float.Input("end_percent", default=1.0, min=0.0, max=1.0, step=0.01, tooltip="When speedup ends during generation. Default 1.0 keeps it active through the final step. Lower it to run the final finishing steps at full quality."),
-                    io.Combo.Input("sink_conditioning", options=list(SOL_SINK_CONDITIONING_MODES), default="exact_kv_and_rows", tooltip="How strictly to protect the prompt, reference media, and audio at full quality. exact_kv_and_rows (default) protects references and generated audio; exact_kv protects references only; off disables protection for maximum speed."),
+                    io.Combo.Input("sink_conditioning", options=list(SOL_SINK_CONDITIONING_MODES), default="exact_kv_and_rows", tooltip="How strictly to protect the prompt, reference media, and audio at full quality. exact_kv_and_rows (default) protects references and generated audio; text_and_audio protects prompt and all audio in full while speeding up reference images and reference videos; exact_kv protects references only; off disables protection for maximum speed."),
                     io.Combo.Input("dense_backend", options=list(SLA_DENSE_BACKENDS), default="auto", tooltip="Attention engine used on full-quality steps or when speedup does not apply. Auto (default) uses ComfyUI's normal attention."),
                 ],
             ),

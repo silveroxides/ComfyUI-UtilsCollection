@@ -1539,7 +1539,8 @@ class MiniMaxH3SlaAttentionConfig:
         return _parse_h3_sla_dense_steps(self.dense_steps)
 
 
-SOL_SINK_CONDITIONING_MODES = ("exact_kv_and_rows", "exact_kv", "off")
+H3_TEXT_AND_AUDIO_SEGMENT_KINDS = ("text", "cond_audio", "ref_audio", "audio")
+SOL_SINK_CONDITIONING_MODES = ("exact_kv_and_rows", "text_and_audio", "exact_kv", "off")
 
 
 @dataclass(frozen=True)
@@ -1564,7 +1565,7 @@ class MiniMaxH3SolAttentionConfig:
         if self.start_percent > self.end_percent:
             raise ValueError("MiniMax H3 Sol start_percent must be less than or equal to end_percent.")
         if self.sink_conditioning not in SOL_SINK_CONDITIONING_MODES:
-            raise ValueError("MiniMax H3 Sol sink_conditioning must be exact_kv_and_rows, exact_kv, or off.")
+            raise ValueError("MiniMax H3 Sol sink_conditioning must be exact_kv_and_rows, text_and_audio, exact_kv, or off.")
         if self.dense_backend not in SLA_DENSE_BACKENDS:
             raise ValueError("Choose a supported MiniMax H3 Sol dense backend.")
         if self.minimum_sequence_length < 0:
@@ -1594,7 +1595,7 @@ class SparkAttentionConfig:
         if self.min_tokens < 0:
             raise ValueError("Spark-Attn min_tokens must be zero or greater.")
         if self.sink_conditioning not in SOL_SINK_CONDITIONING_MODES:
-            raise ValueError("Spark-Attn sink_conditioning must be exact_kv_and_rows, exact_kv, or off.")
+            raise ValueError("Spark-Attn sink_conditioning must be exact_kv_and_rows, text_and_audio, exact_kv, or off.")
         if self.dense_backend not in SLA_DENSE_BACKENDS:
             raise ValueError("Choose a supported Spark-Attn dense backend.")
         return self
@@ -1950,6 +1951,7 @@ def _patch_h3_radial_attention(model: Any, config: MiniMaxH3RadialAttentionConfi
     attention_head_dims = {block.attn.head_dim for block in diffusion_model.blocks}
     if not attention_head_dims <= {64, 128}:
         raise ValueError("MiniMax H3 Radial requires a 64 or 128 dimension attention head.")
+    _clear_prior_unified_attention(patched)
     options = _ensure_transformer_options(patched)
     options[UNIFIED_ATTENTION_OWNER_KEY] = "Sparse / MiniMax H3 Radial"
     patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_RADIAL_WRAPPER_KEY)
@@ -2297,6 +2299,7 @@ def _patch_h3_sla_attention(model: Any, config: MiniMaxH3SlaAttentionConfig) -> 
     if {block.attn.head_dim for block in diffusion_model.blocks} != {128}:
         raise ValueError("MiniMax H3 SLA requires 128-dimensional attention heads.")
     state = {"history": {}, "reported_fallbacks": set(), "sparse_disabled_reason": None, "dense_backend": _resolve_h3_sla_dense_backend(config.dense_backend)}
+    _clear_prior_unified_attention(patched)
     options = _ensure_transformer_options(patched)
     options[UNIFIED_ATTENTION_OWNER_KEY] = "Sparse / MiniMax H3 SLA"
     options["optimized_attention_override"] = _make_h3_sla_override(config, state)
@@ -2346,11 +2349,29 @@ def _sol_pool_blocks(value: torch.Tensor, block_size: int) -> tuple[torch.Tensor
     return means, sums, lengths
 
 
+def _merge_contiguous_spans(spans: Sequence[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+    merged: list[tuple[int, int]] = []
+    for start, stop in spans:
+        if stop <= start:
+            continue
+        if merged and merged[-1][1] == start:
+            merged[-1] = (merged[-1][0], stop)
+        else:
+            merged.append((start, stop))
+    return tuple(merged)
+
+
 def _sol_sink_ranges(layout: Any, tokens: int, block_size: int, sink_conditioning: str) -> tuple[tuple[int, int], tuple[int, int]]:
     """MiniMax H3 conditioning rows as (exact-KV blocks, dense-query blocks)."""
     if sink_conditioning == "off" or layout is None or getattr(layout, "seq_len", None) != tokens:
         return (0, 0), (0, 0)
     segments = getattr(layout, "segments", ()) or ()
+    if sink_conditioning == "text_and_audio":
+        ta_blocks = [(int(start) // block_size, (int(stop) + block_size - 1) // block_size) for start, stop, kind in segments if kind in H3_TEXT_AND_AUDIO_SEGMENT_KINDS and int(stop) > int(start)]
+        if not ta_blocks:
+            return (0, 0), (0, 0)
+        span = (min(b0 for b0, _ in ta_blocks), max(b1 for _, b1 in ta_blocks))
+        return span, span
     video = next(((int(start), int(stop)) for start, stop, kind in segments if kind == "video"), None)
     if video is None or video[0] <= 0:
         return (0, 0), (0, 0)
@@ -2361,6 +2382,29 @@ def _sol_sink_ranges(layout: Any, tokens: int, block_size: int, sink_conditionin
     if audio is None:
         return sink_kv, sink_kv
     return sink_kv, (audio[0] // block_size, sink_kv[1])
+
+
+def _sol_sink_block_spans(layout: Any, tokens: int, block_size: int, sink_conditioning: str) -> tuple[tuple[tuple[int, int], ...], tuple[tuple[int, int], ...]]:
+    """Return disjoint (exact-KV block spans, dense-query block spans) without sweeping interleaved ref_img blocks into text_and_audio."""
+    if sink_conditioning == "off" or layout is None or getattr(layout, "seq_len", None) != tokens:
+        return (), ()
+    segments = getattr(layout, "segments", ()) or ()
+    if sink_conditioning == "text_and_audio":
+        raw_blocks = sorted((int(start) // block_size, (int(stop) + block_size - 1) // block_size) for start, stop, kind in segments if kind in H3_TEXT_AND_AUDIO_SEGMENT_KINDS and int(stop) > int(start))
+        merged: list[tuple[int, int]] = []
+        for b0, b1 in raw_blocks:
+            if b1 <= b0:
+                continue
+            if merged and b0 <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b1))
+            else:
+                merged.append((b0, b1))
+        spans = tuple(merged)
+        return spans, spans
+    sink_kv, sink_q = _sol_sink_ranges(layout, tokens, block_size, sink_conditioning)
+    kv_spans = (sink_kv, ) if sink_kv[1] > sink_kv[0] else ()
+    q_spans = (sink_q, ) if sink_q[1] > sink_q[0] else ()
+    return kv_spans, q_spans
 
 
 def _sol_route_and_tail(
@@ -2383,13 +2427,15 @@ def _sol_route_and_tail(
     kc_var = kcc.pow(2).mean(dim=2)
     n_blocks = q_mean.shape[2]
 
-    (sink_kv0, sink_kv1), (sink_q0, sink_q1) = _sol_sink_ranges(layout, sequence, block_size, config.sink_conditioning)
+    kv_spans, q_spans = _sol_sink_block_spans(layout, sequence, block_size, config.sink_conditioning)
     idx = torch.arange(n_blocks, device=q.device)
     forced = (idx[None, :] - idx[:, None]).abs() <= 1
-    if sink_kv1 > sink_kv0:
-        forced[:, sink_kv0:sink_kv1] = True
-    if sink_q1 > sink_q0:
-        forced[sink_q0:sink_q1, :] = True
+    for sink_kv0, sink_kv1 in kv_spans:
+        if sink_kv1 > sink_kv0:
+            forced[:, sink_kv0:sink_kv1] = True
+    for sink_q0, sink_q1 in q_spans:
+        if sink_q1 > sink_q0:
+            forced[sink_q0:sink_q1, :] = True
     forced_4d = forced.view(1, 1, n_blocks, n_blocks)
 
     exact_mask = torch.empty((batch, heads, n_blocks, n_blocks), dtype=torch.bool, device=q.device)
@@ -2675,6 +2721,7 @@ def _patch_h3_sol_attention(model: Any, config: MiniMaxH3SolAttentionConfig) -> 
     sigma_end = float(model_sampling.percent_to_sigma(config.end_percent))
 
     state = {"reported_fallbacks": set(), "sparse_disabled_reason": None, "dense_backend": _resolve_h3_sla_dense_backend(config.dense_backend)}
+    _clear_prior_unified_attention(patched)
     options = _ensure_transformer_options(patched)
     options[UNIFIED_ATTENTION_OWNER_KEY] = "Sparse / MiniMax H3 Sol"
     options["optimized_attention_override"] = _make_h3_sol_override(config, state)
@@ -2877,19 +2924,44 @@ class _SparkAttnRuntime:
             return f"block {block_index} is in dense_blocks"
         return None
 
-    def sinks(self, transformer_options: dict[str, Any], tokens: int) -> tuple[tuple[int, int], tuple[int, int]]:
+    def plan_layout(self, transformer_options: dict[str, Any], tokens: int) -> tuple[tuple[int, int], tuple[int, int], tuple[tuple[int, int], ...] | None]:
+        """Resolve (sink_blocks, sink_q, optional_reorder_spans) for MiniMax H3 packed layouts.
+
+        Under text_and_audio, non-contiguous text/audio segments (text, cond_audio, ref_audio, audio)
+        are packed ahead of visual segments (cond, ref_img, video) so large reference-image or
+        reference-video token blocks stay in Spark-Attn's key-grouped sparse pool instead of dense sinks.
+        """
         if self.sink_conditioning == "off":
-            return (0, 0), (0, 0)
+            return (0, 0), (0, 0), None
         layout = transformer_options.get("minimax_h3_layout")
         if layout is None or getattr(layout, "seq_len", None) != tokens:
-            return (0, 0), (0, 0)
-        video = next(((start, stop) for start, stop, kind in getattr(layout, "segments", ()) if kind == "video"), None)
+            return (0, 0), (0, 0), None
+        segments = getattr(layout, "segments", ()) or ()
+        if self.sink_conditioning == "text_and_audio":
+            ta_raw = [(int(start), int(stop)) for start, stop, kind in segments if kind in H3_TEXT_AND_AUDIO_SEGMENT_KINDS and int(stop) > int(start)]
+            vis_raw = [(int(start), int(stop)) for start, stop, kind in segments if kind not in H3_TEXT_AND_AUDIO_SEGMENT_KINDS and int(stop) > int(start)]
+            n_ta = sum(stop - start for start, stop in ta_raw)
+            n_vis = sum(stop - start for start, stop in vis_raw)
+            if n_ta <= 0 or n_ta + n_vis != tokens:
+                return (0, 0), (0, 0), None
+            sink_end = (n_ta + SPARK_ATTN_BLOCK_SIZE - 1) // SPARK_ATTN_BLOCK_SIZE
+            blocks = (0, sink_end)
+            if sink_end * SPARK_ATTN_BLOCK_SIZE >= tokens:
+                return blocks, blocks, None
+            merged = _merge_contiguous_spans([*ta_raw, *vis_raw])
+            reorder_spans = None if merged == ((0, tokens), ) else merged
+            return blocks, blocks, reorder_spans
+        video = next(((int(start), int(stop)) for start, stop, kind in segments if kind == "video"), None)
         if video is None or video[0] <= 0:
-            return (0, 0), (0, 0)
+            return (0, 0), (0, 0), None
         blocks = (0, (video[0] + SPARK_ATTN_BLOCK_SIZE - 1) // SPARK_ATTN_BLOCK_SIZE)
         if self.sink_conditioning != "exact_kv_and_rows":
-            return blocks, (0, 0)
-        return blocks, blocks
+            return blocks, (0, 0), None
+        return blocks, blocks, None
+
+    def sinks(self, transformer_options: dict[str, Any], tokens: int) -> tuple[tuple[int, int], tuple[int, int]]:
+        sink, sink_q, _ = self.plan_layout(transformer_options, tokens)
+        return sink, sink_q
 
     def sol_attn_chunked(self, ck: Any, key: Any, chunks: Any, n: int, heads: int, freqs: torch.Tensor, qk_norm_weights: tuple[torch.Tensor, torch.Tensor], **kwargs: Any) -> torch.Tensor:
         head_dim = int(qk_norm_weights[0].shape[-1])
@@ -2920,6 +2992,45 @@ class _SparkAttnRuntime:
         return out
 
 
+def _iter_reordered_chunks(h: torch.Tensor, spans: tuple[tuple[int, int], ...], chunk_size: int):
+    """Stream fixed-size chunk_size slices across reordered contiguous spans without copying full h."""
+    buf: list[torch.Tensor] = []
+    buf_rows = 0
+    for start, stop in spans:
+        pos = start
+        while pos < stop:
+            need = chunk_size - buf_rows
+            avail = stop - pos
+            if buf_rows == 0 and avail >= chunk_size:
+                yield h[pos:pos + chunk_size]
+                pos += chunk_size
+            elif avail >= need:
+                buf.append(h[pos:pos + need])
+                yield torch.cat(buf, dim=0)
+                buf.clear()
+                buf_rows = 0
+                pos += need
+            else:
+                buf.append(h[pos:stop])
+                buf_rows += avail
+                pos = stop
+    if buf:
+        yield buf[0] if len(buf) == 1 else torch.cat(buf, dim=0)
+
+
+def _unpermute_by_spans(tensor: torch.Tensor, spans: tuple[tuple[int, int], ...], dim: int = 0) -> torch.Tensor:
+    out = torch.empty_like(tensor)
+    cursor = 0
+    for start, stop in spans:
+        length = stop - start
+        if dim == 0:
+            out[start:stop] = tensor[cursor:cursor + length]
+        else:
+            out[:, start:stop] = tensor[:, cursor:cursor + length]
+        cursor += length
+    return out
+
+
 def _spark_ineligible_reason(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, dim_head: int, ck: Any) -> str | None:
     if q.shape[1] <= 0:
         return "empty attention sequence"
@@ -2944,6 +3055,9 @@ def _make_spark_attn_override(runtime: _SparkAttnRuntime, ck: Any) -> Callable[.
         if mask is not None:
             runtime.report_once("attention mask is present")
             return dense(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+        if kwargs.get("low_precision_attention", True) is False:
+            runtime.report_once("layer requested full-precision attention (low_precision_attention=False)")
+            return dense(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
         qt = q.peek()
         tokens = qt.shape[2] if skip_reshape else qt.shape[1]
         reason = runtime.dense_reason(options, tokens, options.get("block_index"))
@@ -2965,7 +3079,11 @@ def _make_spark_attn_override(runtime: _SparkAttnRuntime, ck: Any) -> Callable[.
         if reason is not None:
             runtime.report_once(reason)
             return dense(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
-        sink, sink_q = runtime.sinks(options, tokens)
+        sink, sink_q, reorder_spans = runtime.plan_layout(options, tokens)
+        if reorder_spans is not None:
+            qs = torch.cat([qs[:, a:b] for a, b in reorder_spans], dim=1)
+            ks = torch.cat([ks[:, a:b] for a, b in reorder_spans], dim=1)
+            vs = torch.cat([vs[:, a:b] for a, b in reorder_spans], dim=1)
         if orig_dtype == torch.float32:
             qs, ks, vs = qs.to(torch.bfloat16), ks.to(torch.bfloat16), vs.to(torch.bfloat16)
         qs, ks, vs = _ensure_spark_aligned(qs), _ensure_spark_aligned(ks), _ensure_spark_aligned(vs)
@@ -2982,6 +3100,8 @@ def _make_spark_attn_override(runtime: _SparkAttnRuntime, ck: Any) -> Callable[.
                 token_aug=0,
                 key_order_from=_spark_key_order_from(sink, tokens),
             ).to(orig_dtype)
+            if reorder_spans is not None:
+                out = _unpermute_by_spans(out, reorder_spans, dim=1)
             runtime.report_active_once("standard", tokens)
             return out.transpose(1, 2) if skip_output_reshape else out.reshape(batch, -1, heads * dim_head)
         except (ValueError, NotImplementedError) as error:
@@ -3010,7 +3130,7 @@ def _make_spark_attn_override(runtime: _SparkAttnRuntime, ck: Any) -> Callable[.
     return override
 
 
-def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttnRuntime, ck: Any):
+def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttnRuntime, ck: Any, prev_patch: Any = None):
 
     def attention(h: torch.Tensor, rope_freqs: torch.Tensor | None = None, transformer_options: dict[str, Any] | None = None) -> torch.Tensor:
         options = transformer_options or {}
@@ -3019,12 +3139,17 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
         heads, head_dim = attn.heads, attn.head_dim
         qw = comfy.model_management.cast_to(attn.q_norm.weight, device=h.device)
         kw = comfy.model_management.cast_to(attn.k_norm.weight, device=h.device)
-        sink, sink_q = runtime.sinks(options, n_tokens)
+        sink, sink_q, reorder_spans = runtime.plan_layout(options, n_tokens)
+        active_rope = torch.cat([rope_freqs[..., a:b, :, :, :, :] for a, b in reorder_spans], dim=-5) if (reorder_spans is not None and rope_freqs is not None) else rope_freqs
         key = (block_index, n_tokens, tuple(options.get("uuids", ())))
 
         def chunks():
-            for start in range(0, n_tokens, SPARK_ATTN_PRODUCER_CHUNK):
-                yield attn.qkv_proj(h[start:start + SPARK_ATTN_PRODUCER_CHUNK])
+            if reorder_spans is None:
+                for start in range(0, n_tokens, SPARK_ATTN_PRODUCER_CHUNK):
+                    yield attn.qkv_proj(h[start:start + SPARK_ATTN_PRODUCER_CHUNK])
+            else:
+                for h_chunk in _iter_reordered_chunks(h, reorder_spans, SPARK_ATTN_PRODUCER_CHUNK):
+                    yield attn.qkv_proj(h_chunk)
 
         try:
             out = runtime.sol_attn_chunked(
@@ -3033,7 +3158,7 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
                 chunks,
                 n_tokens,
                 heads,
-                rope_freqs,
+                active_rope,
                 (qw, kw),
                 sink_blocks=list(sink),
                 sink_q=list(sink_q),
@@ -3041,7 +3166,10 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
                 key_order_from=_spark_key_order_from(sink, n_tokens),
             )
             runtime.report_active_once("chunked_h3", n_tokens)
-            return attn.out_proj(out.view(n_tokens, heads * head_dim))
+            flat_out = out.view(n_tokens, heads * head_dim)
+            if reorder_spans is not None:
+                flat_out = _unpermute_by_spans(flat_out, reorder_spans, dim=0)
+            return attn.out_proj(flat_out)
         except (ValueError, NotImplementedError) as error:
             runtime.report_once(f"Spark-Attn chunked ineligible for call ({error.__class__.__name__}: {error})", logging.WARNING)
             return attn(h, rope_freqs=rope_freqs, transformer_options=options)
@@ -3049,6 +3177,8 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
             runtime.sparse_disabled_reason = f"Spark-Attn chunked kernel failed with {error.__class__.__name__}: {error}"
             runtime.report_once(runtime.sparse_disabled_reason, logging.WARNING)
             return attn(h, rope_freqs=rope_freqs, transformer_options=options)
+
+    attention._uc_spark_h3_chunked_attn = True
 
     def block_patch(args: dict[str, Any], extra: dict[str, Any]):
         x = args["img"]
@@ -3076,8 +3206,13 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
             args = {**args, "attention": attention}
         else:
             runtime.report_once(reason)
+        if prev_patch is not None:
+            return prev_patch(args, extra)
         return extra["original_block"](args)
 
+    block_patch._uc_spark_h3_block_patch = True
+    block_patch._uc_spark_h3_prev_patch = prev_patch
+    block_patch._uc_spark_h3_rebind = lambda new_prev: _make_spark_h3_block_patch(block, block_index, runtime, ck, prev_patch=new_prev)
     return block_patch
 
 
@@ -3126,7 +3261,78 @@ def _make_spark_chunked_override(runtime: _SparkAttnRuntime, ck: Any):
             runtime.report_once(runtime.sparse_disabled_reason, logging.WARNING)
             return None
 
+    override._uc_spark_chunked_override = True
     return override
+
+
+def _get_dit_double_block_patch(patched: Any, index: int) -> Any:
+    dit_replaces = getattr(patched, "model_options", {}).get("transformer_options", {}).get("patches_replace", {}).get("dit", {})
+    if ("double_block", index) in dit_replaces:
+        return dit_replaces[("double_block", index)]
+    replaces = getattr(patched, "replaces", None)
+    if isinstance(replaces, dict):
+        return replaces.get(("dit", "double_block", index))
+    return None
+
+
+def _strip_spark_patch_chain(patch_obj: Any) -> Any:
+    if patch_obj is None:
+        return None
+    if getattr(patch_obj, "_uc_spark_h3_block_patch", False):
+        return _strip_spark_patch_chain(getattr(patch_obj, "_uc_spark_h3_prev_patch", None))
+    if isinstance(patch_obj, _MiniMaxH3RefRowBlockPatch):
+        cleaned_prev = _strip_spark_patch_chain(patch_obj.prev_patch)
+        if cleaned_prev is patch_obj.prev_patch:
+            return patch_obj
+        return _MiniMaxH3RefRowBlockPatch(patch_obj.loras, patch_obj.patchers, patch_obj.index, expose_model=patch_obj.expose_model, prev_patch=cleaned_prev)
+    return patch_obj
+
+
+def _clear_prior_unified_attention(patched: Any) -> None:
+    """Remove hooks installed by an earlier UC_UnifiedAttentionPatcher pass while preserving non-attention block patches such as ref-row LoRAs."""
+    options = _ensure_transformer_options(patched)
+    prev_owner = options.pop(UNIFIED_ATTENTION_OWNER_KEY, None)
+    options.pop(MINIMAX_H3_RADIAL_STATE_KEY, None)
+    options.pop(MINIMAX_H3_SLA_STATE_KEY, None)
+    options.pop(MINIMAX_H3_SOL_STATE_KEY, None)
+    if prev_owner is not None:
+        options.pop("optimized_attention_override", None)
+    if getattr(options.get("chunked_attention_override"), "_uc_spark_chunked_override", False) or prev_owner == "Sparse / Spark-Attn":
+        options.pop("chunked_attention_override", None)
+
+    dit_replaces = options.get("patches_replace", {}).get("dit")
+    if isinstance(dit_replaces, dict):
+        for key, cur in list(dit_replaces.items()):
+            if isinstance(key, tuple) and len(key) == 2 and key[0] == "double_block":
+                cleaned = _strip_spark_patch_chain(cur)
+                if cleaned is None:
+                    dit_replaces.pop(key, None)
+                elif cleaned is not cur:
+                    dit_replaces[key] = cleaned
+    fake_replaces = getattr(patched, "replaces", None)
+    if isinstance(fake_replaces, dict):
+        for key, cur in list(fake_replaces.items()):
+            if isinstance(key, tuple) and len(key) == 3 and key[0] == "dit" and key[1] == "double_block":
+                cleaned = _strip_spark_patch_chain(cur)
+                if cleaned is None:
+                    fake_replaces.pop(key, None)
+                elif cleaned is not cur:
+                    fake_replaces[key] = cleaned
+
+    if hasattr(patched, "remove_wrappers_with_key") and hasattr(comfy.patcher_extension, "WrappersMP"):
+        for wkey in (MINIMAX_H3_RADIAL_WRAPPER_KEY, MINIMAX_H3_SLA_WRAPPER_KEY, MINIMAX_H3_SOL_WRAPPER_KEY):
+            patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, wkey)
+        for skey in (MINIMAX_H3_SLA_SAMPLING_SCOPE_KEY, MINIMAX_H3_SOL_SAMPLING_SCOPE_KEY, SPARK_ATTN_CALLBACK_KEY):
+            patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.OUTER_SAMPLE, skey)
+    if hasattr(comfy.patcher_extension, "CallbacksMP"):
+        if hasattr(patched, "remove_callbacks_with_key"):
+            patched.remove_callbacks_with_key(comfy.patcher_extension.CallbacksMP.ON_CLEANUP, SPARK_ATTN_CALLBACK_KEY)
+        elif isinstance(getattr(patched, "callbacks", None), dict):
+            patched.callbacks.get(comfy.patcher_extension.CallbacksMP.ON_CLEANUP, {}).pop(SPARK_ATTN_CALLBACK_KEY, None)
+    if prev_owner in ("SageAttention", "Sparse / MiniMax H3 Radial") and isinstance(getattr(patched, "object_patches", None), dict):
+        for obj_key in list(patched.object_patches):
+            if obj_key.startswith("diffusion_model.blocks.") and obj_key.endswith(".attn.forward"):
+                patched.object_patches.pop(obj_key, None)
 
 
 class _SparkAttnSamplingScope:
@@ -3150,6 +3356,7 @@ def _patch_spark_attention(model: Any, config: SparkAttentionConfig) -> Any:
         raise RuntimeError(reason)
 
     patched = model.clone()
+    _clear_prior_unified_attention(patched)
     model_sampling = patched.get_model_object("model_sampling")
     sigma_start = float(model_sampling.percent_to_sigma(config.start_percent))
     sigma_end = float(model_sampling.percent_to_sigma(config.end_percent))
@@ -3171,7 +3378,8 @@ def _patch_spark_attention(model: Any, config: SparkAttentionConfig) -> Any:
         diffusion_model = patched.get_model_object("diffusion_model")
         if isinstance(diffusion_model, minimax_model.MiniMaxH3Model) and hasattr(patched, "set_model_patch_replace"):
             for index, block in enumerate(diffusion_model.blocks):
-                patched.set_model_patch_replace(_make_spark_h3_block_patch(block, index, runtime, ck), "dit", "double_block", index)
+                prev = _get_dit_double_block_patch(patched, index)
+                patched.set_model_patch_replace(_make_spark_h3_block_patch(block, index, runtime, ck, prev_patch=prev), "dit", "double_block", index)
         else:
             options["chunked_attention_override"] = _make_spark_chunked_override(runtime, ck)
 
@@ -3193,6 +3401,10 @@ def patch_unified_attention_model(model: Any, attention_mode: dict[str, Any]) ->
     if mode not in UNIFIED_ATTENTION_MODES:
         raise ValueError("Choose a supported attention mode.")
     if mode == "disabled":
+        if UNIFIED_ATTENTION_OWNER_KEY in getattr(model, "model_options", {}).get("transformer_options", {}):
+            patched = model.clone()
+            _clear_prior_unified_attention(patched)
+            return patched
         return model
     if mode == "Sparse / Spark-Attn":
         config = SparkAttentionConfig(
@@ -3237,6 +3449,7 @@ def patch_unified_attention_model(model: Any, attention_mode: dict[str, Any]) ->
         return _patch_h3_sol_attention(model, config)
 
     patched = model.clone()
+    _clear_prior_unified_attention(patched)
     options = _ensure_transformer_options(patched)
     options[UNIFIED_ATTENTION_OWNER_KEY] = mode
     if mode == "ComfyKitchen":
@@ -5670,22 +5883,23 @@ def _h3_ref_lora_apply(x: torch.Tensor, down: torch.nn.Module, up: torch.nn.Modu
     return up(down(x)).mul_(scale)
 
 
-def _h3_ref_row_attention(attn: Any, x: torch.Tensor, rope_freqs: torch.Tensor | None, transformer_options: dict[str, Any], spans: list[tuple[int, int]], lw: Any, lm: dict[str, Any]) -> torch.Tensor:
+def _h3_ref_row_attention(attn: Any, x: torch.Tensor, rope_freqs: torch.Tensor | None, transformer_options: dict[str, Any], spans: list[tuple[int, int]], active_loras: Sequence[tuple[Any, dict[str, Any]]]) -> torch.Tensor:
     import comfy.quant_ops
 
     s = x.shape[0]
     inner = attn.heads * attn.head_dim
     qkv = attn.qkv_proj(x)
-    if "qkv" in lm:
-        for a, b in spans:
-            d = lw["qkv_down"](x[a:b])
-            off = 0
-            for slice_idx, up_name, scale, rank in lm["qkv"]:
-                qkv[a:b, slice_idx * inner:(slice_idx + 1) * inner] += lw[up_name](d[:, off:off + rank]).mul_(scale)
-                off += rank
-    elif "qkv_full_down" in lm:
-        for a, b in spans:
-            qkv[a:b] += _h3_ref_lora_apply(x[a:b], lw["qkv_full_down"], lw["qkv_full_up"], lm["qkv_full_down"])
+    for lw, lm in active_loras:
+        if "qkv" in lm:
+            for a, b in spans:
+                d = lw["qkv_down"](x[a:b])
+                off = 0
+                for slice_idx, up_name, scale, rank in lm["qkv"]:
+                    qkv[a:b, slice_idx * inner:(slice_idx + 1) * inner] += lw[up_name](d[:, off:off + rank]).mul_(scale)
+                    off += rank
+        elif "qkv_full_down" in lm:
+            for a, b in spans:
+                qkv[a:b] += _h3_ref_lora_apply(x[a:b], lw["qkv_full_down"], lw["qkv_full_up"], lm["qkv_full_down"])
 
     q, k, v = qkv.split(inner, dim=-1)
     v = v.view(s, attn.heads, attn.head_dim)
@@ -5709,43 +5923,55 @@ def _h3_ref_row_attention(attn: Any, x: torch.Tensor, rope_freqs: torch.Tensor |
         extra["preferred_attention"] = getattr(attn, "comfy_attention", None)
     o = comfy.ldm.modules.attention.optimized_attention(q, k, v, attn.heads, mask=None, skip_reshape=True, transformer_options=transformer_options, **extra).squeeze(0)
     out = attn.out_proj(o)
-    if "out_down" in lm:
-        for a, b in spans:
-            out[a:b] += _h3_ref_lora_apply(o[a:b], lw["out_down"], lw["out_up"], lm["out_down"])
+    for lw, lm in active_loras:
+        if "out_down" in lm:
+            for a, b in spans:
+                out[a:b] += _h3_ref_lora_apply(o[a:b], lw["out_down"], lw["out_up"], lm["out_down"])
     return out
 
 
-def _h3_ref_row_mlp(mlp: Any, h: torch.Tensor, spans: list[tuple[int, int]], lw: Any, lm: dict[str, Any]) -> torch.Tensor:
+def _h3_ref_row_mlp(mlp: Any, h: torch.Tensor, spans: list[tuple[int, int]], active_loras: Sequence[tuple[Any, dict[str, Any]]]) -> torch.Tensor:
     import comfy.ops
 
     h1 = mlp.fc1(h)
-    if "fc1_down" in lm:
-        for a, b in spans:
-            h1[a:b] += _h3_ref_lora_apply(h[a:b], lw["fc1_down"], lw["fc1_up"], lm["fc1_down"])
+    for lw, lm in active_loras:
+        if "fc1_down" in lm:
+            for a, b in spans:
+                h1[a:b] += _h3_ref_lora_apply(h[a:b], lw["fc1_down"], lw["fc1_up"], lm["fc1_down"])
     acts = []
-    if "fc2_down" in lm:
+    if any("fc2_down" in lm for _, lm in active_loras):
         for a, b in spans:
             gate, value = h1[a:b].chunk(2, dim=-1)
             acts.append(F.silu(gate).mul_(value))
     out = comfy.ops.linear_input_act(mlp.fc2, h1, "swiglu")
     if acts:
-        for (a, b), act in zip(spans, acts):
-            out[a:b] += _h3_ref_lora_apply(act, lw["fc2_down"], lw["fc2_up"], lm["fc2_down"])
+        for lw, lm in active_loras:
+            if "fc2_down" in lm:
+                for (a, b), act in zip(spans, acts):
+                    out[a:b] += _h3_ref_lora_apply(act, lw["fc2_down"], lw["fc2_up"], lm["fc2_down"])
     return out
 
 
 class _MiniMaxH3RefRowBlockPatch:
-    """Reversible double_block replacement applying ref-row-only LoRA to ref_img segments."""
+    """Reversible double_block replacement applying one or more stacked ref-row-only LoRAs to ref_img segments."""
 
-    def __init__(self, lora: MiniMaxH3RefRowLoRA, patcher: Any, index: int, expose_model: bool = False, prev_patch: Any = None) -> None:
-        self.lora = lora
-        self.patcher = patcher
+    def __init__(self, loras: Sequence[MiniMaxH3RefRowLoRA] | MiniMaxH3RefRowLoRA, patchers: Sequence[Any] | Any, index: int, expose_model: bool = False, prev_patch: Any = None) -> None:
+        self.loras: tuple[MiniMaxH3RefRowLoRA, ...] = tuple(loras) if isinstance(loras, (list, tuple)) else (loras, )
+        self.patchers: tuple[Any, ...] = tuple(patchers) if isinstance(patchers, (list, tuple)) else (() if patchers is None else (patchers, ))
         self.index = index
         self.expose_model = bool(expose_model)
         self.prev_patch = prev_patch
 
+    @property
+    def lora(self) -> MiniMaxH3RefRowLoRA:
+        return self.loras[-1]
+
+    @property
+    def patcher(self) -> Any:
+        return self.patchers[-1] if self.patchers else None
+
     def models(self) -> list[Any]:
-        return [self.patcher] if self.expose_model else []
+        return list(self.patchers) if self.expose_model else []
 
     def to(self, device_or_dtype: Any) -> _MiniMaxH3RefRowBlockPatch:
         return self
@@ -5754,28 +5980,62 @@ class _MiniMaxH3RefRowBlockPatch:
         x = args["img"]
         layout = args["layout"]
         spans = _h3_ref_row_spans(layout)
-        lm = self.lora.meta[self.index] if spans else {}
-        if not lm:
+        active_loras = [(lora.blocks[self.index], lora.meta[self.index]) for lora in self.loras if lora.meta[self.index]] if spans else []
+        if not active_loras:
             return extra["original_block"](args)
-        lw = self.lora.blocks[self.index]
         to = args["transformer_options"]
         block = extra.get("block") or to["uc_h3_ref_prune_blocks"][self.index]
         t_emb, mod_segments, rope_freqs = args["t_emb"], args["mod_segments"], args["rope_freqs"]
         shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = block.adaln_proj(t_emb)
         h = minimax_model._mod_scale_shift(block.norm1(x), shift_msa, scale_msa, mod_segments)
         custom_attn = args.get("attention")
-        if custom_attn is not None:
+        has_attn_lora = any("qkv" in lm or "qkv_full_down" in lm or "out_down" in lm for _, lm in active_loras)
+        is_spark_chunked = bool(getattr(custom_attn, "_uc_spark_h3_chunked_attn", False))
+        if custom_attn is not None and (not is_spark_chunked or not has_attn_lora):
             attn_out = custom_attn(h, rope_freqs=rope_freqs, transformer_options=to)
         else:
-            attn_out = _h3_ref_row_attention(block.attn, h, rope_freqs, to, spans, lw, lm)
+            attn_to = {**to, "block_index": self.index} if "block_index" not in to else to
+            attn_out = _h3_ref_row_attention(block.attn, h, rope_freqs, attn_to, spans, active_loras)
         x = minimax_model._mod_gate(x, gate_msa, attn_out, mod_segments)
         h = minimax_model._mod_scale_shift(block.norm2(x), shift_mlp, scale_mlp, mod_segments)
-        return {"img": minimax_model._mod_gate(x, gate_mlp, _h3_ref_row_mlp(block.mlp, h, spans, lw, lm), mod_segments)}
+        return {"img": minimax_model._mod_gate(x, gate_mlp, _h3_ref_row_mlp(block.mlp, h, spans, active_loras), mod_segments)}
 
     def __call__(self, args: dict[str, Any], extra: dict[str, Any]) -> dict[str, torch.Tensor]:
         if self.prev_patch is not None:
             return self.prev_patch(args, {**extra, "original_block": lambda inner_args: self._run_ref_block(inner_args, extra)})
         return self._run_ref_block(args, extra)
+
+
+def _sync_h3_ref_row_lora_on_clone(_src_mp: Any, dst_mp: Any) -> None:
+    """Rebind cloned double_block ref-row LoRA patchers to dst_mp.additional_models so load_models_gpu never registers duplicate LoadedModel entries."""
+    cloned_patchers = tuple(getattr(dst_mp, "additional_models", {}).get("uc_h3_ref_row_lora", ()))
+    if not cloned_patchers:
+        return
+
+    def _rebind(cur: Any) -> Any:
+        if isinstance(cur, _MiniMaxH3RefRowBlockPatch):
+            return _MiniMaxH3RefRowBlockPatch(cur.loras, cloned_patchers, cur.index, expose_model=cur.expose_model, prev_patch=cur.prev_patch)
+        if getattr(cur, "_uc_spark_h3_block_patch", False):
+            inner = getattr(cur, "_uc_spark_h3_prev_patch", None)
+            rebound_inner = _rebind(inner)
+            if rebound_inner is not inner and hasattr(cur, "_uc_spark_h3_rebind"):
+                return cur._uc_spark_h3_rebind(rebound_inner)
+        return cur
+
+    dit_replaces = getattr(dst_mp, "model_options", {}).get("transformer_options", {}).get("patches_replace", {}).get("dit")
+    if isinstance(dit_replaces, dict):
+        for key, cur in list(dit_replaces.items()):
+            if isinstance(key, tuple) and len(key) == 2 and key[0] == "double_block":
+                rebound = _rebind(cur)
+                if rebound is not cur:
+                    dit_replaces[key] = rebound
+    fake_replaces = getattr(dst_mp, "replaces", None)
+    if isinstance(fake_replaces, dict):
+        for key, cur in list(fake_replaces.items()):
+            if isinstance(key, tuple) and len(key) == 3 and key[0] == "dit" and key[1] == "double_block":
+                rebound = _rebind(cur)
+                if rebound is not cur:
+                    fake_replaces[key] = rebound
 
 
 class _PrunedPackedLayout:
@@ -5917,29 +6177,59 @@ def apply_minimax_h3_ref_row_lora(model: Any, path: str, strength: float, *, blo
             if (whitelist and not matched) or (not whitelist and matched):
                 lora_mod.meta[blk_idx] = {}
 
-    if hasattr(patched, "set_additional_models"):
-        patched.set_additional_models("uc_h3_ref_row_lora", [lora_patcher])
-    existing_dit_replaces = getattr(patched, "model_options", {}).get("transformer_options", {}).get("patches_replace", {}).get("dit", {})
+    existing_patchers = list(getattr(patched, "additional_models", {}).get("uc_h3_ref_row_lora", ()))
+    has_new_blocks = any(bool(m) for m in lora_mod.meta)
+    all_patchers = [*existing_patchers, lora_patcher] if has_new_blocks else existing_patchers
+    if all_patchers and hasattr(patched, "set_additional_models"):
+        patched.set_additional_models("uc_h3_ref_row_lora", all_patchers)
+    if all_patchers and hasattr(patched, "add_callback_with_key") and hasattr(comfy.patcher_extension, "CallbacksMP"):
+        if hasattr(patched, "remove_callbacks_with_key"):
+            patched.remove_callbacks_with_key(comfy.patcher_extension.CallbacksMP.ON_CLONE, "uc_h3_ref_row_lora")
+        elif isinstance(getattr(patched, "callbacks", None), dict):
+            patched.callbacks.get(comfy.patcher_extension.CallbacksMP.ON_CLONE, {}).pop("uc_h3_ref_row_lora", None)
+        patched.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_CLONE, "uc_h3_ref_row_lora", _sync_h3_ref_row_lora_on_clone)
+
     exposed = False
     active_blocks = 0
+    total_active_blocks = 0
     for blk_idx in range(len(diffusion_model.blocks)):
-        if lora_mod.meta[blk_idx]:
-            prev = existing_dit_replaces.get(("double_block", blk_idx))
-            if isinstance(prev, _MiniMaxH3RefRowBlockPatch):
-                prev = prev.prev_patch
-            patched.set_model_patch_replace(
-                _MiniMaxH3RefRowBlockPatch(lora_mod, lora_patcher, blk_idx, expose_model=(not exposed), prev_patch=prev),
-                "dit",
-                "double_block",
-                blk_idx,
-            )
-            exposed = True
+        has_curr = bool(lora_mod.meta[blk_idx])
+        if has_curr:
             active_blocks += 1
+        prev = _get_dit_double_block_patch(patched, blk_idx)
+        spark_outer = None
+        existing_lora_patch: _MiniMaxH3RefRowBlockPatch | None = None
+        underlying_prev = prev
+        if isinstance(prev, _MiniMaxH3RefRowBlockPatch):
+            existing_lora_patch = prev
+            underlying_prev = prev.prev_patch
+        elif getattr(prev, "_uc_spark_h3_block_patch", False) and isinstance(getattr(prev, "_uc_spark_h3_prev_patch", None), _MiniMaxH3RefRowBlockPatch):
+            spark_outer = prev
+            existing_lora_patch = prev._uc_spark_h3_prev_patch
+            underlying_prev = existing_lora_patch.prev_patch
+
+        merged_loras = list(existing_lora_patch.loras) if existing_lora_patch is not None else []
+        if has_curr:
+            merged_loras.append(lora_mod)
+        if not merged_loras:
+            continue
+
+        total_active_blocks += 1
+        new_patch: Any = _MiniMaxH3RefRowBlockPatch(merged_loras, all_patchers, blk_idx, expose_model=(not exposed), prev_patch=underlying_prev)
+        exposed = True
+        if spark_outer is not None and hasattr(spark_outer, "_uc_spark_h3_rebind"):
+            new_patch = spark_outer._uc_spark_h3_rebind(new_patch)
+        patched.set_model_patch_replace(
+            new_patch,
+            "dit",
+            "double_block",
+            blk_idx,
+        )
 
     wrapper_key = f"{MINIMAX_H3_REF_PRUNE_WRAPPER_KEY}_lora_blocks"
     if hasattr(patched, "remove_wrappers_with_key"):
         patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, wrapper_key)
-    if active_blocks > 0:
+    if total_active_blocks > 0:
         patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, wrapper_key, _MiniMaxH3RefLoraBlocksWrapper())
     logging.info(
         "[UtilsCollection MiniMax H3 Ref-Row LoRA] Loaded '%s' (%d active blocks, %.1f MiB bf16, vlm_drop=%s).",
