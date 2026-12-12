@@ -2551,3 +2551,197 @@ def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch, caplog):
     blk_copy = dict(refs[0])
     assert patcher_helpers._slice_ref_prune_mask_for_window(blk_copy, win) is True
     assert tuple(blk_copy["uc_ref_prune"]["keep"].shape) == (5, 2, 2)
+
+
+def test_minimax_h3_step_interval_lora_contract(tmp_path, monkeypatch, caplog):
+    import comfy.ldm.minimax.model as core_minimax
+    import comfy.ops
+    from utils_collection_patcher_test.helpers import loader_helpers
+    from utils_collection_patcher_test.helpers.helper_functions import atomic_uel_writer
+
+    class _BaseModelWrap(torch.nn.Module):
+
+        def __init__(self, dm: torch.nn.Module) -> None:
+            super().__init__()
+            self.diffusion_model = dm
+            self.model_config = types.SimpleNamespace(unet_config={"pdd_steps": 1})
+
+    torch.manual_seed(7)
+    dm = core_minimax.MiniMaxH3Model(
+        hidden_size=16,
+        num_layers=1,
+        token_refiner_num_layers=1,
+        num_attention_heads=2,
+        attention_head_dim=8,
+        ffn_hidden_size=32,
+        latents_dim=2,
+        audio_latents_dim=4,
+        patch_size=(1, 2, 2),
+        text_dim=16,
+        timestep_input_dim=8,
+        time_embed_hidden_size=16,
+        time_embed_dim=16,
+        rope_inv_freq_len=16,
+        dtype=torch.float32,
+        device=torch.device("cpu"),
+        operations=comfy.ops.manual_cast,
+    )
+    for param in dm.parameters():
+        torch.nn.init.normal_(param, std=0.02)
+    base_wrap = _BaseModelWrap(dm)
+    base_wrap.train(False)
+    base_mp = comfy.model_patcher.ModelPatcher(base_wrap, load_device=torch.device("cpu"), offload_device=torch.device("cpu"))
+
+    video_dim = dm.final_layer.video_out.weight.shape[0]  # 2 * 1 * 2 * 2 = 8
+    audio_dim = dm.final_layer.audio_out.weight.shape[0]  # 4
+    head_count = 8
+    rank = 4
+
+    fc2_a = torch.randn(rank, 32, dtype=torch.bfloat16)
+    fc2_b = torch.randn(16, rank, dtype=torch.bfloat16)
+    vid_a = torch.randn(rank, 16, dtype=torch.bfloat16)
+    vid_b = torch.zeros(head_count * video_dim, rank, dtype=torch.bfloat16)
+    vid_b[:video_dim] = 1.5
+    vid_b[-video_dim:] = -2.0
+    aud_a = torch.randn(rank, 16, dtype=torch.bfloat16)
+    aud_b = torch.zeros(head_count * audio_dim, rank, dtype=torch.bfloat16)
+    aud_b[:audio_dim] = -1.25
+    aud_b[-audio_dim:] = 2.25
+
+    lora_1 = tmp_path / "h3_step_interval_1.safetensors"
+    with atomic_uel_writer(lora_1, metadata={"source": "unit_contract"}) as writer:
+        writer.write_batch(list({
+            "diffusion_model.blocks.0.mlp.fc2.lora_A.weight": fc2_a,
+            "diffusion_model.blocks.0.mlp.fc2.lora_B.weight": fc2_b,
+            "diffusion_model.final_layer.video_out.basis_proj.lora_A.weight": vid_a,
+            "diffusion_model.final_layer.video_out.basis_proj.lora_B.weight": vid_b,
+            "diffusion_model.final_layer.audio_out.basis_proj.lora_A.weight": aud_a,
+            "diffusion_model.final_layer.audio_out.basis_proj.lora_B.weight": aud_b,
+        }.items()))
+
+    lora_2 = tmp_path / "h3_step_interval_2.safetensors"
+    with atomic_uel_writer(lora_2) as writer:
+        writer.write_batch(list({
+            "diffusion_model.final_layer.video_out.basis_proj.lora_down.weight": vid_a,
+            "diffusion_model.final_layer.video_out.basis_proj.lora_up.weight": vid_b,
+            "diffusion_model.final_layer.video_out.basis_proj.alpha": torch.tensor(float(rank * 2)),
+            "diffusion_model.final_layer.audio_out.basis_proj.lora_down.weight": aud_a,
+            "diffusion_model.final_layer.audio_out.basis_proj.lora_up.weight": aud_b,
+            "diffusion_model.final_layer.audio_out.basis_proj.alpha": torch.tensor(float(rank * 2)),
+        }.items()))
+
+    path_map = {lora_1.name: str(lora_1), lora_2.name: str(lora_2)}
+    monkeypatch.setattr(loader_helpers.folder_paths, "get_full_path_or_raise", lambda _cat, name: path_map[name])
+
+    read_calls = []
+    orig_read = patcher_helpers.read_uel_safetensors_dict
+
+    def _counted_read(path, *a, **kw):
+        read_calls.append(str(path))
+        return orig_read(path, *a, **kw)
+
+    monkeypatch.setattr(patcher_helpers, "read_uel_safetensors_dict", _counted_read)
+
+    caplog.set_level(logging.WARNING)
+    caplog.clear()
+    patched_mp, cache = loader_helpers.load_filtered_lora_for_model(base_mp, lora_1.name, strength_model=1.0, cache=None)
+    patched_mp_cached, cache = loader_helpers.load_filtered_lora_for_model(base_mp, lora_1.name, strength_model=0.5, cache=cache)
+    assert len(read_calls) == 1
+    assert patched_mp_cached is not patched_mp
+    assert not [rec.getMessage() for rec in caplog.records if "not loaded" in rec.getMessage().lower()]
+    assert patched_mp.attachments.get("lora_metadata") == {"source": "unit_contract"}
+
+    # Trunk exclusion of final_layer skips head-patcher installation with zero missing-key warnings
+    caplog.clear()
+    trunk_only_mp, _ = loader_helpers.load_filtered_lora_for_model(base_mp, lora_1.name, strength_model=1.0, layer_filter="final_layer", whitelist=False, cache=cache)
+    assert not [rec.getMessage() for rec in caplog.records if "not loaded" in rec.getMessage().lower()]
+    assert "diffusion_model.final_layer.forward" not in trunk_only_mp.object_patches
+    assert "diffusion_model.blocks.0.mlp.fc2.weight" in trunk_only_mp.patches
+
+    # Execute 7-arg FinalLayer.forward across step 0 and step 3 via positional args[3] transformer_options wrapper
+    x_tokens = torch.randn(5, 16, dtype=torch.float32)
+    t_emb = torch.randn(2, 16, dtype=torch.float32)
+    # Include per-token row-index tensor on video_seg to verify masked modulation compatibility
+    video_seg = (0, 3, torch.tensor([0, 1, 0], dtype=torch.long))
+    audio_seg = (3, 5, 0)
+    grids = (core_minimax.pdd_grid(1, 12.0), core_minimax.pdd_grid(1, 3.0))
+    sigmas = torch.tensor([1.0, 0.9677419, 0.9, 0.6666667, 0.0], dtype=torch.float32)
+
+    base_v, base_a = dm.final_layer(x_tokens, t_emb, video_seg, audio_seg, sigmas[0], sigmas, grids)
+    orig_fc2 = dm.blocks[0].mlp.fc2.weight.detach().clone()
+
+    wrapper = patched_mp.wrappers["diffusion_model"][patcher_helpers.MINIMAX_H3_STEP_INTERVAL_WRAPPER_KEY][0]
+
+    class _Exec:
+        class_obj = dm
+
+        def __init__(self, sigma_val: torch.Tensor) -> None:
+            self.sigma_val = sigma_val
+
+        def __call__(self, _x, _ts, _ctx, _opts, **_kw):
+            return dm.final_layer(x_tokens, t_emb, video_seg, audio_seg, self.sigma_val, sigmas, grids)
+
+    patched_mp.patch_model()
+    try:
+        expected_fc2 = orig_fc2 + (fc2_b.float() @ fc2_a.float())
+        assert torch.allclose(dm.blocks[0].mlp.fc2.weight, expected_fc2, atol=1e-2)
+
+        opts = {"minimax_h3_sigma_shift_video": 12.0, "minimax_h3_sigma_shift_audio": 3.0}
+        step0_v, step0_a = wrapper(_Exec(sigmas[0]), None, None, None, opts)
+        step3_v, step3_a = wrapper(_Exec(sigmas[3]), None, None, None, opts)
+
+        assert not torch.allclose(step0_v, base_v)
+        assert not torch.allclose(step0_a, base_a)
+        assert not torch.allclose(step0_v, step3_v)
+        assert not torch.allclose(step0_a, step3_a)
+
+        shift_mod, scale_mod = dm.final_layer.adaln_proj(t_emb)
+        h_vid = dm.final_layer._modulate(x_tokens, shift_mod, scale_mod, video_seg)
+        w0_v = patcher_helpers._minimax_h3_step_interval_weights(float(sigmas[0]), float(sigmas[1]), 12.0, head_count)
+        b0_v = torch.einsum("n,nor->or", w0_v, vid_b.float().reshape(head_count, video_dim, rank))
+        exp_step0_v = base_v + torch.nn.functional.linear(torch.nn.functional.linear(h_vid, vid_a.float()), b0_v)
+        assert torch.allclose(step0_v, exp_step0_v, atol=1e-5)
+    finally:
+        patched_mp.unpatch_model()
+
+    # Verify clean unpatch restores original FinalLayer.forward and trunk weights
+    restored_v, restored_a = dm.final_layer(x_tokens, t_emb, video_seg, audio_seg, sigmas[0], sigmas, grids)
+    assert torch.allclose(restored_v, base_v)
+    assert torch.allclose(restored_a, base_a)
+    assert torch.allclose(dm.blocks[0].mlp.fc2.weight, orig_fc2)
+
+    # Stack 2 step-interval LoRAs (including lora_down/lora_up + alpha=2*rank -> scale=2.0) and verify clone rebinding
+    stacked_mp, stack_cache = loader_helpers.apply_lora_stack_to_model(
+        base_mp,
+        [
+            {
+                "lora_name": lora_1.name,
+                "strength_model": 1.0,
+                "enabled": True
+            },
+            {
+                "lora_name": lora_2.name,
+                "strength_model": 0.5,
+                "enabled": True
+            },
+        ],
+    )
+    assert len(stack_cache) == 2
+    orig_children = stacked_mp.get_nested_additional_models()
+    assert len(orig_children) == 2
+    assert [id(m) for m in orig_children] == [id(m) for m in stacked_mp.model_patches_models()]
+
+    cloned_mp = stacked_mp.clone()
+    cloned_children = cloned_mp.get_nested_additional_models()
+    assert len(cloned_children) == 2
+    assert [id(m) for m in cloned_children] == [id(m) for m in cloned_mp.model_patches_models()]
+    assert set(id(m) for m in cloned_children).isdisjoint(id(m) for m in orig_children)
+
+    # lora_1 (strength=1.0, scale=1.0) + lora_2 (strength=0.5, alpha=2*rank -> scale=2.0 => eff=1.0) doubles head delta
+    cloned_mp.patch_model()
+    try:
+        c_wrapper = cloned_mp.wrappers["diffusion_model"][patcher_helpers.MINIMAX_H3_STEP_INTERVAL_WRAPPER_KEY][0]
+        stacked_v, _ = c_wrapper(_Exec(sigmas[0]), None, None, None, {"minimax_h3_sigma_shift_video": 12.0, "minimax_h3_sigma_shift_audio": 3.0})
+        assert torch.allclose(stacked_v - base_v, 2.0 * (step0_v - base_v), atol=1e-5)
+    finally:
+        cloned_mp.unpatch_model()

@@ -410,7 +410,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 Skip still, unchanged, or plain areas of Full Video references during MiniMax H3 generation to run faster and use less GPU memory while keeping moving subjects and detail.
 
 1. Download the converted reference-pruning LoRA from [silveroxides/MiniMax-H3_tests (codecopsd)](https://huggingface.co/silveroxides/MiniMax-H3_tests/tree/main/codecopsd) and place it in `ComfyUI/models/loras` (or your configured external `loras` folder).
-2. Load it as a LoRA on your MiniMax H3 model using `UC_LoraLoaderModelOnly` or `UC_LoraStackLoaderModelOnly` (both automatically detect and apply it strictly to reference rows).
+2. Load it as a LoRA on your MiniMax H3 model using `UC_LoraLoaderModelOnly` or `UC_LoraStackLoaderModelOnly` (both automatically detect MiniMax H3 reference-row LoRAs as well as step-interval output-head LoRAs).
 3. Add `UC_MiniMaxH3RefTokenPruner` to the model chain. For Full Video references, turn on `ref_token_pruning` (`adaptive`, `fixed_rate`, or `threshold`) on `UC_MiniMaxH3MediaConfig`. For reference images, use the optional advanced `ref_image_pruning` setting (`off`, `prune_latent`, `prune_vlm`, or `prune_both`) directly on `UC_AdvancedMiniMaxH3ImageToVideo` or `UC_AdvancedMiniMaxH3RefMediaImageToVideo`.
 
 ### MiniMax H3 PDD Acc models
@@ -423,6 +423,10 @@ Download the PDD Acc file matching the MiniMax H3 diffusion model:
 Place the downloaded `.safetensors` file in `ComfyUI/models/loras`, or in the
 configured external directory used by ComfyUI's `loras` model category. Restart
 ComfyUI or refresh model files, then select it in `UC_MiniMaxH3PDDAcc`.
+
+### MiniMax H3 4-step AnyFlow 2.0 LoRAs
+
+Download the converted ComfyUI `.safetensors` files from [silveroxides/MiniMax-H3_tests (anyflow)](https://huggingface.co/silveroxides/MiniMax-H3_tests/tree/main/anyflow) and place them in `ComfyUI/models/loras` (or your configured external `loras` folder). Load the T2VA LoRA onto FL2VA or the Ref2VA LoRA onto Ref2VA at strength `1.0` with `UC_LoraLoaderModelOnly` or `UC_LoraStackLoaderModelOnly`. Sample 4 steps with `euler` at CFG `1.0` (using `BasicGuider`), standard `12.0` video and `3.0` audio shifts, and `UC_PiFlowScheduler` set to `pi-H3 v1.5 (4-step)` for T2VA or `custom` (`steps=4`, `min_raw_t=0.0`, `max_raw_t=1.0`, `final_step_size_scale=0.6`) for Ref2VA.
 
 ### MiniMax H3 latent upscaler and spatial tile patcher
 

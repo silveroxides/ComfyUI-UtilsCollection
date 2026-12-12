@@ -44,6 +44,7 @@ except ImportError:
 import comfy.ldm.modules.attention
 import comfy.model_management
 import comfy.model_patcher
+import comfy.ops
 import comfy.patcher_extension
 import comfy.utils
 import folder_paths
@@ -6368,3 +6369,483 @@ def patch_minimax_h3_ref_token_pruner(model: Any, enabled: bool = True) -> Any:
     if hasattr(patched, "add_callback_with_key"):
         patched.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_CLEANUP, MINIMAX_H3_REF_PRUNE_WRAPPER_KEY, lambda _mp: wrapper.clear_cache())
     return patched
+
+
+MINIMAX_H3_STEP_INTERVAL_ADDITIONAL_KEY = "uc_h3_step_interval_heads"
+MINIMAX_H3_STEP_INTERVAL_PATCH_KEY = "uc_h3_step_interval_models"
+MINIMAX_H3_STEP_INTERVAL_WRAPPER_KEY = "uc_h3_step_interval_wrapper"
+MINIMAX_H3_STEP_INTERVAL_CALLBACK_KEY = "uc_h3_step_interval_callbacks"
+_H3_STEP_INTERVAL_FINAL_FORWARD_PATH = "diffusion_model.final_layer.forward"
+_H3_STEP_INTERVAL_HEAD_KEY_RE = re.compile(r"^(?:model\.)?diffusion_model\.final_layer\.(?P<stream>video|audio)_out\.basis_proj\.(?P<part>lora_A\.weight|lora_B\.weight|lora_down\.weight|lora_up\.weight|alpha)$")
+
+
+def has_minimax_h3_step_interval_keys(state_dict: dict[str, Any] | None) -> bool:
+    """Return True when an in-memory LoRA state dict carries MiniMax H3 step-interval output-head factors."""
+    if not isinstance(state_dict, dict):
+        return False
+    for key in state_dict:
+        match = _H3_STEP_INTERVAL_HEAD_KEY_RE.fullmatch(key)
+        if match and match.group("part") in ("lora_A.weight", "lora_down.weight"):
+            return True
+    return False
+
+
+def is_minimax_h3_step_interval_lora(path: str) -> bool:
+    """Zero-allocation safetensors header probe detecting MiniMax H3 step-interval output-head LoRAs."""
+    if not path or not str(path).lower().endswith(".safetensors"):
+        return False
+    from unifiedefficientloader import MemoryEfficientSafeOpen
+
+    try:
+        handler = MemoryEfficientSafeOpen(str(path), low_memory=True)
+    except Exception:
+        return False
+    try:
+        for key in handler.keys():
+            match = _H3_STEP_INTERVAL_HEAD_KEY_RE.fullmatch(key)
+            if match and match.group("part") in ("lora_A.weight", "lora_down.weight"):
+                return True
+        return False
+    finally:
+        handler.close()
+
+
+def _minimax_h3_step_interval_weights(sigma_lo: float, sigma_hi: float, shift: float, head_count: int) -> torch.Tensor:
+    """Analytical interval average of evenly spaced raw-time piecewise-linear hat functions over [sigma_lo, sigma_hi].
+
+    Evaluated in CPU float64 with a Taylor branch near beta=0 to avoid catastrophic cancellation,
+    returning a CPU float32 [head_count] partition-of-unity weight vector (sum == 1.0).
+    """
+    s = float(shift)
+    if s <= 0.0:
+        raise ValueError(f"MiniMax H3 step-interval flow shift must be positive; received {shift}.")
+    if head_count <= 1:
+        return torch.ones(1, dtype=torch.float32)
+
+    lo_f = float(sigma_lo)
+    hi_f = min(float(sigma_hi), lo_f)
+    denom_lo = s - (s - 1.0) * lo_f
+    denom_hi = s - (s - 1.0) * hi_f
+    start_val = max(0.0, min(1.0, 1.0 - (lo_f / denom_lo if denom_lo != 0.0 else 0.0)))
+    end_val = max(start_val, min(1.0, 1.0 - (hi_f / denom_hi if denom_hi != 0.0 else 0.0)))
+
+    centers = torch.linspace(0.0, 1.0, head_count, dtype=torch.float64)
+    spacing = 1.0 / (head_count - 1)
+    point = (1.0 - (start_val - centers).abs() / spacing).clamp_min(0.0)
+    if end_val - start_val < 1e-6:
+        return point.to(torch.float32)
+
+    k = s - 1.0
+
+    def _integrate_half(left: torch.Tensor, right: torch.Tensor, slope: float, val_left: torch.Tensor) -> torch.Tensor:
+        length = (right - left).clamp_min(0.0)
+        zl = 1.0 + k * (1.0 - left)
+        zr = zl - k * length
+        mass = s * length / (zl * zr)
+        beta = k * length / zl
+        small = beta.abs() < 1e-3
+        safe = torch.where(small, torch.full_like(beta, 0.5), beta)
+        frac = (safe + (1.0 - safe) * torch.log1p(-safe)) / safe.square()
+        frac = torch.where(small, 0.5 + beta / 6.0 + beta.square() / 12.0 + beta.pow(3) / 20.0, frac)
+        return mass * (val_left + slope * length * frac)
+
+    start_t = torch.tensor(start_val, dtype=torch.float64)
+    end_t = torch.tensor(end_val, dtype=torch.float64)
+    left_r = torch.maximum(start_t, centers - spacing)
+    right_r = torch.minimum(end_t, centers)
+    rising = _integrate_half(left_r, right_r, 1.0 / spacing, 1.0 + (left_r - centers) / spacing)
+
+    left_f = torch.maximum(start_t, centers)
+    right_f = torch.minimum(end_t, centers + spacing)
+    falling = _integrate_half(left_f, right_f, -1.0 / spacing, 1.0 - (left_f - centers) / spacing)
+
+    delta = s * (end_val - start_val) / ((1.0 + k * (1.0 - start_val)) * (1.0 + k * (1.0 - end_val)))
+    if delta == 0.0:
+        return point.to(torch.float32)
+    return ((rising + falling) / delta).to(torch.float32)
+
+
+class _MiniMaxH3StepIntervalHead(torch.nn.Module):
+    """Offload-managed FP32 step-interval output-head LoRA module aligned with MiniMax H3's FP32 FinalLayer."""
+
+    def __init__(
+        self,
+        *,
+        strength: float,
+        video_shape_a: tuple[int, int] | None,
+        video_shape_b: tuple[int, int] | None,
+        video_head_count: int,
+        video_scale: float,
+        audio_shape_a: tuple[int, int] | None,
+        audio_shape_b: tuple[int, int] | None,
+        audio_head_count: int,
+        audio_scale: float,
+        device: Any = "meta",
+    ) -> None:
+        super().__init__()
+        self.strength = float(strength)
+        self.video_head_count = int(video_head_count)
+        self.video_scale = float(video_scale)
+        self.audio_head_count = int(audio_head_count)
+        self.audio_scale = float(audio_scale)
+        if video_shape_a is not None and video_shape_b is not None:
+            self.register_buffer("video_lora_a", torch.empty(video_shape_a, dtype=torch.float32, device=device))
+            self.register_buffer("video_lora_b", torch.empty(video_shape_b, dtype=torch.float32, device=device))
+        else:
+            self.video_lora_a = None
+            self.video_lora_b = None
+        if audio_shape_a is not None and audio_shape_b is not None:
+            self.register_buffer("audio_lora_a", torch.empty(audio_shape_a, dtype=torch.float32, device=device))
+            self.register_buffer("audio_lora_b", torch.empty(audio_shape_b, dtype=torch.float32, device=device))
+        else:
+            self.audio_lora_a = None
+            self.audio_lora_b = None
+
+    def delta(
+        self,
+        stream: str,
+        h: torch.Tensor,
+        out_features: int,
+        lo_v: float,
+        hi_v: float,
+        shift_video: float,
+        shift_audio: float,
+        weight_cache: dict[tuple[Any, ...], torch.Tensor],
+    ) -> torch.Tensor | None:
+        if stream == "video":
+            lora_a, lora_b = self.video_lora_a, self.video_lora_b
+            head_count, scale = self.video_head_count, self.video_scale
+            lo_s, hi_s, shift_s = lo_v, hi_v, shift_video
+        elif stream == "audio":
+            lora_a, lora_b = self.audio_lora_a, self.audio_lora_b
+            head_count, scale = self.audio_head_count, self.audio_scale
+            lo_s = float(minimax_model.time_shift_sigma(lo_v, shift_video, shift_audio))
+            hi_s = float(minimax_model.time_shift_sigma(hi_v, shift_video, shift_audio))
+            shift_s = shift_audio
+        else:
+            return None
+        if lora_a is None or lora_b is None:
+            return None
+        eff_scale = self.strength * scale
+        if eff_scale == 0.0:
+            return None
+        cache_key = (round(lo_s, 7), round(hi_s, 7), round(shift_s, 6), head_count)
+        weights_cpu = weight_cache.get(cache_key)
+        if weights_cpu is None:
+            weights_cpu = _minimax_h3_step_interval_weights(lo_s, hi_s, shift_s, head_count)
+            weight_cache[cache_key] = weights_cpu
+        weights = weights_cpu.to(device=h.device, dtype=h.dtype)
+        a_eff = comfy.ops.cast_to_input(lora_a, h)
+        b_slices = comfy.ops.cast_to_input(lora_b, h).reshape(head_count, out_features, lora_a.shape[0])
+        b_step = torch.einsum("n,nor->or", weights, b_slices)
+        return eff_scale * F.linear(F.linear(h, a_eff), b_step)
+
+
+class _StepIntervalModelsCarrier:
+    """Exposes step-interval output-head ModelPatchers through transformer_options['patches'] for direct load_models_gpu callers."""
+
+    def __init__(self, patchers: Sequence[Any]) -> None:
+        self.patchers = tuple(patchers)
+
+    def models(self) -> list[Any]:
+        return list(self.patchers)
+
+    def to(self, _device_or_dtype: Any) -> _StepIntervalModelsCarrier:
+        return self
+
+
+class _MiniMaxH3StepIntervalRuntime:
+    """Clone-isolated execution scope bridging active transformer_options shifts into FinalLayer.forward."""
+
+    def __init__(self, patchers: Sequence[Any], default_shift_video: float, default_shift_audio: float) -> None:
+        self.patchers = tuple(patchers)
+        self.default_shift_video = float(default_shift_video)
+        self.default_shift_audio = float(default_shift_audio)
+        self.active_shifts: contextvars.ContextVar[tuple[float, float] | None] = contextvars.ContextVar("uc_h3_step_interval_active_shifts", default=None)
+        self.weight_cache: dict[tuple[Any, ...], torch.Tensor] = {}
+
+    def clear_cache(self) -> None:
+        self.weight_cache.clear()
+
+    @staticmethod
+    def resolve_interval(sigma: Any, sample_sigmas: torch.Tensor | None) -> tuple[float, float]:
+        lo_v = float(sigma.detach().flatten()[0]) if torch.is_tensor(sigma) else float(sigma)
+        if sample_sigmas is None or not torch.is_tensor(sample_sigmas) or sample_sigmas.numel() < 2:
+            return lo_v, lo_v
+        sig_list = sample_sigmas.detach().cpu().flatten().tolist()
+        idx = min(range(len(sig_list)), key=lambda k: abs(float(sig_list[k]) - lo_v))
+        hi_v = min(lo_v, float(sig_list[min(idx + 1, len(sig_list) - 1)]))
+        return lo_v, hi_v
+
+    def diffusion_wrapper(
+        self,
+        executor: Any,
+        x: Any,
+        timestep: Any,
+        context: Any,
+        transformer_options: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        options = transformer_options if isinstance(transformer_options, dict) else {}
+        dm = getattr(executor, "class_obj", None)
+        def_v = float(getattr(dm, "sigma_shift_video", self.default_shift_video))
+        def_a = float(getattr(dm, "sigma_shift_audio", self.default_shift_audio))
+        shift_v = float(options.get("minimax_h3_sigma_shift_video", def_v))
+        shift_a = float(options.get("minimax_h3_sigma_shift_audio", def_a))
+        token = self.active_shifts.set((shift_v, shift_a))
+        try:
+            return executor(x, timestep, context, options, **kwargs)
+        finally:
+            self.active_shifts.reset(token)
+
+    def make_final_forward(self, final_layer: Any) -> Any:
+
+        def _step_interval_final_forward(
+            fl_self: Any,
+            x: torch.Tensor,
+            t_emb: torch.Tensor,
+            video_seg: Any,
+            audio_seg: Any,
+            sigma: Any,
+            sample_sigmas: torch.Tensor | None,
+            grids: Sequence[Any],
+        ) -> list[torch.Tensor]:
+            n = int(getattr(fl_self, "pdd_steps", 1))
+            if n != 1:
+                raise ValueError(f"MiniMax H3 step-interval output heads require a single-head base checkpoint (pdd_steps=1); received pdd_steps={n}.")
+            shifts = self.active_shifts.get()
+            shift_v, shift_a = shifts if shifts is not None else (self.default_shift_video, self.default_shift_audio)
+            lo_v, hi_v = self.resolve_interval(sigma, sample_sigmas)
+            shift_mod, scale_mod = fl_self.adaln_proj(t_emb)
+            heads = [cp.model for cp in self.patchers]
+            out: list[torch.Tensor] = []
+            for (stream, proj), seg, _grid in zip(
+                (("video", fl_self.video_out), ("audio", fl_self.audio_out)),
+                (video_seg, audio_seg),
+                grids,
+            ):
+                if proj is None:
+                    continue
+                h = fl_self._modulate(x, shift_mod, scale_mod, seg)
+                y = proj(h)
+                for head_mod in heads:
+                    delta = head_mod.delta(stream, h, y.shape[-1], lo_v, hi_v, shift_v, shift_a, self.weight_cache)
+                    if delta is not None:
+                        y = y + delta
+                out.append(y)
+            return out
+
+        _step_interval_final_forward._uc_h3_step_interval_forward = True
+        return types.MethodType(_step_interval_final_forward, final_layer)
+
+
+def _remove_mp_callback(mp: Any, cb_type: str, key: str) -> None:
+    if hasattr(mp, "remove_callbacks_with_key"):
+        mp.remove_callbacks_with_key(cb_type, key)
+    elif isinstance(getattr(mp, "callbacks", None), dict):
+        cb_group = mp.callbacks.get(cb_type)
+        if isinstance(cb_group, dict):
+            cb_group.pop(key, None)
+
+
+def _bind_h3_step_interval_runtime(mp: Any, patchers: Sequence[Any]) -> None:
+    """Bind or rebind cloned step-interval output-head patchers, carrier, wrapper, object patch, and callbacks onto mp."""
+    patcher_tuple = tuple(patchers)
+    if not patcher_tuple:
+        return
+    diffusion_model = mp.get_model_object("diffusion_model") if hasattr(mp, "get_model_object") else mp.model.diffusion_model
+    final_layer = mp.get_model_object("diffusion_model.final_layer") if hasattr(mp, "get_model_object") else diffusion_model.final_layer
+
+    existing_forward = getattr(mp, "object_patches", {}).get(_H3_STEP_INTERVAL_FINAL_FORWARD_PATH)
+    if existing_forward is not None and not getattr(existing_forward, "_uc_h3_step_interval_forward", False):
+        raise ValueError("MiniMax H3 step-interval LoRA will not overwrite an existing incompatible final-layer object patch.")
+
+    if hasattr(mp, "set_additional_models"):
+        mp.set_additional_models(MINIMAX_H3_STEP_INTERVAL_ADDITIONAL_KEY, list(patcher_tuple))
+    elif isinstance(getattr(mp, "additional_models", None), dict):
+        mp.additional_models[MINIMAX_H3_STEP_INTERVAL_ADDITIONAL_KEY] = list(patcher_tuple)
+
+    to = _ensure_transformer_options(mp)
+    patches_dict = to.get("patches")
+    if not isinstance(patches_dict, dict):
+        patches_dict = {}
+        to["patches"] = patches_dict
+    else:
+        patches_dict = dict(patches_dict)
+        to["patches"] = patches_dict
+    patches_dict[MINIMAX_H3_STEP_INTERVAL_PATCH_KEY] = [_StepIntervalModelsCarrier(patcher_tuple)]
+
+    runtime = _MiniMaxH3StepIntervalRuntime(
+        patcher_tuple,
+        default_shift_video=float(getattr(diffusion_model, "sigma_shift_video")),
+        default_shift_audio=float(getattr(diffusion_model, "sigma_shift_audio")),
+    )
+    wrapper_type = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
+    if hasattr(mp, "remove_wrappers_with_key"):
+        mp.remove_wrappers_with_key(wrapper_type, MINIMAX_H3_STEP_INTERVAL_WRAPPER_KEY)
+    mp.add_wrapper_with_key(wrapper_type, MINIMAX_H3_STEP_INTERVAL_WRAPPER_KEY, runtime.diffusion_wrapper)
+    mp.add_object_patch(_H3_STEP_INTERVAL_FINAL_FORWARD_PATH, runtime.make_final_forward(final_layer))
+
+    if hasattr(mp, "add_callback_with_key") and hasattr(comfy.patcher_extension, "CallbacksMP"):
+        _remove_mp_callback(mp, comfy.patcher_extension.CallbacksMP.ON_CLONE, MINIMAX_H3_STEP_INTERVAL_CALLBACK_KEY)
+        _remove_mp_callback(mp, comfy.patcher_extension.CallbacksMP.ON_CLEANUP, MINIMAX_H3_STEP_INTERVAL_CALLBACK_KEY)
+        mp.add_callback_with_key(
+            comfy.patcher_extension.CallbacksMP.ON_CLONE,
+            MINIMAX_H3_STEP_INTERVAL_CALLBACK_KEY,
+            _sync_h3_step_interval_on_clone,
+        )
+        mp.add_callback_with_key(
+            comfy.patcher_extension.CallbacksMP.ON_CLEANUP,
+            MINIMAX_H3_STEP_INTERVAL_CALLBACK_KEY,
+            lambda _m: runtime.clear_cache(),
+        )
+
+
+def _sync_h3_step_interval_on_clone(_src_mp: Any, dst_mp: Any) -> None:
+    """Rebind cloned step-interval final-layer object patch, wrapper, and carrier to dst_mp.additional_models."""
+    cloned_patchers = tuple(getattr(dst_mp, "additional_models", {}).get(MINIMAX_H3_STEP_INTERVAL_ADDITIONAL_KEY, ()))
+    if not cloned_patchers:
+        return
+    _bind_h3_step_interval_runtime(dst_mp, cloned_patchers)
+
+
+def _validate_step_interval_stream(
+    stream: str,
+    parts: dict[str, torch.Tensor],
+    base_proj: Any,
+    filename: str,
+) -> tuple[torch.Tensor, torch.Tensor, int, float] | None:
+    if not parts:
+        return None
+    if base_proj is None:
+        raise ValueError(f"{filename} carries a {stream} step-interval output head, but this MiniMax H3 model has no {stream}_out projection.")
+    down = parts.get("down")
+    up = parts.get("up")
+    if down is None or up is None:
+        raise ValueError(f"{filename} is missing paired LoRA factors for final_layer.{stream}_out.")
+    base_out, base_in = int(base_proj.weight.shape[0]), int(base_proj.weight.shape[1])
+    if down.ndim != 2 or up.ndim != 2 or down.shape[1] != base_in or down.shape[0] != up.shape[1]:
+        raise ValueError(f"{filename} has incompatible {stream} step-interval LoRA shapes: down={list(down.shape)}, up={list(up.shape)}, expected in_features={base_in}.")
+    if up.shape[0] % base_out != 0 or (up.shape[0] // base_out) < 2:
+        raise ValueError(f"{filename} {stream} step-interval up-projection rows ({up.shape[0]}) must be an integer multiple (>=2) of {base_out}.")
+    rank = int(down.shape[0])
+    head_count = int(up.shape[0] // base_out)
+    alpha_tensor = parts.get("alpha")
+    scale = (float(alpha_tensor.item()) / rank) if alpha_tensor is not None else 1.0
+    return down.detach().to(torch.float32).contiguous(), up.detach().to(torch.float32).contiguous(), head_count, scale
+
+
+def apply_minimax_h3_step_interval_lora(
+    model: Any,
+    path: str,
+    strength: float,
+    *,
+    layer_filter: str = "",
+    block_filter: str = "",
+    whitelist: bool = True,
+    cached_data: tuple[dict[str, torch.Tensor], dict[str, str] | None] | None = None,
+) -> tuple[Any, tuple[dict[str, torch.Tensor], dict[str, str]]]:
+    """Apply a MiniMax H3 LoRA with step-interval output heads to a cloned ModelPatcher via native lifecycles."""
+    from .loader_helpers import filter_lora_patches
+
+    diffusion_model = model.get_model_object("diffusion_model") if hasattr(model, "get_model_object") else model.model.diffusion_model
+    if not isinstance(diffusion_model, minimax_model.MiniMaxH3Model):
+        raise ValueError(f"MiniMax H3 step-interval LoRA requires a MiniMax H3 diffusion model; received {type(diffusion_model).__name__}.")
+    final_layer = model.get_model_object("diffusion_model.final_layer") if hasattr(model, "get_model_object") else diffusion_model.final_layer
+    if int(getattr(final_layer, "pdd_steps", 1)) != 1:
+        raise ValueError(f"MiniMax H3 step-interval LoRA requires a single-head base checkpoint (pdd_steps=1); received pdd_steps={final_layer.pdd_steps}.")
+
+    if cached_data is not None:
+        raw_state = cached_data[0]
+        metadata = dict(cached_data[1] or {})
+    else:
+        raw_state, metadata = read_uel_safetensors_dict(path)
+
+    if float(strength) == 0.0:
+        return model, (raw_state, metadata)
+
+    trunk_state: dict[str, torch.Tensor] = {}
+    head_parts: dict[str, dict[str, torch.Tensor]] = {"video": {}, "audio": {}}
+    for key, tensor in raw_state.items():
+        match = _H3_STEP_INTERVAL_HEAD_KEY_RE.fullmatch(key)
+        if match is None:
+            trunk_state[key] = tensor
+            continue
+        stream = match.group("stream")
+        part = match.group("part")
+        if part in ("lora_A.weight", "lora_down.weight"):
+            head_parts[stream]["down"] = tensor
+        elif part in ("lora_B.weight", "lora_up.weight"):
+            head_parts[stream]["up"] = tensor
+        elif part == "alpha":
+            head_parts[stream]["alpha"] = tensor
+
+    filename = os.path.basename(path)
+    head_probe = {
+        "diffusion_model.final_layer.video_out.weight": True,
+        "diffusion_model.final_layer.audio_out.weight": True,
+    }
+    allowed_heads = filter_lora_patches(head_probe, layer_filter, block_filter, whitelist=whitelist)
+    video_spec = (_validate_step_interval_stream("video", head_parts["video"], final_layer.video_out, filename) if "diffusion_model.final_layer.video_out.weight" in allowed_heads else None)
+    audio_spec = (_validate_step_interval_stream("audio", head_parts["audio"], final_layer.audio_out, filename) if "diffusion_model.final_layer.audio_out.weight" in allowed_heads else None)
+
+    key_map = comfy.lora.model_lora_keys_unet(model.model, {})
+    trunk_converted = comfy.lora_convert.convert_lora(trunk_state)
+    loaded_trunk = comfy.lora.load_lora(trunk_converted, key_map)
+    filtered_trunk = filter_lora_patches(loaded_trunk, layer_filter, block_filter, whitelist=whitelist)
+
+    patched = model.clone()
+    applied = set(patched.add_patches(filtered_trunk, float(strength)))
+    for key in filtered_trunk:
+        if key not in applied:
+            logging.warning("NOT LOADED %s", key)
+    if metadata and hasattr(patched, "set_attachments"):
+        patched.set_attachments("lora_metadata", metadata)
+
+    if video_spec is not None or audio_spec is not None:
+        buffer_sd: dict[str, torch.Tensor] = {}
+        v_shape_a = v_shape_b = None
+        v_heads, v_scale = 0, 1.0
+        if video_spec is not None:
+            v_a, v_b, v_heads, v_scale = video_spec
+            v_shape_a, v_shape_b = tuple(v_a.shape), tuple(v_b.shape)
+            buffer_sd["video_lora_a"] = v_a
+            buffer_sd["video_lora_b"] = v_b
+        a_shape_a = a_shape_b = None
+        a_heads, a_scale = 0, 1.0
+        if audio_spec is not None:
+            a_a, a_b, a_heads, a_scale = audio_spec
+            a_shape_a, a_shape_b = tuple(a_a.shape), tuple(a_b.shape)
+            buffer_sd["audio_lora_a"] = a_a
+            buffer_sd["audio_lora_b"] = a_b
+
+        head_mod = _MiniMaxH3StepIntervalHead(
+            strength=float(strength),
+            video_shape_a=v_shape_a,
+            video_shape_b=v_shape_b,
+            video_head_count=v_heads,
+            video_scale=v_scale,
+            audio_shape_a=a_shape_a,
+            audio_shape_b=a_shape_b,
+            audio_head_count=a_heads,
+            audio_scale=a_scale,
+            device="meta",
+        )
+        head_mod.load_state_dict(buffer_sd, strict=True, assign=True)
+        head_mod.train(False)
+
+        load_dev = getattr(patched, "load_device", None) or torch.device("cpu")
+        offload_dev = getattr(patched, "offload_device", None) or torch.device("cpu")
+        head_patcher = comfy.model_patcher.ModelPatcher(head_mod, load_device=load_dev, offload_device=offload_dev)
+        existing_patchers = list(getattr(patched, "additional_models", {}).get(MINIMAX_H3_STEP_INTERVAL_ADDITIONAL_KEY, ()))
+        all_patchers = [*existing_patchers, head_patcher]
+        _bind_h3_step_interval_runtime(patched, all_patchers)
+        logging.info(
+            "[UtilsCollection MiniMax H3 Step-Interval LoRA] Loaded '%s' (%d trunk patches, video_heads=%d, audio_heads=%d).",
+            filename,
+            len(applied),
+            v_heads,
+            a_heads,
+        )
+
+    return patched, (raw_state, metadata)

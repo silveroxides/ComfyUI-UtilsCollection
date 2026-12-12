@@ -137,6 +137,58 @@ def _maybe_apply_minimax_h3_ref_row_lora(
     return apply_minimax_h3_ref_row_lora(model, lora_path, strength, block_filter=parsed_blocks, whitelist=whitelist)
 
 
+def _is_minimax_h3_model_patcher(model: Any) -> bool:
+    if model is None:
+        return False
+    diffusion_model = model.get_model_object("diffusion_model") if hasattr(model, "get_model_object") else getattr(getattr(model, "model", None), "diffusion_model", None)
+    if diffusion_model is None:
+        return False
+    try:
+        from comfy.ldm.minimax import model as minimax_model
+    except Exception:
+        return False
+    return isinstance(diffusion_model, minimax_model.MiniMaxH3Model)
+
+
+def _maybe_apply_minimax_h3_step_interval_lora(
+    model: Any,
+    lora_path: str,
+    strength: float,
+    *,
+    layer_filter: str = "",
+    block_filter: str = "",
+    whitelist: bool = True,
+    cached_data: tuple[dict[str, torch.Tensor], dict[str, str] | None] | None = None,
+) -> tuple[Any | None, tuple[dict[str, torch.Tensor], dict[str, str]] | None]:
+    """If model is MiniMax H3 and lora_path carries step-interval output heads, apply trunk + final-layer object patch."""
+    if not str(lora_path).lower().endswith(".safetensors") or not _is_minimax_h3_model_patcher(model):
+        return None, None
+    from .patcher_helpers import apply_minimax_h3_step_interval_lora, has_minimax_h3_step_interval_keys, is_minimax_h3_step_interval_lora
+
+    if cached_data is not None:
+        if not has_minimax_h3_step_interval_keys(cached_data[0]):
+            return None, None
+        return apply_minimax_h3_step_interval_lora(
+            model,
+            lora_path,
+            strength,
+            layer_filter=layer_filter,
+            block_filter=block_filter,
+            whitelist=whitelist,
+            cached_data=cached_data,
+        )
+    if not is_minimax_h3_step_interval_lora(lora_path):
+        return None, None
+    return apply_minimax_h3_step_interval_lora(
+        model,
+        lora_path,
+        strength,
+        layer_filter=layer_filter,
+        block_filter=block_filter,
+        whitelist=whitelist,
+    )
+
+
 def load_filtered_lora_for_model(
     model,
     lora_name: str,
@@ -159,6 +211,21 @@ def load_filtered_lora_for_model(
     if cache is not None and cache[0] == lora_path:
         lora = cache[1]
         lora_metadata = cache[2] if len(cache) > 2 else None
+
+    cached_pair = (lora, lora_metadata) if lora is not None else None
+    si_patched, si_loaded = _maybe_apply_minimax_h3_step_interval_lora(
+        model,
+        lora_path,
+        strength_model,
+        layer_filter=layer_filter,
+        block_filter=block_filter,
+        whitelist=whitelist,
+        cached_data=cached_pair,
+    )
+    if si_patched is not None and si_loaded is not None:
+        if lora is None:
+            cache = (lora_path, si_loaded[0], si_loaded[1])
+        return si_patched, cache
 
     if lora is None:
         lora, lora_metadata = comfy.utils.load_torch_file(lora_path, safe_load=True, return_metadata=True)
@@ -382,6 +449,19 @@ def apply_lora_stack_to_model(
             model = ref_row_patched
             continue
         cached_entry = cache.get(lora_path)
+        si_patched, si_loaded = _maybe_apply_minimax_h3_step_interval_lora(
+            model,
+            lora_path,
+            strength,
+            cached_data=cached_entry,
+        )
+        if si_patched is not None and si_loaded is not None:
+            if cached_entry is None:
+                if len(cache) >= 32:
+                    cache.clear()
+                cache[lora_path] = si_loaded
+            model = si_patched
+            continue
         if cached_entry is not None:
             lora, metadata = cached_entry
         else:
