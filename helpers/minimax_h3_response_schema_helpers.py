@@ -802,7 +802,7 @@ def build_minimax_h3_response_schema(
             req_video_count = int(resolved.get("required_standalone_videos") or 0)
             req_audio_count = int(resolved.get("required_standalone_audios") or 0)
             req_standalone_total = req_video_count + req_audio_count
-            standalone_desc = "Standalone media role declarations in subject_definitions: include '<Video N>' whenever <Video N> is used downstream (declaring its editing source, motion/camera-only reference, or continuation source role), '<Audio N>' whenever <Audio N> is used downstream (copied soundtrack or vocal-timbre/style reference), and '<Picture N>' ONLY when acting as a concrete first/final/keyframe frame anchor. Never add a standalone Picture entry for pure subject-only pictures."
+            standalone_desc = "Standalone media role declarations in subject_definitions: include '<Video N>' whenever <Video N> is used downstream (declaring its editing source, motion/camera-only reference, or continuation source role), '<Audio N>' whenever <Audio N> is used downstream (copied soundtrack or vocal-timbre/style reference), and '<Picture N>' ONLY when acting as a concrete edit target or first/final/keyframe frame anchor. Never add a standalone Picture entry for pure subject-only pictures."
             if req_standalone_total > 0:
                 req_parts: list[str] = []
                 if req_video_count > 0:
@@ -925,7 +925,7 @@ def build_minimax_h3_response_schema(
                     },
                     "descriptor": {
                         "type": "string",
-                        "description": "Concise nonempty positive operational summary of retained, transferred, copied, or referenced traits. Always wrap media and subject tags in angle brackets like <Subject N>, <Picture N>, <Video N>, and <Audio N>, write strictly in positive terms, and avoid 'without ...' negative caveats. For <Video N> edits or continuations, state that retained environment, lighting, camera, and choreography persist across the full target duration. For <Subject N> from <Picture N>, state positively that <Subject N>'s identity, facial/body traits, and wardrobe from <Picture N> perform the target role inside the target scene's environment."
+                        "description": "Concise nonempty positive operational summary of retained, transferred, copied, or referenced traits. Always wrap media and subject tags in angle brackets like <Subject N>, <Picture N>, <Video N>, and <Audio N>, write strictly in positive terms, and avoid 'without ...' negative caveats. For <Video N> edits or continuations, state that retained environment, lighting, camera, and choreography persist across the full target duration. For <Subject N> marked attribute_transfer (already defined from <Picture N> in subject_definitions), state positively that <Subject N>'s referenced identity, facial/body traits, and wardrobe are transferred to replace the uniquely identifiable target subject in <Video N> (naming its distinguishing visual traits, role, and spatial position from <Video N>)."
                     },
                 },
                 "required": ["target_type", "target_id", "marker", "descriptor"],
@@ -1222,6 +1222,8 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
             mapping_lines.append(f"  - `retention_analysis:` (CONDITIONAL) -> leave `retention_analysis` and `standalone_media` empty (`[]`) unless the user request explicitly names downstream media tags or Variants; when active, each item uses `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
         else:
             mapping_lines.append(f"  - `retention_analysis:` -> `retention_analysis` items: `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
+        if "attribute_transfer" in rm_enum:
+            mapping_lines.append("  - `attribute_transfer` target binding: for every `<Subject N>: attribute_transfer` entry (already defined from `<Picture N>` in `subjects`), `descriptor` MUST refer to `<Subject N>` and uniquely identify the target subject in `<Video N>` being replaced (stating its distinguishing visual traits, role, and spatial position from `<Video N>`), while keeping superseded target-subject traits out of `subjects`, `summary`, and `timeline`.")
     seg_schema_props = props["timeline"]["items"]["properties"]
     visual_is_array = seg_schema_props["visual"].get("type") == "array"
     has_shot_fields = "shot_number" in seg_schema_props

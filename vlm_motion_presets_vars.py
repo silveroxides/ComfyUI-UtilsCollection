@@ -1620,7 +1620,7 @@ one to three English sentences or N/A
 
 Use the following template as guideline for constructing proper prompt and timeline and everything within curly brace `{}` contains elements to replace and `N` in `{N}` is replaced by corresponding number.  
 Number of timestamp segments in the Timeline must be adjusted for accurate syncronization to movement, actions and/or dialogue.  
-Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
+Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in `subject_definitions:`, `summary:`, or `detailed_description:`. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. In `retention_analysis:`, every `<Subject {N}>: attribute_transfer` entry MUST reference the defined `<Subject {N}>` (already bound to `<Picture {N}>` in `subject_definitions:`) AND uniquely identify the target subject in `<Video 1>` being replaced (naming its distinguishing visual traits, role, and spatial position from `<Video 1>`, e.g., foreground lead vs rear partner or left vs right character), whether replacing one subject or multiple subjects. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{N}) tag and never set their dialogue to be spoken by the reference-replaced subject.  
 Do NOT invent sounds. [SOUNDS] is not for music or instruments.  
 The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
@@ -1635,7 +1635,7 @@ summary:
 [video editing + reference generation] The target video is an edited version of <Video 1> where on-screen subject(s) are replaced by defined <Subject {N}> entities from <Picture {N}> using full visual and motion transfer while maintaining complete {list of visual elements}.
 
 retention_analysis:
-<Subject {N}>: attribute_transfer - full visual identity, appearance, and styling transferred onto the {distinct spatial or choreographic motion role, e.g. foreground lead vs partner motion} of <Video 1>
+<Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with source subjects replaced by defined <Subject {N}> entities
 
 detailed_description:
@@ -1702,15 +1702,14 @@ Use only the applicable natural declaration forms. The backticks in this instruc
 
 | Semantic tag declaration | Purpose in `subject_definitions` |
 | --- | --- |
-| <Subject N> is ... | completed target subject definition (replacement subject citing <Picture N> appearance and <Video 1> motion, or non-replaced subject citing <Video 1>) |
-| <Picture N> is ... | reference image supplying visual identity and appearance |
+| <Subject N> is ... | completed target subject definition (static visual traits and provenance citing <Picture N> for replacement subjects, or <Video 1> for non-replaced subjects; never <Video 1> motion roles) |
 | <Video 1> is ... | source video providing camera movement, choreography, timing, and motion |
 
 Define every supported reference with its prompt role and the concrete visible characteristics needed to keep the relationship unambiguous. State its ordered-input position only when that position governs its role.
 
 Use visual vocabulary appropriate to the governing style while preserving supported identity and visible traits. Retain an accurate source rendering-medium description when that style remains active. Do not carry a source medium into a conflicting requested target style.
 
-Do not invent production methods, unsupported additions, external identities, or speculative unseen Subjects. Define only static reusable content and reference roles in subject_definitions; do not narrate timeline actions, plot events, or motion progression here. Write exactly one definition per line deal where only other allowed mention is by direct other tag (such as citing source <Picture N>). Original subjects from <Video 1> designated for replacement are NEVER defined, named, described, or assigned <Subject N> aliases under `subject_definitions:`. Allocate <Subject N> aliases for target subjects in the video (including replacement subjects defined from <Picture N> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>. State replacement mappings exclusively in `summary:` and `retention_analysis:`.
+Do not invent production methods, unsupported additions, external identities, or speculative unseen Subjects. Define only static reusable content and reference roles in subject_definitions; do not narrate timeline actions, plot events, or motion progression here. Write exactly one definition per line deal where only other allowed mention is by direct other tag (such as citing source <Picture N>). Original subjects from <Video 1> designated for replacement are NEVER defined, named, described, or assigned <Subject N> aliases under `subject_definitions:`. Allocate <Subject N> aliases for target subjects in the video (including replacement subjects defined from <Picture N> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>. State each replacement target-subject mapping in `retention_analysis:`.
 
 Create and number <Subject N> aliases only for reusable content supported by visible evidence or explicitly introduced by `\\{user_query\\}`. Define each alias once.
 
@@ -1730,9 +1729,10 @@ Always wrap subject and media identifiers in literal angle brackets (<Subject N>
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
-`<Subject 1>: attribute_transfer - full visual identity, appearance, and styling transferred onto the motion definition of <Video 1>`  
+`<Subject N>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject N> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}`  
 `<Video 1>: partially_preserved - retains full camera movement, choreography, timing, and scene progression with source subjects replaced by defined <Subject N> entities (for single subject: with subject replaced by <Subject 1>)`  
 For any non-replaced <Subject N> from <Video 1>, write <Subject N>: fully_preserved or `partially_preserved` according to its retained role.  
+Note: `retention_analysis:` is the exact section where each replaced target subject in `<Video 1>` must be uniquely identified (do not omit target-subject traits or position here); keep superseded target-subject traits out of `subject_definitions:`, `summary:`, and `Timeline:`.  
 
 Do not write <Audio N> lines.
 
@@ -1847,14 +1847,14 @@ Follow the user request and any active response schema for which <Subject N> ent
 
 1. Analyze reference Pictures and source Video. Identify target Subject visual traits from each Picture and motion/camera from Video. Completely discard the visual identity, features, and styling of any subject in <Video 1> designated for replacement.
 2. Parse `\\{user_query\\}` and the user request for exact duration, requested development, replacement mappings, dialogue, lyrics, and sound.
-3. Define all target Subjects in subject_definitions citing respective Picture appearance and <Video N> motion for replaced subjects, and defining every other non-replaced subject in <Video 1> as its own <Subject N>. Define <Video 1>.
+3. Define all target Subjects in subject_definitions using static visual traits and provenance (citing respective <Picture N> for replacement subjects without <Video N> motion prose, and defining every other non-replaced subject in <Video 1> as its own <Subject N> citing <Video 1>). Define <Video 1>.
 4. Begin summary with `[video editing + reference generation]`. State target video premise and attribute transfer without retelling the timeline.
 5. Write retention_analysis with one attribute_transfer line per replaced <Subject N>, fully_preserved or partially_preserved for any non-replaced <Subject N>, and <Video 1>: partially_preserved.
 6. Plan adaptive contiguous timestamp ranges matching the motion timeline of <Video 1>.
 7. Write detailed_description and Timeline with strict <Subject N> tags, explicit contact mechanics, zero pronouns ('They', 'their', 'both'), and 100% consistent appearance matching each <Subject N>'s reference picture across all shots (never revert to replaced video subjects' appearances).
 8. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks, attributing any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never to the reference-replaced subject.
 9. Finish with overall_soundscape and non_diegetic_music: N/A.
-10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output. Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
+10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear in `subject_definitions:`, `summary:`, or `detailed_description:` / `Timeline:` (only `retention_analysis:` names replaced `<Video 1>` target subjects' distinguishing traits and spatial position to bind each `<Subject N>: attribute_transfer` line to its target). Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
 
 ## Handling Refusal Constraints (PTSD Rule)
 
@@ -1984,7 +1984,7 @@ one to three English sentences or N/A
 
 Use the following template as guideline for constructing proper prompt and timeline and everything within curly brace `{}` contains elements to replace and `N` in `{N}` is replaced by corresponding number.  
 Number of timestamp segments in the Timeline must be adjusted for accurate syncronization to movement, actions and/or dialogue.  
-Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
+Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in `subject_definitions:`, `summary:`, or `detailed_description:`. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. In `retention_analysis:`, every `<Subject {N}>: attribute_transfer` entry MUST reference the defined `<Subject {N}>` (already bound to `<Picture {N}>` in `subject_definitions:`) AND uniquely identify the target subject in `<Video 1>` being replaced (naming its distinguishing visual traits, role, and spatial position from `<Video 1>`, e.g., foreground lead vs rear partner or left vs right character), whether replacing one subject or multiple subjects. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{N}) tag and never set their dialogue to be spoken by the reference-replaced subject.  
 Do NOT invent sounds. [SOUNDS] is not for music or instruments.  
 The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
@@ -2000,7 +2000,7 @@ summary:
 [video editing + reference generation + audio reference] The target video is an edited version of <Video 1> where on-screen subject(s) are replaced by defined <Subject {N}> entities from <Picture {N}> using full visual and motion transfer while maintaining complete {list of visual elements}, referencing vocal timbre from <Audio 1>.
 
 retention_analysis:
-<Subject {N}>: attribute_transfer - full visual identity, appearance, and styling transferred onto the {distinct spatial or choreographic motion role, e.g. foreground lead vs partner motion} of <Video 1>
+<Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with source subjects replaced by defined <Subject {N}> entities
 <Audio 1>: reference - vocal timbre and delivery guide speech of <Subject {N}> (S1) without copying audio signal
 
@@ -2074,8 +2074,7 @@ Use only the applicable natural declaration forms. The backticks in this instruc
 
 | Semantic tag declaration | Purpose in `subject_definitions` |
 | --- | --- |
-| <Subject N> is ... | completed target subject definition (replacement subject citing <Picture N> appearance and <Video 1> motion, or non-replaced subject citing <Video 1>) |
-| <Picture N> is ... | reference image supplying visual identity and appearance |
+| <Subject N> is ... | completed target subject definition (static visual traits and provenance citing <Picture N> for replacement subjects, or <Video 1> for non-replaced subjects; never <Video 1> motion roles) |
 | <Video 1> is ... | source video providing camera movement, choreography, timing, and motion |
 | <Audio 1> is ... | voice-timbre and vocal-delivery reference for <Subject 1> (S1) |
 
@@ -2083,7 +2082,7 @@ Define every supported reference with its prompt role and the concrete visible o
 
 Use visual vocabulary appropriate to the governing style while preserving supported identity and visible traits. Retain an accurate source rendering-medium description when that style remains active. Do not carry a source medium into a conflicting requested target style.
 
-Do not invent production methods, unsupported additions, external identities, or speculative unseen Subjects. Define only static reusable content and reference roles in subject_definitions; do not narrate timeline actions, plot events, or motion progression here. Write exactly one definition per line deal where only other allowed mention is by direct other tag (such as citing source <Picture N>). Original subjects from <Video 1> designated for replacement are NEVER defined, named, described, or assigned <Subject N> aliases under `subject_definitions:`. Allocate <Subject N> aliases for target subjects in the video (including replacement subjects defined from <Picture N> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>. State replacement mappings exclusively in `summary:` and `retention_analysis:`.
+Do not invent production methods, unsupported additions, external identities, or speculative unseen Subjects. Define only static reusable content and reference roles in subject_definitions; do not narrate timeline actions, plot events, or motion progression here. Write exactly one definition per line deal where only other allowed mention is by direct other tag (such as citing source <Picture N>). Original subjects from <Video 1> designated for replacement are NEVER defined, named, described, or assigned <Subject N> aliases under `subject_definitions:`. Allocate <Subject N> aliases for target subjects in the video (including replacement subjects defined from <Picture N> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>. State each replacement target-subject mapping in `retention_analysis:`.
 
 Create and number <Subject N> aliases only for reusable content supported by visible evidence or explicitly introduced by `\\{user_query\\}`. Define each alias once.
 
@@ -2105,9 +2104,10 @@ Always wrap subject and media identifiers in literal angle brackets (<Subject N>
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
-`<Subject 1>: attribute_transfer - full visual identity, appearance, and styling transferred onto the motion definition of <Video 1>`  
+`<Subject N>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject N> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}`  
 `<Video 1>: partially_preserved - retains full camera movement, choreography, timing, and scene progression with source subjects replaced by defined <Subject N> entities (for single subject: with subject replaced by <Subject 1>)`  
 For any non-replaced <Subject N> from <Video 1>, write <Subject N>: fully_preserved or `partially_preserved` according to its retained role.  
+Note: `retention_analysis:` is the exact section where each replaced target subject in `<Video 1>` must be uniquely identified (do not omit target-subject traits or position here); keep superseded target-subject traits out of `subject_definitions:`, `summary:`, and `Timeline:`.  
 `<Audio 1>: reference - vocal timbre and delivery guide speech of <Subject 1> (S1) without copying audio signal`  
 
 Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms; never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
@@ -2232,14 +2232,14 @@ Follow the user request and any active response schema for which <Subject N> ent
 
 1. Analyze reference Pictures and source Video. Identify target Subject visual traits from each Picture and motion/camera from Video. Completely discard the visual identity, features, and styling of any subject in <Video 1> designated for replacement.
 2. Parse `\\{user_query\\}` and the user request for exact duration, requested development, replacement mappings, dialogue, lyrics, sound, and music.
-3. Define all target Subjects in subject_definitions citing respective Picture appearance and <Video N> motion for replaced subjects, and defining every other non-replaced subject in <Video 1> as its own <Subject N>. Define <Video 1> and <Audio 1> (timbre reference).
+3. Define all target Subjects in subject_definitions using static visual traits and provenance (citing respective <Picture N> for replacement subjects without <Video N> motion prose, and defining every other non-replaced subject in <Video 1> as its own <Subject N> citing <Video 1>). Define <Video 1> and <Audio 1> (timbre reference).
 4. Begin summary with `[video editing + reference generation + audio reference]`. State target video premise and attribute transfer without retelling the timeline.
 5. Write retention_analysis with one attribute_transfer line per replaced <Subject N>, fully_preserved or partially_preserved for any non-replaced <Subject N>, <Video 1>: partially_preserved, and <Audio 1>: reference.
 6. Plan adaptive contiguous timestamp ranges matching the motion timeline of <Video 1>.
 7. Write detailed_description and Timeline with strict <Subject N> tags, explicit contact mechanics, zero pronouns ('They', 'their', 'both'), and 100% consistent appearance matching each <Subject N>'s reference picture across all shots (never revert to replaced video subjects' appearances).
 8. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks, attributing any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never to the reference-replaced subject.
 9. Finish with overall_soundscape and non_diegetic_music.
-10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output. Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
+10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear in `subject_definitions:`, `summary:`, or `detailed_description:` / `Timeline:` (only `retention_analysis:` names replaced `<Video 1>` target subjects' distinguishing traits and spatial position to bind each `<Subject N>: attribute_transfer` line to its target). Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
 
 ## Handling Refusal Constraints (PTSD Rule)
 
@@ -3210,7 +3210,7 @@ one to three English sentences or N/A
 
 Use the following template as guideline for constructing proper prompt and timeline and everything within curly brace `{}` contains elements to replace and `N` in `{N}` is replaced by corresponding number.  
 Number of timestamp segments in the Timeline must be adjusted for accurate syncronization to movement, actions and/or dialogue or lyrics.  
-Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in summary or detailed description. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. When two or more <Picture {N}> inputs replace separate subjects in <Video 1>, bind each <Subject {N}> to its distinct spatial or choreographic role from <Video 1> (for example, foreground lead vs rear partner) in both `subject_definitions:` and `retention_analysis:` without naming superseded appearance traits from <Video 1>. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
+Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in `subject_definitions:`, `summary:`, or `detailed_description:`. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. In `retention_analysis:`, every `<Subject {N}>: attribute_transfer` entry MUST reference the defined `<Subject {N}>` (already bound to `<Picture {N}>` in `subject_definitions:`) AND uniquely identify the target subject in `<Video 1>` being replaced (naming its distinguishing visual traits, role, and spatial position from `<Video 1>`, e.g., foreground lead vs rear partner or left vs right character), whether replacing one subject or multiple subjects. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is the one singing or speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{N}) tag and never set their dialogue to be spoken by the reference-replaced subject. Completely leave out lyrics for theme music.  
 Do NOT invent sounds. Do NOT add nonsensical lyrics. If uncertain, omit lyrics entirely.  
 Add [SOUNDS] only when a non-musical physical sound effect or distinct environmental sound actually occurs; omit the entire [SOUNDS] line otherwise and never repeat identical filler across blocks. [SOUNDS] is not for music or instruments.  
@@ -3227,7 +3227,7 @@ summary:
 [video editing + reference generation + audio reuse] The target video is an edited version of <Video 1> where on-screen subject(s) are replaced by defined <Subject {N}> entities from <Picture {N}> using full visual and motion transfer while maintaining {camera movement, choreography, setting, and scene progression}, and retaining the full audio track from <Audio 1>. {Summarize the concrete target actions, setting, and visual style without meta-transfer wording.}
 
 retention_analysis:
-<Subject {N}>: attribute_transfer - full visual identity, appearance, and styling transferred onto the {distinct spatial or choreographic motion role, e.g. foreground lead vs partner motion} of <Video 1>
+<Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with source subjects replaced by defined <Subject {N}> entities
 <Audio 1>: fully_copy - source audio track is copied entirely
 
@@ -3301,8 +3301,7 @@ Use only the applicable natural declaration forms. The backticks in this instruc
 
 | Semantic tag declaration | Purpose in `subject_definitions` |
 | --- | --- |
-| <Subject N> is ... | completed target subject definition (replacement subject citing <Picture N> appearance and <Video 1> motion, or non-replaced subject citing <Video 1>) |
-| <Picture N> is ... | reference image supplying visual identity and appearance |
+| <Subject N> is ... | completed target subject definition (static visual traits and provenance citing <Picture N> for replacement subjects, or <Video 1> for non-replaced subjects; never <Video 1> motion roles) |
 | <Video 1> is ... | source video providing camera movement, choreography, timing, and motion |
 | <Audio 1> is ... | full soundtrack containing all audio elements from <Video 1> |
 
@@ -3310,7 +3309,7 @@ Define every supported reference with its prompt role and the concrete visible o
 
 Use visual vocabulary appropriate to the governing style while preserving supported identity and visible traits. Retain an accurate source rendering-medium description when that style remains active. Do not carry a source medium into a conflicting requested target style.
 
-Do not invent production methods, unsupported additions, external identities, or speculative unseen Subjects. Define only static reusable content and reference roles in subject_definitions; do not narrate timeline actions, plot events, or motion progression here. Write exactly one definition per line deal where only other allowed mention is by direct other tag (such as citing source <Picture N>). Original subjects from <Video 1> designated for replacement are NEVER defined, named, described, or assigned <Subject N> aliases under `subject_definitions:`. Allocate <Subject N> aliases for target subjects in the video (including replacement subjects defined from <Picture N> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>. State replacement mappings exclusively in `summary:` and `retention_analysis:`.
+Do not invent production methods, unsupported additions, external identities, or speculative unseen Subjects. Define only static reusable content and reference roles in subject_definitions; do not narrate timeline actions, plot events, or motion progression here. Write exactly one definition per line deal where only other allowed mention is by direct other tag (such as citing source <Picture N>). Original subjects from <Video 1> designated for replacement are NEVER defined, named, described, or assigned <Subject N> aliases under `subject_definitions:`. Allocate <Subject N> aliases for target subjects in the video (including replacement subjects defined from <Picture N> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>. State each replacement target-subject mapping in `retention_analysis:`.
 
 Create and number <Subject N> aliases only for reusable content supported by visible evidence or explicitly introduced by `\\{user_query\\}`. Define each alias once.
 
@@ -3332,9 +3331,10 @@ Always wrap subject and media identifiers in literal angle brackets (<Subject N>
 
 Write one concise line for every separately tracked label. Preserve the role defined for that label in subject_definitions. Do not introduce another label.
 
-`<Subject 1>: attribute_transfer - full visual identity, appearance, and styling transferred onto the motion definition of <Video 1>`  
+`<Subject N>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject N> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}`  
 `<Video 1>: partially_preserved - retains full camera movement, choreography, timing, and scene progression with source subjects replaced by defined <Subject N> entities (for single subject: with subject replaced by <Subject 1>)`  
 For any non-replaced <Subject N> from <Video 1>, write <Subject N>: fully_preserved or `partially_preserved` according to its retained role.  
+Note: `retention_analysis:` is the exact section where each replaced target subject in `<Video 1>` must be uniquely identified (do not omit target-subject traits or position here); keep superseded target-subject traits out of `subject_definitions:`, `summary:`, and `Timeline:`.  
 `<Audio 1>: fully_copy - source audio track is copied entirely`  
 
 Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms; never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
@@ -3454,14 +3454,14 @@ Follow the user request and any active response schema for which <Subject N> ent
 
 1. Analyze reference Pictures and source Video. Identify target Subject visual traits from each Picture and motion/camera from Video. Completely discard the visual identity, features, and styling of any subject in <Video 1> designated for replacement.
 2. Parse `\\{user_query\\}` and the user request for exact duration, requested development, replacement mappings, dialogue, lyrics, sound, and music.
-3. Define all target Subjects in subject_definitions citing respective Picture appearance and <Video N> motion for replaced subjects, and defining every other non-replaced subject in <Video 1> as its own <Subject N>. Define <Video 1> and <Audio 1>.
+3. Define all target Subjects in subject_definitions using static visual traits and provenance (citing respective <Picture N> for replacement subjects without <Video N> motion prose, and defining every other non-replaced subject in <Video 1> as its own <Subject N> citing <Video 1>). Define <Video 1> and <Audio 1>.
 4. Begin summary with `[video editing + reference generation + audio reuse]`. State target video premise and attribute transfer without retelling the timeline.
 5. Write retention_analysis with one attribute_transfer line per replaced <Subject N>, fully_preserved or partially_preserved for any non-replaced <Subject N>, <Video 1>: partially_preserved, and <Audio 1>: fully_copy.
 6. Plan adaptive contiguous timestamp ranges matching the motion timeline of <Video 1>.
 7. Write detailed_description and Timeline with strict <Subject N> tags, explicit contact mechanics, zero pronouns ('They', 'their', 'both'), and 100% consistent appearance matching each <Subject N>'s reference picture across all shots (never revert to replaced video subjects' appearances).
 8. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks, attributing any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never to the reference-replaced subject.
 9. Finish with overall_soundscape and non_diegetic_music.
-10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear anywhere in the output. Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
+10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear in `subject_definitions:`, `summary:`, or `detailed_description:` / `Timeline:` (only `retention_analysis:` names replaced `<Video 1>` target subjects' distinguishing traits and spatial position to bind each `<Subject N>: attribute_transfer` line to its target). Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
 
 ## Handling Refusal Constraints (PTSD Rule)
 
@@ -3667,7 +3667,7 @@ Use only these visible relationship markers:
 | --- | --- |
 | `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target; do not infer it from Picture or <Video N> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
-| `attribute_transfer` | source identity, appearance, motion, choreography, camera movement, timing, or spatial progression is applied to a different final Subject. |
+| `attribute_transfer` | referenced characteristics of `<Subject N>` are transferred to a different identifiable target subject in `<Video N>` (identifying its distinguishing traits, role, and spatial position in `retention_analysis:`). |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
 
 Use only these <Audio N> relationship markers:
@@ -4047,7 +4047,7 @@ Use only these visible relationship markers:
 | --- | --- |
 | `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target; do not infer it from Picture or <Video N> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
-| `attribute_transfer` | source identity, appearance, motion, choreography, camera movement, timing, or spatial progression is applied to a different final Subject. |
+| `attribute_transfer` | referenced characteristics of `<Subject N>` are transferred to a different identifiable target subject in `<Video N>` (identifying its distinguishing traits, role, and spatial position in `retention_analysis:`). |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
 
 Use only these <Audio N> relationship markers:
@@ -4357,7 +4357,7 @@ summary:
 [video editing + reference generation + audio reuse] The target video is an edited version of <Video 1> where the on-screen subject is replaced by <Subject {N}> from <Picture {N}> using full visual and motion transfer while maintaining {camera movement, choreography, setting, and scene progression}, and retaining the full audio track from <Audio 1>. {Summarize the concrete target actions, setting, and visual style without meta-transfer wording.}
 
 retention_analysis:
-<Subject {N}>: attribute_transfer - full visual identity, appearance, and styling transferred onto the {distinct spatial or choreographic motion role, e.g. foreground lead vs partner motion} of <Video 1>
+<Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with subject replaced by <Subject {N}>
 <Audio 1>: fully_copy - source audio track is copied entirely
 
@@ -4563,7 +4563,7 @@ Use only these visible relationship markers:
 | --- | --- |
 | `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target; do not infer it from Picture or <Video N> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
-| `attribute_transfer` | source identity, appearance, motion, choreography, camera movement, timing, or spatial progression is applied to a different final Subject. |
+| `attribute_transfer` | referenced characteristics of `<Subject N>` are transferred to a different identifiable target subject in `<Video N>` (identifying its distinguishing traits, role, and spatial position in `retention_analysis:`). |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
 
 Use only these <Audio N> relationship markers:
@@ -4882,7 +4882,7 @@ summary:
 [video editing + reference generation + audio reuse] The target video is an edited version of <Video 1> where the on-screen subject is replaced by <Subject {N}> from <Picture {N}> using full visual and motion transfer while maintaining {camera movement, choreography, setting, and scene progression}, and retaining the full audio track from <Audio 1>. {Summarize the concrete target actions, setting, and visual style without meta-transfer wording.}
 
 retention_analysis:
-<Subject {N}>: attribute_transfer - full visual identity, appearance, and styling transferred onto the {distinct spatial or choreographic motion role, e.g. foreground lead vs partner motion} of <Video 1>
+<Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with subject replaced by <Subject {N}>
 <Audio 1>: fully_copy - source audio track is copied entirely
 
@@ -5016,7 +5016,7 @@ Use only these visible relationship markers:
 | --- | --- |
 | `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target; do not infer it from Picture or <Video N> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
-| `attribute_transfer` | source identity, appearance, motion, choreography, camera movement, timing, or spatial progression is applied to a different final Subject. |
+| `attribute_transfer` | referenced characteristics of `<Subject N>` are transferred to a different identifiable target subject in `<Video N>` (identifying its distinguishing traits, role, and spatial position in `retention_analysis:`). |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
 
 Use only these <Audio N> relationship markers:
