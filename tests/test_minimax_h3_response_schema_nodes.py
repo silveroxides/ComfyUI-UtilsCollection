@@ -197,6 +197,22 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert jb_instr[len(jb_prefix):].startswith(preset_body[:120])
     assert jb_instr.index(preset_body) < jb_instr.index("## Structured JSON Output Contract") < jb_instr.index("Include <Audio 1> if needed.") < jb_instr.index("## Final JSON Field Mapping")
 
+    # Storyboard ANY2VA dynamic contracts: dual_role_pic1, video_n opener, skeleton task_types defaults, State E audio-only, and State C enum lock.
+    sb_dyn_instr, sb_dyn_schema, sb_dyn_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
+    assert sb_dyn_cfg["dual_role_pic1"] is True and sb_dyn_cfg["summary_edit_opener"] == "video_n"
+    assert '"task_types":["reference generation"]' in sb_dyn_instr
+    assert "without importing" not in sb_dyn_schema["properties"]["retention_analysis"]["items"]["properties"]["descriptor"]["description"]
+
+    sb_edit_instr, _, _ = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 1, 1, 0, "none").args
+    assert '"task_types":["video editing","reference generation"]' in sb_edit_instr
+
+    _, _, sb_state_e_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 0, 0, 1, "preset_default").args
+    assert sb_state_e_cfg["required_standalone_audios"] == 1
+
+    _, sb_state_c_schema, sb_state_c_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 0, 0, 0, "none").args
+    assert sb_state_c_cfg["retention_schema_mode"] == "omit"
+    assert sb_state_c_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"] == ["reference generation"]
+
 
 def test_minimax_h3_json_to_prompt_contract():
     compiler = utils_nodes.UC_MiniMaxH3JSONToPrompt
@@ -780,6 +796,83 @@ def test_minimax_h3_json_to_prompt_contract():
     assert "[VISUAL]: Continuous beat one. Continuous beat two." in snap_prompt
     assert "[Shot 3]" not in snap_prompt
     assert any("6.50s" in w for w in snap_parsed_rep["warnings"])
+
+    # K. Storyboard ANY2VA State C provenance strip, UC-9 attribute-transfer dual-provenance auto-repair & Video backfill, and video editing fully_preserved rejection.
+    _, _, sb_state_c_cfg = coord.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 0, 0, 0, "none").args
+    sb_state_c_doc = {
+        "subjects": [{
+            "id": 1,
+            "description": "a potter in a linen apron",
+            "provenance_mode": "referenced",
+            "provenance_pictures": [1]
+        }],
+        "summary": {
+            "task_types": ["reference generation"],
+            "caption": "<Subject 1> shapes wet clay on a wheel."
+        },
+        "timeline": [{
+            "start_seconds": 0.0,
+            "end_seconds": 4.0,
+            "visual": "<Subject 1> centers the wet clay smoothly."
+        }],
+        "audio_channels": {
+            "overall_soundscape": "Soft wheel hum.",
+            "non_diegetic_music": "N/A"
+        },
+    }
+    sb_c_prompt, _, sb_c_rep = compiler.execute(json.dumps(sb_state_c_doc), sb_state_c_cfg, "raise_error", 2, 2.5).args
+    assert "referenced from <Picture 1>" not in sb_c_prompt and json.loads(sb_c_rep)["valid"] is True
+
+    _, sb_dyn_schema, sb_dyn_cfg = coord.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
+    uc9_doc = {
+        "subjects": [{
+            "id": 1,
+            "description": "a silver-haired swordsman in a cobalt cloak",
+            "provenance_mode": "referenced",
+            "provenance_pictures": [1],
+            "provenance_videos": [1]
+        }],
+        "summary": {
+            "task_types": ["video editing", "reference generation"],
+            "caption": "The target video is an edited version of <Video 1> where <Subject 1> crosses the stone courtyard."
+        },
+        "retention_analysis": [
+            {
+                "target_type": "Subject",
+                "target_id": 1,
+                "marker": "attribute_transfer",
+                "descriptor": "face, hair, and cobalt cloak from <Picture 1> performing the target role"
+            },
+            {
+                "target_type": "Video",
+                "target_id": 1,
+                "marker": "partially_preserved",
+                "descriptor": "courtyard environment, lighting, camera movement, and choreography across the full target duration"
+            },
+        ],
+        "timeline": [{
+            "start_seconds": 0.0,
+            "end_seconds": 4.0,
+            "visual": "<Subject 1> strides across sunlit flagstones with the cobalt cloak sweeping behind."
+        }],
+        "audio_channels": {
+            "overall_soundscape": "Bootsteps on flagstones.",
+            "non_diegetic_music": "N/A"
+        },
+    }
+    conformed_uc9, ok_uc9 = textgen_helpers.conform_and_validate_response_schema(json.dumps(uc9_doc), sb_dyn_schema)
+    assert ok_uc9 is True
+    uc9_prompt, _, uc9_rep_str = compiler.execute(conformed_uc9, sb_dyn_cfg, "raise_error", 2, 2.5).args
+    assert "<Subject 1> is a silver-haired swordsman in a cobalt cloak, referenced from <Picture 1>." in uc9_prompt
+    assert "and <Video 1>." not in uc9_prompt
+    assert "<Video 1> is " in uc9_prompt
+    assert json.loads(uc9_rep_str)["valid"] is True
+
+    uc9_bad = json.loads(json.dumps(uc9_doc))
+    uc9_bad["retention_analysis"][1]["marker"] = "fully_preserved"
+    _, _, uc9_bad_rep_str = compiler.execute(json.dumps(uc9_bad), sb_dyn_cfg, "raise_error", 2, 2.5).args
+    uc9_bad_rep = json.loads(uc9_bad_rep_str)
+    assert uc9_bad_rep["valid"] is False and any("fully_preserved" in e for e in uc9_bad_rep["errors"])
 
 
 def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
