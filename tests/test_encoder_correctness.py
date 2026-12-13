@@ -1755,6 +1755,105 @@ def test_advanced_minimax_h3_reference_audio():
     assert ref_audio["ref_audio_t"] == 100
 
 
+def test_minimax_h3_image_to_video_batched_multi_audio_preserves_unpadded_lengths():
+    import collections.abc
+
+    from utils_collection_encoder_test.nodes import utils_nodes
+
+    class LazyClip(collections.abc.Mapping):
+
+        def __init__(self, samples: int, rate: int = 32000):
+            self._data = {"waveform": torch.ones(1, 1, samples), "sample_rate": rate}
+
+        def __getitem__(self, key):
+            return self._data[key]
+
+        def __iter__(self):
+            return iter(self._data)
+
+        def __len__(self):
+            return len(self._data)
+
+    class MockAudioVAE:
+        audio_sample_rate = 32000
+        downscale_ratio = 800
+
+        def encode(self, waveform):
+            return torch.ones(1, 32, 2, waveform.shape[1] // 800)
+
+    clip_short = LazyClip(16000)
+    clip_long = {"waveform": torch.full((1, 2, 48000), 2.0), "sample_rate": 32000}
+    batched = utils_nodes.UC_ListToAudioBatch.execute([clip_short, clip_long]).args[0]
+    assert batched["waveform"].shape == (2, 2, 48000)
+    assert batched["uc_audio_lengths"] == [16000, 48000]
+
+    unpacked = utils_nodes.UC_AudioBatchToList.execute(batched).args[0]
+    assert [item["waveform"].shape for item in unpacked] == [(1, 2, 48000), (1, 2, 48000)]
+
+    clip = _MiniMaxH3TestClip()
+    conditioning, _ = encoder_nodes.UC_AdvancedMiniMaxH3ImageToVideo.execute(
+        clip,
+        vae=None,
+        prompt="Speaker A and Speaker B converse.",
+        width=64,
+        height=64,
+        length=56,
+        ref_image_size="none",
+        audio=batched,
+        audio_vae=MockAudioVAE(),
+        enable_caching="disabled",
+    ).args
+    audio_refs = [ref for ref in conditioning[0][1]["minimax_refs"] if ref["kind"] == "audio"]
+    assert [ref["ref_audio_t"] for ref in audio_refs] == [20, 60]
+    assert [item["type"] for item in clip.tokenize_calls[-1]["minimax_ref_items"]] == ["audio", "audio"]
+
+    clip_cfg = _MiniMaxH3TestClip()
+    media_cfg = encoder_helpers.build_minimax_h3_media_config(None)
+    encoder_nodes.UC_AdvancedMiniMaxH3ImageToVideo.execute(
+        clip_cfg,
+        vae=None,
+        prompt="Configured prompt.",
+        width=64,
+        height=64,
+        length=56,
+        ref_image_size="none",
+        media_config=media_cfg,
+        audio=batched,
+        audio_vae=MockAudioVAE(),
+        enable_caching="disabled",
+    )
+    cfg_tokens = clip_cfg.encoded_tokens[-1]["qwen3vl_32b"][0]
+    cfg_text = "".join(str(tok[0]) for tok in cfg_tokens if isinstance(tok, tuple))
+    assert "<Audio 1>: " in cfg_text and "<Audio 2>: " in cfg_text
+
+    continuation = {
+        "format_version": 1,
+        "frame_rate": 24,
+        "frames": None,
+        "audio": {
+            "waveform": torch.zeros(1, 2, 24000),
+            "sample_rate": 32000
+        },
+        "video_merge_mode": "replace",
+    }
+    cont_cond, _, _ = encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(
+        _MiniMaxH3TestClip(),
+        vae=None,
+        prompt="Continued dialogue.",
+        width=64,
+        height=64,
+        length=56,
+        ref_image_size="none",
+        continuation_media=continuation,
+        audio=batched,
+        audio_vae=MockAudioVAE(),
+        audio_merge_mode="keep_reference",
+        enable_caching="disabled",
+    ).args
+    cont_refs = [ref for ref in cont_cond[0][1]["minimax_refs"] if ref["kind"] == "audio"]
+    assert [ref["ref_audio_t"] for ref in cont_refs] == [20, 60]
+
+
 def test_minimax_h3_reference_video_matches_core_resize_trim_and_payload(monkeypatch):
     resized = []
 

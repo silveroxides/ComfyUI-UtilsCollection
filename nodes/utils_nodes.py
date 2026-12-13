@@ -483,7 +483,7 @@ class UC_ListToAudioBatch(io.ComfyNode):
             is_input_list=True,
             description="Combines a list of audio clips into a single batch for nodes that process audio in batches.",
             inputs=[io.Audio.Input("audio", tooltip="List of audio clips to stack into a batch.")],
-            outputs=[io.Audio.Output(display_name="audio", tooltip="Batched audio clips padded to the same length.")],
+            outputs=[io.Audio.Output(display_name="audio", tooltip="Batched audio clips padded to a shared tensor length while recording each clip's original duration for MiniMax H3 multi-audio encoding.")],
         )
 
     @classmethod
@@ -1496,8 +1496,8 @@ class UC_EncoderNodesGuide(io.ComfyNode):
                              "### Specialized encoders\n\n"
                              "- `UC_MiniMaxH3MediaConfig`: configures reference video sampling, motion-guidance memory modes, optional reference-video skipping (`ref_token_pruning`, `prune_drop_rate`, `prune_vlm_tokens`), and optional video temporal fusion (`temporal_fusion_mode`, `temporal_density`, `temporal_fusion_method`, `text_blend_config`, `visual_fusion_config`).\n"
                              "- `UC_MiniMaxH3RefTokenPruner`: makes MiniMax H3 skip still, unchanged, or plain areas of a reference video during generation for faster speed and lower GPU memory.\n"
-                             "- `UC_AdvancedMiniMaxH3ImageToVideo`: role-separated MiniMax H3 conditioning for optional first/last frames, native-reference mode, or Qwen visual fusion. Frame and native-reference modes remain mutually exclusive; the node returns CONDITIONING and the matching H3 latent.\n"
-                             "- `UC_MiniMaxH3ClipContinuationEncoder`: extends `UC_AdvancedMiniMaxH3ImageToVideo` with `continuation_media` and a `trim_frames` output so a saved clip ending (latent or decoded frames/audio) pins seamless motion and sound at the start of the new clip.\n"
+                             "- `UC_AdvancedMiniMaxH3ImageToVideo`: role-separated MiniMax H3 conditioning for optional first/last frames, native-reference mode, Qwen visual fusion, and single or batched (`UC_ListToAudioBatch`) multi-audio references (`<Audio 1>..<Audio N>`). Frame and native-reference modes remain mutually exclusive; the node returns CONDITIONING and the matching H3 latent.\n"
+                             "- `UC_MiniMaxH3ClipContinuationEncoder`: extends `UC_AdvancedMiniMaxH3ImageToVideo` with `continuation_media`, `audio_merge_mode` (`replace` or `keep_reference`), and a `trim_frames` output so a saved clip ending (latent or decoded frames/audio) pins seamless motion and sound at the start of the new clip.\n"
                              "- `UC_MiniMaxH3ClipContinuationApply`: attaches a previous clip's ending frames and sound (`continuation_latent` or `continuation_media`) directly onto any MiniMax H3 conditioning and outputs `trim_frames` without re-running the text encoder.\n"
                              "- `UC_MiniMaxH3ClipContinuationSampler`: samples a list of MiniMax H3 segments in a single run, automatically chaining each finished segment's latent tail into the next segment without re-encoding media, and outputs both per-segment latents/trim counts for A/B testing and the combined full-length latent.\n"
                              "- `UC_MiniMaxH3VLMGuide`: experimental CONDITIONING-only guide. Independently encodes a timestamp and image together, then splices them before the existing H3 prompt.\n"

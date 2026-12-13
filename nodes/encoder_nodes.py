@@ -3134,7 +3134,7 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                 MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optional connection from H3 Video Configurator to control reference video sampling, motion-guidance memory mode, reference video skipping, Picture timestamps, and optional video temporal fusion."),
                 MiniMaxH3ContextConfig.Input("context_config", optional=True, tooltip="Optional connection from MiniMax H3 Context Patcher. When connected on a clip longer than one context window, automatically slices a single long timestamped MiniMax H3 prompt per window and packs window-aligned embeddings into positive."),
                 io.Image.Input("video", optional=True, tooltip="Complete Video frame batch at 24 fps. The configurator controls Qwen sampling and full, spaced, or disabled VAE motion guidance."),
-                io.Audio.Input("audio", optional=True, tooltip="Optional H3 reference audio. Missing audio from a video is ignored."),
+                io.Audio.Input("audio", optional=True, tooltip="Optional H3 reference audio. Connect one clip for Audio 1, or a batched audio output from List to Audio Batch for multiple sequential Audio 1..N references."),
                 io.Vae.Input("audio_vae", optional=True, lazy=True, tooltip="Required only when audio is present. When audio is absent, it skips resampling and encoding."),
                 io.Combo.Input(
                     "fusion_method",
@@ -3282,6 +3282,14 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
             video_index + 1,
             MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip=("Optional output from MiniMax H3 Clip Continuation Load. When saved from a latent, pins both video and audio directly in latent space without re-encoding. Also outputs trim_frames for MiniMax H3 Clip Continuation Trim.")),
         )
+        schema.inputs.append(io.Combo.Input(
+            "audio_merge_mode",
+            options=["replace", "keep_reference"],
+            default="replace",
+            optional=True,
+            advanced=True,
+            tooltip="How connected audio is handled when continuation_media replaces opening audio: 'replace' trims the overlapping opening duration from connected soundtrack audio (default), while 'keep_reference' keeps connected audio clips at full length as standalone Audio 1..N voice or sound references.",
+        ))
         schema.outputs = [*schema.outputs, io.Int.Output("trim_frames", display_name="trim_frames", is_output_list=True, tooltip="Number of leading pinned frames to remove with MiniMax H3 Clip Continuation Trim after decoding (0 when no continuation is active).")]
         return schema
 
@@ -3313,6 +3321,7 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
         audio_vae=None,
         enable_caching="all",
         fusion_method=None,
+        audio_merge_mode="replace",
         **kwargs,
     ) -> io.NodeOutput:
         raw_args = dict(locals())
@@ -3323,6 +3332,9 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
 
         if not is_list:
             norm_fusion_method = normalize_h3_fusion_method(fusion_method, default=cls.DEFAULT_FUSION_METHOD)
+            extra_kwargs = dict(kwargs)
+            if audio_merge_mode != "replace":
+                extra_kwargs["audio_merge_mode"] = audio_merge_mode
             conditioning, latent = execute_advanced_minimax_h3_image_to_video(
                 clip,
                 vae,
@@ -3349,7 +3361,7 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
                 audio_vae=audio_vae,
                 enable_caching=enable_caching,
                 token_fusion=norm_fusion_method == "token_fusion",
-                **kwargs,
+                **extra_kwargs,
             )
             cond_meta = conditioning[0][1] if conditioning and len(conditioning[0]) > 1 and isinstance(conditioning[0][1], dict) else {}
             trim_frames = int(cond_meta.get("minimax_trim_frames", cond_meta.get("uc_overlap_frames", latent.get("uc_overlap_frames", 0) if isinstance(latent, dict) else 0)))
@@ -3368,7 +3380,10 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
         if custom_exec is not None and custom_exec is not execute_advanced_minimax_h3_image_to_video:
             all_conds, all_latents, all_trim_frames = [], [], []
             for it in items:
-                out = custom_exec(**it)
+                mock_it = dict(it)
+                if mock_it.get("audio_merge_mode") in (None, "replace"):
+                    mock_it.pop("audio_merge_mode", None)
+                out = custom_exec(**mock_it)
                 c = out[0] if isinstance(out, (tuple, list)) else out.args[0]
                 l = out[1] if isinstance(out, (tuple, list)) else out.args[1]
                 t = 0

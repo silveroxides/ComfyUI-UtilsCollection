@@ -437,8 +437,9 @@ def tokenize_minimax_h3_media_prompt(clip, text, pictures, picture_timestamps, t
         entries.extend(_minimax_h3_timestamped_video_entries(clip, frames, video_timestamps, timestamp_format))
     if default_video_frames is not None:
         entries.extend(_minimax_h3_timestamped_video_entries(clip, default_video_frames, default_video_timestamps, timestamp_format))
-    if audio:
-        entries.extend(_minimax_h3_text_entries(clip, "<Audio 1>: "))
+    audio_count = (1 if audio else 0) if isinstance(audio, bool) else int(audio or 0)
+    for audio_index in range(1, audio_count + 1):
+        entries.extend(_minimax_h3_text_entries(clip, f"<Audio {audio_index}>: "))
     entries.extend(_minimax_h3_text_entries(clip, text))
     return {"qwen3vl_32b": [entries]}
 
@@ -774,9 +775,20 @@ def _validate_minimax_h3_audio_input(audio, audio_vae):
         raise ValueError("MiniMax H3 audio must contain a waveform tensor.")
     waveform = audio["waveform"]
     sample_rate = audio.get("sample_rate")
-    if waveform.ndim != 3 or waveform.shape[-1] < 1 or not torch.isfinite(waveform).all() or not isinstance(sample_rate, (int, float)) or sample_rate <= 0:
+    if waveform.ndim != 3 or waveform.shape[0] < 1 or waveform.shape[-1] < 1 or not torch.isfinite(waveform).all() or not isinstance(sample_rate, (int, float)) or sample_rate <= 0:
         raise ValueError("MiniMax H3 audio requires a finite [batch, channels, samples] waveform and positive sample rate.")
     return audio_vae, waveform, sample_rate
+
+
+def _unpack_minimax_h3_audio_tracks(audio, audio_vae) -> list[dict]:
+    """Split a single or batched [B, C, N] audio Mapping into unpadded single-track dicts."""
+    if audio is None:
+        return []
+    _, waveform, sample_rate = _validate_minimax_h3_audio_input(audio, audio_vae)
+    batch_size = int(waveform.shape[0])
+    lengths = audio.get("uc_audio_lengths")
+    use_lengths = (isinstance(lengths, (list, tuple)) and len(lengths) == batch_size and all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= waveform.shape[-1] for n in lengths) and max(lengths) == waveform.shape[-1])
+    return [{"waveform": waveform[idx:idx + 1, :, :(lengths[idx] if use_lengths else waveform.shape[-1])], "sample_rate": sample_rate} for idx in range(batch_size)]
 
 
 def _encode_minimax_h3_audio_reference(audio, audio_vae, cache=None):
@@ -3779,27 +3791,32 @@ def _minimax_h3_stage0_prepare(item: dict, cache) -> dict:
     if continuation_frames is not None and vae is None:
         raise ValueError("MiniMax H3 Clip Continuation requires a video VAE.")
 
-    active_audio = audio
-    if active_audio is not None and continuation_media is not None:
+    audio_merge_mode = str(item.get("audio_merge_mode") or "replace").strip().lower()
+    if audio_merge_mode not in ("replace", "keep_reference"):
+        raise ValueError(f"Unsupported MiniMax H3 continuation audio merge mode: {audio_merge_mode!r}")
+    continuation_audio = continuation_media.get("audio") if (continuation_media is not None and not continuation_has_latent) else None
+    active_audio_tracks = _unpack_minimax_h3_audio_tracks(audio, audio_vae)
+    if active_audio_tracks and continuation_media is not None and audio_merge_mode == "replace":
         merge_mode = continuation_media.get("video_merge_mode", "replace")
         cont_audio = continuation_media.get("audio")
         if merge_mode == "replace" and cont_audio is not None:
-            sample_rate = active_audio.get("sample_rate", 32000) if isinstance(active_audio, Mapping) else 32000
-            if continuation_frames is not None:
-                tail_samples = round(continuation_frames.shape[0] * sample_rate / 24)
-            elif torch.is_tensor(cont_audio.get("waveform")):
-                tail_samples = cont_audio["waveform"].shape[-1]
-            else:
-                tail_samples = 0
-            wave = active_audio.get("waveform") if isinstance(active_audio, Mapping) else None
-            if wave is not None and wave.shape[-1] > tail_samples:
-                active_audio = {"waveform": wave[..., tail_samples:], "sample_rate": sample_rate}
-            else:
-                active_audio = None
-    continuation_audio = continuation_media.get("audio") if (continuation_media is not None and not continuation_has_latent) else None
-    _validate_minimax_h3_audio_input(active_audio, audio_vae)
+            trimmed_tracks = []
+            for track in active_audio_tracks:
+                sample_rate = track["sample_rate"]
+                if continuation_frames is not None:
+                    tail_samples = round(continuation_frames.shape[0] * sample_rate / 24)
+                elif isinstance(cont_audio, Mapping) and torch.is_tensor(cont_audio.get("waveform")):
+                    tail_samples = cont_audio["waveform"].shape[-1]
+                else:
+                    tail_samples = 0
+                wave = track["waveform"]
+                if wave.shape[-1] > tail_samples:
+                    trimmed_tracks.append({"waveform": wave[..., tail_samples:], "sample_rate": sample_rate})
+            active_audio_tracks = trimmed_tracks
     _validate_minimax_h3_audio_input(continuation_audio, audio_vae)
-    has_active_audio = active_audio is not None
+    active_audio = active_audio_tracks[0] if active_audio_tracks else None
+    active_audio_count = len(active_audio_tracks)
+    has_active_audio = active_audio_count > 0
 
     prepared_first = prepare_minimax_h3_frame(first_frame, width, height, "disabled") if first_frame is not None and frame_vae_enabled else None
     prepared_last = prepare_minimax_h3_frame(last_frame, width, height, "center") if last_frame is not None and frame_vae_enabled else None
@@ -3897,6 +3914,8 @@ def _minimax_h3_stage0_prepare(item: dict, cache) -> dict:
         "prepared_continuation_tail": prepared_continuation_tail,
         "prepared_references": prepared_references,
         "active_audio": active_audio,
+        "active_audio_tracks": active_audio_tracks,
+        "active_audio_count": active_audio_count,
         "continuation_audio": continuation_audio,
         "has_active_audio": has_active_audio,
         "keyframes": [],
@@ -4035,14 +4054,14 @@ def _minimax_h3_stage3_audio_vae(item: dict, stage1_res: dict, cache) -> None:
     continuation_media = item.get("continuation_media")
     audio_vae = stage1_res["audio_vae"]
     continuation_frames = stage1_res["continuation_frames"]
-    active_audio = stage1_res["active_audio"]
+    active_audio_tracks = stage1_res.get("active_audio_tracks") or ([stage1_res["active_audio"]] if stage1_res.get("active_audio") is not None else [])
     continuation_audio = stage1_res["continuation_audio"]
 
-    audio_reference = _encode_minimax_h3_audio_reference(active_audio, audio_vae, cache=cache)
-    stage1_res["audio_reference"] = audio_reference
+    audio_references = [_encode_minimax_h3_audio_reference(track, audio_vae, cache=cache) for track in active_audio_tracks]
+    audio_references = [ref for ref in audio_references if ref is not None]
+    stage1_res["audio_reference"] = audio_references[0] if audio_references else None
     continuation_audio_reference = _encode_minimax_h3_audio_reference(continuation_audio, audio_vae, cache=cache)
-    if audio_reference is not None:
-        stage1_res["references"].append(audio_reference)
+    stage1_res["references"].extend(audio_references)
     if continuation_audio_reference is not None:
         span_frames = continuation_frames.shape[0] if continuation_frames is not None else int(continuation_media.get("tail_frames", 22))
         end_coord = round((5.0 / 3.0) * float(span_frames))
@@ -4139,6 +4158,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
     native_reference_mode = stage1_res["native_reference_mode"]
     fusion_socket_batches = stage1_res["fusion_socket_batches"]
     has_active_audio = bool(stage1_res["has_active_audio"]) if "has_active_audio" in stage1_res else (stage1_res.get("audio_reference") is not None)
+    active_audio_count = int(stage1_res.get("active_audio_count", 1 if has_active_audio else 0))
     multiplier = stage1_res["multiplier"]
     picture_timestamps = stage1_res["picture_timestamps"]
     media_timestamp_format = stage1_res["media_timestamp_format"]
@@ -4177,7 +4197,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
                 picture_timestamps,
                 media_timestamp_format,
                 picture_structure,
-                audio=has_active_audio,
+                audio=active_audio_count,
                 default_single_visual=default_single_visual,
                 default_video_frames=default_video_frames,
                 default_video_timestamps=default_video_timestamps,
@@ -4185,13 +4205,13 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
                 continuation_frame_index=(0 if continuation_frames is not None else None),
             )
         if continuation_frames is not None:
-            return tokenize_minimax_h3_media_prompt(clip, text, images, (), "0.00s", MINIMAX_H3_MEDIA_STRUCTURE, audio=has_active_audio, default_video_frames=continuation_video_frames, default_video_timestamps=continuation_video_timestamps, continuation_picture=continuation_picture, continuation_frame_index=0)
+            return tokenize_minimax_h3_media_prompt(clip, text, images, (), "0.00s", MINIMAX_H3_MEDIA_STRUCTURE, audio=active_audio_count, default_video_frames=continuation_video_frames, default_video_timestamps=continuation_video_timestamps, continuation_picture=continuation_picture, continuation_frame_index=0)
         if video_frames is not None or has_active_audio:
             reference_items = [{"type": "image", "data": image} for image in images]
             if video_frames is not None:
                 sample_indices = list(range(0, video_frames.shape[0], 12))
                 reference_items.append({"type": "video", "data": prepare_minimax_h3_vlm_video_frames(video_frames[sample_indices], vlm_video_resolution), "timestamps": [Fraction(index, 24) for index in sample_indices]})
-            if has_active_audio:
+            for _ in range(active_audio_count):
                 reference_items.append({"type": "audio"})
             return clip.tokenize(text, minimax_ref_items=reference_items)
         if native_reference_mode:
@@ -4615,6 +4635,7 @@ def execute_advanced_minimax_h3_image_to_video(
     continuation_media=None,
     audio=None,
     audio_vae=None,
+    audio_merge_mode="replace",
     token_fusion=False,
     temporal_fusion=False,
     temporal_token_fusion=False,
@@ -4648,6 +4669,7 @@ def execute_advanced_minimax_h3_image_to_video(
         "continuation_media": continuation_media,
         "audio": audio,
         "audio_vae": audio_vae,
+        "audio_merge_mode": audio_merge_mode,
         "token_fusion": token_fusion,
         "temporal_fusion": temporal_fusion,
         "temporal_token_fusion": temporal_token_fusion,

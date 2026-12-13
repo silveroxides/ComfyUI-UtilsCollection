@@ -199,16 +199,31 @@ YOLO_MIGRATIONS = {
 }
 YOLO_MODELS = tuple(YOLO_MIGRATIONS)
 _YOLO_ALIASES = {
-    **{name: name for name in YOLO_MIGRATIONS},
-    **{name.removesuffix(".safetensors") + ".pt": name for name in YOLO_MIGRATIONS},
-    **{name.split("/", 1)[1]: name for name in YOLO_MIGRATIONS},
-    **{name.split("/", 1)[1].removesuffix(".safetensors") + ".pt": name for name in YOLO_MIGRATIONS},
-    **{kind: name for name, (kind, _) in YOLO_MIGRATIONS.items()},
+    **{
+        name: name
+        for name in YOLO_MIGRATIONS
+    },
+    **{
+        name.removesuffix(".safetensors") + ".pt": name
+        for name in YOLO_MIGRATIONS
+    },
+    **{
+        name.split("/", 1)[1]: name
+        for name in YOLO_MIGRATIONS
+    },
+    **{
+        name.split("/", 1)[1].removesuffix(".safetensors") + ".pt": name
+        for name in YOLO_MIGRATIONS
+    },
+    **{
+        kind: name
+        for name, (kind, _) in YOLO_MIGRATIONS.items()
+    },
 }
 
 
 def register_yolo_paths():
-    for category, relative in (("yolo", ("yolo",)), ("yolo_segm", ("yolo", "segm")), ("yolo_bbox", ("yolo", "bbox"))):
+    for category, relative in (("yolo", ("yolo", )), ("yolo_segm", ("yolo", "segm")), ("yolo_bbox", ("yolo", "bbox"))):
         folder_paths.add_model_folder_path(category, os.path.join(folder_paths.models_dir, *relative))
         paths, extensions = folder_paths.folder_names_and_paths[category]
         folder_paths.folder_names_and_paths[category] = (paths, extensions | {".safetensors"})
@@ -252,11 +267,26 @@ DEPTH_ANYTHING_FOLDER = "depthanything3"
 DEPTH_ANYTHING_MIGRATIONS = {"da3_small.safetensors": ("da3_small", DA3Small), "da3_base.safetensors": ("da3_base", DA3Base), "da3_large.safetensors": ("da3_large", DA3Large), "da3mono_large.safetensors": ("da3mono_large", DA3MonoLarge)}
 DEPTH_ANYTHING_MODELS = tuple(DEPTH_ANYTHING_MIGRATIONS)
 _DEPTH_ANYTHING_ALIASES = {
-    **{name: name for name in DEPTH_ANYTHING_MIGRATIONS},
-    **{name.removesuffix(".safetensors"): name for name in DEPTH_ANYTHING_MIGRATIONS},
-    **{name.replace("_", "-"): name for name in DEPTH_ANYTHING_MIGRATIONS},
-    **{name.removesuffix(".safetensors").replace("_", "-"): name for name in DEPTH_ANYTHING_MIGRATIONS},
-    **{kind: name for name, (kind, _) in DEPTH_ANYTHING_MIGRATIONS.items()},
+    **{
+        name: name
+        for name in DEPTH_ANYTHING_MIGRATIONS
+    },
+    **{
+        name.removesuffix(".safetensors"): name
+        for name in DEPTH_ANYTHING_MIGRATIONS
+    },
+    **{
+        name.replace("_", "-"): name
+        for name in DEPTH_ANYTHING_MIGRATIONS
+    },
+    **{
+        name.removesuffix(".safetensors").replace("_", "-"): name
+        for name in DEPTH_ANYTHING_MIGRATIONS
+    },
+    **{
+        kind: name
+        for name, (kind, _) in DEPTH_ANYTHING_MIGRATIONS.items()
+    },
 }
 
 
@@ -380,9 +410,9 @@ def _fill_border_proximity_gaps(mask: torch.Tensor, border_ratio: float = 0.02) 
     m[..., :gap_h, :] = torch.where(top_fill, torch.ones_like(top_band), top_band)
 
     # Bottom border: fill downward from the last active row to H for columns with active pixels in [H - gap_h, H)
-    bot_band = m[..., h - gap_h :, :]
+    bot_band = m[..., h - gap_h:, :]
     bot_fill = torch.cumsum(bot_band, dim=-2) > 0
-    m[..., h - gap_h :, :] = torch.where(bot_fill, torch.ones_like(bot_band), bot_band)
+    m[..., h - gap_h:, :] = torch.where(bot_fill, torch.ones_like(bot_band), bot_band)
 
     # Left border: fill leftward from the first active col to 0 for rows with active pixels in [0, gap_w)
     left_band = m[..., :, :gap_w]
@@ -390,9 +420,9 @@ def _fill_border_proximity_gaps(mask: torch.Tensor, border_ratio: float = 0.02) 
     m[..., :, :gap_w] = torch.where(left_fill, torch.ones_like(left_band), left_band)
 
     # Right border: fill rightward from the last active col to W for rows with active pixels in [W - gap_w, W)
-    right_band = m[..., :, w - gap_w :]
+    right_band = m[..., :, w - gap_w:]
     right_fill = torch.cumsum(right_band, dim=-1) > 0
-    m[..., :, w - gap_w :] = torch.where(right_fill, torch.ones_like(right_band), right_band)
+    m[..., :, w - gap_w:] = torch.where(right_fill, torch.ones_like(right_band), right_band)
 
     return m
 
@@ -539,21 +569,13 @@ def trim_minimax_h3_clip_continuation(images: torch.Tensor, audio: dict | None, 
     """Trim clip ends and keep decoded audio sample-aligned."""
     if not torch.is_tensor(images) or images.ndim != 4 or images.shape[0] < 1:
         raise ValueError("MiniMax H3 Clip Continuation images must be non-empty BHWC frames.")
-    if (
-        isinstance(trim_leading_frames, bool)
-        or not isinstance(trim_leading_frames, numbers.Integral)
-        or isinstance(trim_trailing_frames, bool)
-        or not isinstance(trim_trailing_frames, numbers.Integral)
-        or trim_leading_frames < 0
-        or trim_trailing_frames < 0
-        or trim_leading_frames + trim_trailing_frames >= images.shape[0]
-    ):
+    if (isinstance(trim_leading_frames, bool) or not isinstance(trim_leading_frames, numbers.Integral) or isinstance(trim_trailing_frames, bool) or not isinstance(trim_trailing_frames, numbers.Integral) or trim_leading_frames < 0 or trim_trailing_frames < 0 or trim_leading_frames + trim_trailing_frames >= images.shape[0]):
         raise ValueError("MiniMax H3 Clip Continuation trim frames must leave at least one frame.")
     fps = float(fps)
     if not math.isfinite(fps) or fps <= 0:
         raise ValueError("MiniMax H3 Clip Continuation fps must be positive.")
     stop = images.shape[0] - int(trim_trailing_frames) if trim_trailing_frames else None
-    frames = images[int(trim_leading_frames) : stop]
+    frames = images[int(trim_leading_frames):stop]
     if audio is None:
         return frames, None
     waveform = audio.get("waveform") if isinstance(audio, Mapping) else None
@@ -568,7 +590,7 @@ def trim_minimax_h3_clip_continuation(images: torch.Tensor, audio: dict | None, 
         trail = round(int(trim_trailing_frames) * sample_rate / fps)
         if trail >= waveform.shape[-1]:
             raise ValueError("MiniMax H3 Clip Continuation trim removes all audio.")
-        waveform = waveform[..., : waveform.shape[-1] - trail]
+        waveform = waveform[..., :waveform.shape[-1] - trail]
     elif match_tail or trim_trailing_frames:
         wanted = round(frames.shape[0] * sample_rate / fps)
         waveform = waveform[..., :wanted]
@@ -660,9 +682,9 @@ def concatenate_audio_list(audio_list: Sequence[dict | None]) -> dict | None:
             continue
         if isinstance(item, list):
             for sub in item:
-                if sub is not None and isinstance(sub, dict) and "waveform" in sub:
+                if sub is not None and isinstance(sub, Mapping) and "waveform" in sub:
                     valid_audios.append(sub)
-        elif isinstance(item, dict) and "waveform" in item:
+        elif isinstance(item, Mapping) and "waveform" in item:
             valid_audios.append(item)
 
     if not valid_audios:
@@ -728,9 +750,9 @@ def audio_list_to_batch(audio_list: Sequence[dict | None]) -> dict | None:
             continue
         if isinstance(item, list):
             for sub in item:
-                if sub is not None and isinstance(sub, dict) and "waveform" in sub:
+                if sub is not None and isinstance(sub, Mapping) and "waveform" in sub:
                     valid_audios.append(sub)
-        elif isinstance(item, dict) and "waveform" in item:
+        elif isinstance(item, Mapping) and "waveform" in item:
             valid_audios.append(item)
 
     if not valid_audios:
@@ -758,20 +780,24 @@ def audio_list_to_batch(audio_list: Sequence[dict | None]) -> dict | None:
         elif w.ndim == 2:
             w = w.unsqueeze(0)
         elif w.ndim > 3:
-            w = w.view(1, w.shape[-2], w.shape[-1])
+            w = w.reshape(-1, w.shape[-2], w.shape[-1])
 
-        if sr != target_sr and sr > 0:
-            w = torchaudio.functional.resample(w, sr, target_sr)
-
-        if w.shape[1] > max_channels:
-            max_channels = min(w.shape[1], 2)
-        if w.shape[-1] > max_length:
-            max_length = w.shape[-1]
-        prepared.append(w.to(dtype=torch.float32))
+        in_lengths = a.get("uc_audio_lengths")
+        use_in_lengths = (isinstance(in_lengths, (list, tuple)) and len(in_lengths) == w.shape[0] and w.shape[0] > 0 and all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= w.shape[-1] for n in in_lengths) and max(in_lengths) == w.shape[-1])
+        for row_idx in range(w.shape[0]):
+            row = w[row_idx:row_idx + 1, :, :(in_lengths[row_idx] if use_in_lengths else w.shape[-1])]
+            if sr != target_sr and sr > 0:
+                row = torchaudio.functional.resample(row, sr, target_sr)
+            if row.shape[1] > max_channels:
+                max_channels = min(row.shape[1], 2)
+            if row.shape[-1] > max_length:
+                max_length = row.shape[-1]
+            prepared.append(row.to(dtype=torch.float32))
 
     if not prepared:
         return None
 
+    uc_audio_lengths = [int(w.shape[-1]) for w in prepared]
     padded_list = []
     for w in prepared:
         if w.shape[1] == 1 and max_channels == 2:
@@ -785,12 +811,15 @@ def audio_list_to_batch(audio_list: Sequence[dict | None]) -> dict | None:
         padded_list.append(w)
 
     batched = torch.cat(padded_list, dim=0)
-    return {"waveform": batched, "sample_rate": target_sr}
+    result = {"waveform": batched, "sample_rate": target_sr}
+    if len(uc_audio_lengths) > 1 and min(uc_audio_lengths) != max(uc_audio_lengths):
+        result["uc_audio_lengths"] = uc_audio_lengths
+    return result
 
 
-def audio_batch_to_list(audio: dict | None) -> list[dict]:
+def audio_batch_to_list(audio: Mapping | None) -> list[dict]:
     """Split a batched [B, C, N] audio dict into a list of individual [1, C, N] audio dicts."""
-    if audio is None or not isinstance(audio, dict) or "waveform" not in audio:
+    if audio is None or not isinstance(audio, Mapping) or "waveform" not in audio:
         return []
     waveform = audio["waveform"]
     sample_rate = audio.get("sample_rate", 44100)
@@ -801,7 +830,7 @@ def audio_batch_to_list(audio: dict | None) -> list[dict]:
     if waveform.ndim == 2:
         return [{"waveform": waveform.unsqueeze(0), "sample_rate": sample_rate}]
     batch_size = waveform.shape[0]
-    return [{"waveform": waveform[i : i + 1].clone(), "sample_rate": sample_rate} for i in range(batch_size)]
+    return [{"waveform": waveform[i:i + 1].clone(), "sample_rate": sample_rate} for i in range(batch_size)]
 
 
 def snapshot_minimax_h3_clip_continuation_media(media: dict | None) -> dict | None:
@@ -889,10 +918,10 @@ def align_minimax_h3_clip_continuation_join(previous: torch.Tensor, current: tor
         count = min(reference_count - first_start, query_count - second_start)
         if count < minimum_overlap:
             continue
-        first = reference_features[first_start : first_start + count]
-        second = query_features[second_start : second_start + count]
-        hashes_first = reference_signatures[first_start : first_start + count]
-        hashes_second = query_signatures[second_start : second_start + count]
+        first = reference_features[first_start:first_start + count]
+        second = query_features[second_start:second_start + count]
+        hashes_first = reference_signatures[first_start:first_start + count]
+        hashes_second = query_signatures[second_start:second_start + count]
         hash_similarity = 1.0 - (hashes_first != hashes_second).float().mean(dim=1)
         frame_similarity = F.cosine_similarity(first, second, dim=1).clamp(0, 1)
         motion = 1.0 - ((first[1:] - first[:-1]) - (second[1:] - second[:-1])).abs().mean(dim=1).clamp(0, 1)
@@ -931,8 +960,8 @@ def align_minimax_h3_clip_continuation_join(previous: torch.Tensor, current: tor
             samples = round(length * rate / fps)
             left_start = round((origin + first_start) * rate / fps)
             right_start = round(second_start * rate / fps)
-            left = audio_first[0][:, left_start : left_start + samples]
-            right = audio_second[0][:, right_start : right_start + samples]
+            left = audio_first[0][:, left_start:left_start + samples]
+            right = audio_second[0][:, right_start:right_start + samples]
             if left.shape[-1] == samples and right.shape[-1] == samples:
                 similarity = audio_overlap_similarity(left, right, length, fps, rate)
         if similarity is not None:
@@ -1002,9 +1031,7 @@ def _trailing_continuation_window(image_batches: Sequence[torch.Tensor], audio_b
     return images, audio
 
 
-def trim_minimax_h3_clip_continuation_batch(
-    image_batches: Sequence[torch.Tensor], audio_batches: Sequence[dict | None], threshold: float, maximum_frames: int, near_identical_tolerance: float = 1.0, *, continuation_batches: Sequence[dict | None] | None = None, continuation_prune_range: float = 0.0
-) -> tuple[list[torch.Tensor], list[dict | None]]:
+def trim_minimax_h3_clip_continuation_batch(image_batches: Sequence[torch.Tensor], audio_batches: Sequence[dict | None], threshold: float, maximum_frames: int, near_identical_tolerance: float = 1.0, *, continuation_batches: Sequence[dict | None] | None = None, continuation_prune_range: float = 0.0) -> tuple[list[torch.Tensor], list[dict | None]]:
     """Trim detected continuation overlap once, after a complete batch is collected."""
     if not image_batches or len(image_batches) != len(audio_batches):
         raise ValueError("MiniMax H3 Clip Continuation batch trimming needs matching image and audio batches.")
@@ -1059,9 +1086,7 @@ def trim_minimax_h3_clip_continuation_batch(
     return trimmed_images, trimmed_audio
 
 
-def find_minimax_h3_clip_continuation_overlap(
-    previous: torch.Tensor, current: torch.Tensor, threshold: int, maximum_frames: int = 56, previous_audio: dict | None = None, current_audio: dict | None = None, fps: int = 24, near_identical_tolerance: float = 1.0, *, candidate_overlaps: Sequence[tuple[int, float]] | None = None
-) -> int:
+def find_minimax_h3_clip_continuation_overlap(previous: torch.Tensor, current: torch.Tensor, threshold: int, maximum_frames: int = 56, previous_audio: dict | None = None, current_audio: dict | None = None, fps: int = 24, near_identical_tolerance: float = 1.0, *, candidate_overlaps: Sequence[tuple[int, float]] | None = None) -> int:
     """Return the strongest temporally consistent audiovisual overlap.
 
     Visual matching uses frame-level RGB and motion signatures instead of a
@@ -1380,6 +1405,7 @@ _H3_LAYOUT_CHECKED = None
 
 
 class _H3LayoutStub:
+
     def __init__(self, shape):
         self.shape = shape
 
@@ -1523,7 +1549,7 @@ def h3_video_tail_from_latent(latent: Any, n: int) -> tuple[list[torch.Tensor], 
     covered = h3_pixel_frames_for_latent_steps(steps)
     if covered != n:
         raise RuntimeError(f"{steps} steps cover {covered} frames, expected {n}.")
-    blocks = [video[:1, :, start + k : start + k + 1].clone() for k in range(steps)]
+    blocks = [video[:1, :, start + k:start + k + 1].clone() for k in range(steps)]
     return blocks, h3_step_offsets(steps), covered
 
 
@@ -1549,7 +1575,7 @@ def h3_audio_tail_from_latent(latent: Any, a_frames: int) -> tuple[torch.Tensor,
         rt = total_t
     if rt < 1:
         raise ValueError("Audio continuation window is empty.")
-    tail = audio[:1, ..., total_t - rt :].clone()
+    tail = audio[:1, ..., total_t - rt:].clone()
     return tail, rt, float(overhang)
 
 
@@ -1563,15 +1589,13 @@ def h3_encode_tail_audio(audio_vae: Any, audio: Mapping, seconds: float, cache: 
     want = int(round(seconds * vae_sr))
     have = int(waveform.shape[-1])
     if have >= want:
-        waveform = waveform[..., have - want :]
+        waveform = waveform[..., have - want:]
     prepared = waveform[:1].movedim(1, -1)
     z = cache.encode_vae(audio_vae, prepared) if cache is not None and hasattr(cache, "encode_vae") else audio_vae.encode(prepared)
     return z, int(z.shape[-1])
 
 
-def apply_minimax_h3_clip_continuation(
-    conditioning: Any, latent: Any, tail_frames: int | str = 22, audio_tail_frames: int = 24, *, continuation_latent: Any = None, continuation_media: dict | None = None, continuation_frames: torch.Tensor | None = None, continuation_audio: dict | None = None, vae: Any = None, audio_vae: Any = None, cache: Any = None
-) -> tuple[Any, int]:
+def apply_minimax_h3_clip_continuation(conditioning: Any, latent: Any, tail_frames: int | str = 22, audio_tail_frames: int = 24, *, continuation_latent: Any = None, continuation_media: dict | None = None, continuation_frames: torch.Tensor | None = None, continuation_audio: dict | None = None, vae: Any = None, audio_vae: Any = None, cache: Any = None) -> tuple[Any, int]:
     """Pin previous-clip video and audio tails onto H3 conditioning using exact Clip Continuation keyframes."""
     media_type = "video+audio"
     if continuation_media is not None and isinstance(continuation_media, Mapping):
@@ -1631,7 +1655,7 @@ def apply_minimax_h3_clip_continuation(
             blocks, offsets, covered = h3_video_tail_from_latent(continuation_latent, n)
             span = covered
         else:
-            samples = continuation_frames[available - n :, ..., :3].movedim(-1, 1)
+            samples = continuation_frames[available - n:, ..., :3].movedim(-1, 1)
             tail = comfy.utils.common_upscale(samples, width, height, "lanczos", "disabled").movedim(1, -1)
             enc = cache.encode_vae(vae, tail) if cache is not None and hasattr(cache, "encode_vae") else vae.encode(tail)
             if getattr(enc, "ndim", 0) != 5:
@@ -1642,13 +1666,13 @@ def apply_minimax_h3_clip_continuation(
                 expected_steps = h3_steps_for_frames(n) or steps
                 if steps < expected_steps and steps >= 1:
                     offsets = h3_step_offsets(steps)
-                    blocks = [enc[:, :, k : k + 1] for k in range(steps)]
+                    blocks = [enc[:, :, k:k + 1] for k in range(steps)]
                     span = n
                 else:
                     raise RuntimeError(f"{n} frames encoded to {steps} latent steps covering {covered} frames; VAE grid mismatch.")
             else:
                 offsets = h3_step_offsets(steps)
-                blocks = [enc[:, :, k : k + 1] for k in range(steps)]
+                blocks = [enc[:, :, k:k + 1] for k in range(steps)]
                 span = covered
 
         for p, blk in zip(offsets, blocks):
@@ -1782,7 +1806,7 @@ def _valid_window_audio_lengths(frame_count: int) -> tuple[int, ...]:
     numerator = frame_count * H3_AUDIO_LATENT_FPS
     lower, remainder = divmod(numerator, H3_CONTINUATION_FPS)
     if remainder == 0:
-        return (lower,)
+        return (lower, )
     return (lower, lower + 1)
 
 
@@ -1873,8 +1897,8 @@ def assemble_appended_continuation(previous_av_latent: Any, sampled_window: Any,
     new_video = sampled_video[:, :, overlap_video_tokens:]
     new_audio = sampled_audio[..., overlap_audio_tokens:]
     if transition_video_tokens > 0:
-        sampled_video_transition = sampled_video[:, :, overlap_video_tokens - transition_video_tokens : overlap_video_tokens]
-        sampled_audio_transition = sampled_audio[..., overlap_audio_tokens - transition_audio_tokens : overlap_audio_tokens]
+        sampled_video_transition = sampled_video[:, :, overlap_video_tokens - transition_video_tokens:overlap_video_tokens]
+        sampled_audio_transition = sampled_audio[..., overlap_audio_tokens - transition_audio_tokens:overlap_audio_tokens]
         previous_video_prefix = previous_video[:, :, :-transition_video_tokens]
         previous_audio_prefix = previous_audio[..., :-transition_audio_tokens]
     else:
@@ -2035,7 +2059,7 @@ def _flatten_image_inputs(images) -> list[torch.Tensor]:
     elif torch.is_tensor(images):
         if images.ndim == 4:
             for b in range(images.shape[0]):
-                flat.append(images[b : b + 1])
+                flat.append(images[b:b + 1])
         elif images.ndim == 3:
             flat.append(images.unsqueeze(0))
     return flat
@@ -2168,7 +2192,13 @@ def _minimax_h3_ref_storage_metadata(ref: dict) -> dict:
         "concept_type": metadata.get("concept_type", "generic"),
         "sample_rate": int(metadata.get("sample_rate", 32000)),
         "shape": list(latent.shape),
-        "dimensions": ({"latent_t": latent.shape[2], "latent_h": latent.shape[3], "latent_w": latent.shape[4]} if ref["kind"] != "audio" else {"ref_audio_t": latent.shape[-1]}),
+        "dimensions": ({
+            "latent_t": latent.shape[2],
+            "latent_h": latent.shape[3],
+            "latent_w": latent.shape[4]
+        } if ref["kind"] != "audio" else {
+            "ref_audio_t": latent.shape[-1]
+        }),
         "metadata": metadata,
     }
     if "vlm_embedding" in ref:
@@ -2351,7 +2381,7 @@ def load_minimax_h3_ref(filename: str) -> dict:
         if "vlm_embedding" in tensor_names:
             vlm_shape = handle.get_shape("vlm_embedding")
             tag_shape = handle.get_shape("vlm_tags")
-            if kind == "audio" or len(vlm_shape) != 3 or vlm_shape[0] != 1 or min(vlm_shape) < 1 or tag_shape != (vlm_shape[1],):
+            if kind == "audio" or len(vlm_shape) != 3 or vlm_shape[0] != 1 or min(vlm_shape) < 1 or tag_shape != (vlm_shape[1], ):
                 raise ValueError("MiniMax H3 Ref has invalid VLM tensor shapes.")
             if not handle.get_dtype("vlm_embedding").is_floating_point or handle.get_dtype("vlm_tags") != torch.long:
                 raise ValueError("MiniMax H3 Ref has invalid VLM tensor dtypes.")
@@ -2417,7 +2447,7 @@ def load_minimax_h3_ref_collection(filename: str) -> list[dict]:
             if "vlm_shape" in member:
                 vlm_shape = handle.get_shape(f"{key}.vlm_embedding")
                 tag_shape = handle.get_shape(f"{key}.vlm_tags")
-                if member["kind"] == "audio" or len(vlm_shape) != 3 or vlm_shape[0] != 1 or min(vlm_shape) < 1 or tag_shape != (vlm_shape[1],) or not handle.get_dtype(f"{key}.vlm_embedding").is_floating_point or handle.get_dtype(f"{key}.vlm_tags") != torch.long:
+                if member["kind"] == "audio" or len(vlm_shape) != 3 or vlm_shape[0] != 1 or min(vlm_shape) < 1 or tag_shape != (vlm_shape[1], ) or not handle.get_dtype(f"{key}.vlm_embedding").is_floating_point or handle.get_dtype(f"{key}.vlm_tags") != torch.long:
                     raise ValueError("MiniMax H3 Ref bundle member has invalid VLM tensors.")
         tensors = {}
         with closing(handle.async_stream(sorted(expected), batch_size=1, prefetch_batches=1, pin_memory=False)) as stream:
@@ -2617,7 +2647,7 @@ def detect_sam3(model, image, conditioning=None, bboxes=None, positive_coords=No
     progress = comfy.utils.ProgressBar(batch)
 
     for index in range(batch):
-        frame = image_in[index : index + 1].to(device=device, dtype=dtype)
+        frame = image_in[index:index + 1].to(device=device, dtype=dtype)
         frame_boxes = per_frame_boxes[index].to(device=device, dtype=dtype) if per_frame_boxes is not None and per_frame_boxes[index] is not None else None
         bbox_dicts, frame_masks = [], []
 
@@ -2673,7 +2703,7 @@ def detect_sam3(model, image, conditioning=None, bboxes=None, positive_coords=No
                     kept_g_boxes[:, 1] = (kept_g_boxes[:, 1] - canvas_pad).clamp(min=0.0, max=float(height))
                     kept_g_boxes[:, 2] = (kept_g_boxes[:, 2] - canvas_pad).clamp(min=0.0, max=float(width))
                     kept_g_boxes[:, 3] = (kept_g_boxes[:, 3] - canvas_pad).clamp(min=0.0, max=float(height))
-                    kept_g_masks = kept_g_masks[:, canvas_pad : height + canvas_pad, canvas_pad : width + canvas_pad]
+                    kept_g_masks = kept_g_masks[:, canvas_pad:height + canvas_pad, canvas_pad:width + canvas_pad]
 
                 valid = (kept_g_boxes[:, 2] > kept_g_boxes[:, 0]) & (kept_g_boxes[:, 3] > kept_g_boxes[:, 1])
                 kept_g_boxes = kept_g_boxes[valid]
@@ -2694,7 +2724,7 @@ def detect_sam3(model, image, conditioning=None, bboxes=None, positive_coords=No
             if tiling and (height > SAM3_WORKING_SIZE or width > SAM3_WORKING_SIZE):
                 for y0, y1, x0, x1 in _generate_2d_tiles(height, width, SAM3_WORKING_SIZE, overlap_ratio=0.5):
                     th, tw = y1 - y0, x1 - x0
-                    tile_crop = image[index : index + 1, y0:y1, x0:x1, :3]
+                    tile_crop = image[index:index + 1, y0:y1, x0:x1, :3]
                     tile_upscaled = comfy.utils.common_upscale(tile_crop.movedim(-1, 1), SAM3_WORKING_SIZE, SAM3_WORKING_SIZE, "bilinear", crop="disabled")
                     tile_frame = tile_upscaled.to(device=device, dtype=dtype)
 
@@ -2729,7 +2759,7 @@ def detect_sam3(model, image, conditioning=None, bboxes=None, positive_coords=No
                 accepted_masks = torch.cat(accepted_masks_list, dim=0)
             else:
                 accepted_boxes = torch.empty((0, 4), device=device, dtype=torch.float32)
-                accepted_scores = torch.empty((0,), device=device, dtype=torch.float32)
+                accepted_scores = torch.empty((0, ), device=device, dtype=torch.float32)
                 accepted_masks = torch.empty((0, height, width), device=device, dtype=dtype)
 
             if tile_cand_boxes:
@@ -3096,7 +3126,7 @@ class WhisperTokenizer:
         for token, token_id in self.special_tokens.items():
             if token.strip("<|>") in WHISPER_LANGUAGES:
                 result.append(token_id)
-        return tuple(result)[: self.num_languages]
+        return tuple(result)[:self.num_languages]
 
     @cached_property
     def all_language_codes(self) -> Tuple[str]:
@@ -3288,6 +3318,7 @@ class WhisperDecodingResult:
 
 
 class WhisperInference:
+
     def logits(self, tokens: Tensor, audio_features: Tensor) -> Tensor:
         """Perform a forward pass on the decoder and return per-token logits"""
         raise NotImplementedError
@@ -3302,6 +3333,7 @@ class WhisperInference:
 
 
 class WhisperPyTorchInference(WhisperInference):
+
     def __init__(self, model: "Whisper", initial_token_length: int):
         self.model: "Whisper" = model
         self.initial_token_length = initial_token_length
@@ -3337,6 +3369,7 @@ class WhisperPyTorchInference(WhisperInference):
 
 
 class WhisperSequenceRanker:
+
     def rank(self, tokens: List[List[Tensor]], sum_logprobs: List[List[float]]) -> List[int]:
         """
         Given a list of groups of samples and their cumulative log probabilities,
@@ -3363,7 +3396,7 @@ class WhisperMaximumLikelihoodRanker(WhisperSequenceRanker):
                     penalty = length
                 else:
                     # from the Google NMT paper
-                    penalty = ((5 + length) / 6) ** self.length_penalty
+                    penalty = ((5 + length) / 6)**self.length_penalty
                 result.append(logprob / penalty)
             return result
 
@@ -3373,6 +3406,7 @@ class WhisperMaximumLikelihoodRanker(WhisperSequenceRanker):
 
 
 class WhisperTokenDecoder:
+
     def reset(self):
         """Initialize any stateful variables for decoding a new sequence"""
 
@@ -3425,6 +3459,7 @@ class WhisperTokenDecoder:
 
 
 class WhisperGreedyDecoder(WhisperTokenDecoder):
+
     def __init__(self, temperature: float, eot: int):
         self.temperature = temperature
         self.eot = eot
@@ -3452,6 +3487,7 @@ class WhisperGreedyDecoder(WhisperTokenDecoder):
 
 
 class WhisperBeamSearchDecoder(WhisperTokenDecoder):
+
     def __init__(self, beam_size: int, eot: int, inference: WhisperInference, patience: Optional[float] = None):
         self.beam_size = beam_size
         self.eot = eot
@@ -3536,6 +3572,7 @@ class WhisperBeamSearchDecoder(WhisperTokenDecoder):
 
 
 class WhisperLogitFilter:
+
     def apply(self, logits: Tensor, tokens: Tensor) -> None:
         """Apply any filtering or masking to logits in-place
 
@@ -3552,6 +3589,7 @@ class WhisperLogitFilter:
 
 
 class WhisperSuppressBlank(WhisperLogitFilter):
+
     def __init__(self, tokenizer: WhisperTokenizer, sample_begin: int):
         self.tokenizer = tokenizer
         self.sample_begin = sample_begin
@@ -3562,6 +3600,7 @@ class WhisperSuppressBlank(WhisperLogitFilter):
 
 
 class WhisperSuppressTokens(WhisperLogitFilter):
+
     def __init__(self, suppress_tokens: Sequence[int]):
         self.suppress_tokens = list(suppress_tokens)
 
@@ -3570,6 +3609,7 @@ class WhisperSuppressTokens(WhisperLogitFilter):
 
 
 class WhisperApplyTimestampRules(WhisperLogitFilter):
+
     def __init__(self, tokenizer: WhisperTokenizer, sample_begin: int, max_initial_timestamp_index: Optional[int]):
         self.tokenizer = tokenizer
         self.sample_begin = sample_begin
@@ -3582,16 +3622,16 @@ class WhisperApplyTimestampRules(WhisperLogitFilter):
 
         # timestamps have to appear in pairs, except directly before EOT; mask logits accordingly
         for k in range(tokens.shape[0]):
-            sampled_tokens = tokens[k, self.sample_begin :]
+            sampled_tokens = tokens[k, self.sample_begin:]
             seq = [t for t in sampled_tokens.tolist()]
             last_was_timestamp = len(seq) >= 1 and seq[-1] >= self.tokenizer.timestamp_begin
             penultimate_was_timestamp = len(seq) < 2 or seq[-2] >= self.tokenizer.timestamp_begin
 
             if last_was_timestamp:
                 if penultimate_was_timestamp:  # has to be non-timestamp
-                    logits[k, self.tokenizer.timestamp_begin :] = -np.inf
+                    logits[k, self.tokenizer.timestamp_begin:] = -np.inf
                 else:  # cannot be normal text tokens
-                    logits[k, : self.tokenizer.eot] = -np.inf
+                    logits[k, :self.tokenizer.eot] = -np.inf
 
             timestamps = sampled_tokens[sampled_tokens.ge(self.tokenizer.timestamp_begin)]
             if timestamps.numel() > 0:
@@ -3601,24 +3641,24 @@ class WhisperApplyTimestampRules(WhisperLogitFilter):
                     timestamp_last = timestamps[-1]
                 else:
                     timestamp_last = timestamps[-1] + 1
-                logits[k, self.tokenizer.timestamp_begin : timestamp_last] = -np.inf
+                logits[k, self.tokenizer.timestamp_begin:timestamp_last] = -np.inf
 
         if tokens.shape[1] == self.sample_begin:
             # suppress generating non-timestamp tokens at the beginning
-            logits[:, : self.tokenizer.timestamp_begin] = -np.inf
+            logits[:, :self.tokenizer.timestamp_begin] = -np.inf
 
             # apply the `max_initial_timestamp` option
             if self.max_initial_timestamp_index is not None:
                 last_allowed = self.tokenizer.timestamp_begin + self.max_initial_timestamp_index
-                logits[:, last_allowed + 1 :] = -np.inf
+                logits[:, last_allowed + 1:] = -np.inf
 
         # if sum of probability over timestamps is above any other token, sample timestamp
         logprobs = F.log_softmax(logits.float(), dim=-1)
         for k in range(tokens.shape[0]):
-            timestamp_logprob = logprobs[k, self.tokenizer.timestamp_begin :].logsumexp(dim=-1)
-            max_text_token_logprob = logprobs[k, : self.tokenizer.timestamp_begin].max()
+            timestamp_logprob = logprobs[k, self.tokenizer.timestamp_begin:].logsumexp(dim=-1)
+            max_text_token_logprob = logprobs[k, :self.tokenizer.timestamp_begin].max()
             if timestamp_logprob > max_text_token_logprob:
-                logits[k, : self.tokenizer.timestamp_begin] = -np.inf
+                logits[k, :self.tokenizer.timestamp_begin] = -np.inf
 
 
 class WhisperDecodingTask:
@@ -3697,7 +3737,7 @@ class WhisperDecodingTask:
 
         if prompt := self.options.prompt:
             prompt_tokens = self.tokenizer.encode(" " + prompt.strip()) if isinstance(prompt, str) else prompt
-            tokens = [self.tokenizer.sot_prev] + prompt_tokens[-(self.n_ctx // 2 - 1) :] + tokens
+            tokens = [self.tokenizer.sot_prev] + prompt_tokens[-(self.n_ctx // 2 - 1):] + tokens
 
         return tuple(tokens)
 
@@ -3799,8 +3839,8 @@ class WhisperDecodingTask:
         tokens, sum_logprobs, no_speech_probs = self._main_loop(audio_features, tokens)
 
         # reshape the tensors to have (n_audio, n_group) as the first two dimensions
-        audio_features = audio_features[:: self.n_group]
-        no_speech_probs = no_speech_probs[:: self.n_group]
+        audio_features = audio_features[::self.n_group]
+        no_speech_probs = no_speech_probs[::self.n_group]
         assert audio_features.shape[0] == len(no_speech_probs) == n_audio
 
         tokens = tokens.reshape(n_audio, self.n_group, -1)
@@ -3808,7 +3848,7 @@ class WhisperDecodingTask:
 
         # get the final candidates for each group, and slice between the first sampled token and EOT
         tokens, sum_logprobs = self.decoder.finalize(tokens, sum_logprobs)
-        tokens: List[List[Tensor]] = [[t[self.sample_begin : (t == tokenizer.eot).nonzero()[0, 0]] for t in s] for s in tokens]
+        tokens: List[List[Tensor]] = [[t[self.sample_begin:(t == tokenizer.eot).nonzero()[0, 0]] for t in s] for s in tokens]
 
         # select the top-ranked sample in each group
         selected = self.sequence_ranker.rank(tokens, sum_logprobs)
@@ -3822,10 +3862,7 @@ class WhisperDecodingTask:
         if len(set(map(len, fields))) != 1:
             raise RuntimeError(f"inconsistent result lengths: {list(map(len, fields))}")
 
-        return [
-            WhisperDecodingResult(audio_features=features, language=language, tokens=tokens, text=text, avg_logprob=avg_logprob, no_speech_prob=no_speech_prob, temperature=self.options.temperature, compression_ratio=whisper_compression_ratio(text))
-            for text, language, tokens, features, avg_logprob, no_speech_prob in zip(*fields)
-        ]
+        return [WhisperDecodingResult(audio_features=features, language=language, tokens=tokens, text=text, avg_logprob=avg_logprob, no_speech_prob=no_speech_prob, temperature=self.options.temperature, compression_ratio=whisper_compression_ratio(text)) for text, language, tokens, features, avg_logprob, no_speech_prob in zip(*fields)]
 
 
 def decode_whisper(model: "Whisper", mel: Tensor, options: WhisperDecodingOptions = WhisperDecodingOptions(), **kwargs) -> Union[WhisperDecodingResult, List[WhisperDecodingResult]]:
@@ -3971,7 +4008,7 @@ def transcribe_whisper(model, waveform, task, language, word_timestamps=False):
         previous_seek = seek
         time_offset = seek * WHISPER_HOP_LENGTH / WHISPER_SAMPLE_RATE
         segment_size = min(WHISPER_N_FRAMES, content_frames - seek)
-        window = whisper_pad_or_trim(mel[:, seek : seek + segment_size], WHISPER_N_FRAMES).to(device=model.device, dtype=model.compute_dtype)
+        window = whisper_pad_or_trim(mel[:, seek:seek + segment_size], WHISPER_N_FRAMES).to(device=model.device, dtype=model.compute_dtype)
         result = whisper_decode_with_fallback(model, window, language, task, all_tokens[prompt_reset_since:])
         if result.no_speech_prob > 0.6 and result.avg_logprob <= -1.0:
             seek += segment_size
@@ -4076,7 +4113,7 @@ def partition_reference_phrase(words, counts):
         for right in range(left + 1, size + 1):
             total += syllables[right - 1]
             tail = scores[right]
-            score = (tail[0] + max(4 - total, 0, total - 6), tail[1] + 1, tail[2] + (total - 5) ** 2)
+            score = (tail[0] + max(4 - total, 0, total - 6), tail[1] + 1, tail[2] + (total - 5)**2)
             # Later ends win exact ties: the earliest group is longer.
             if best is None or score <= best:
                 best, ends[left] = score, right
@@ -4201,13 +4238,13 @@ def _collect_expected_module_shapes(model: torch.nn.Module) -> tuple[dict[str, t
             weight_shape = (module.out_channels, module.in_channels // module.groups, *module.kernel_size)
             bias_size = module.out_channels
         elif isinstance(module, torch.nn.GroupNorm):
-            weight_shape = (module.num_channels,)
+            weight_shape = (module.num_channels, )
             bias_size = module.num_channels
         if weight_shape is not None:
             expected[prefix + "weight"] = weight_shape
             lazy_parameters.add(prefix + "weight")
             if getattr(module, "comfy_need_lazy_init_bias", False) and bias_size is not None:
-                expected[prefix + "bias"] = (bias_size,)
+                expected[prefix + "bias"] = (bias_size, )
                 lazy_parameters.add(prefix + "bias")
     return expected, lazy_parameters
 
@@ -4284,7 +4321,7 @@ def load_minimax_h3_latent_upscale_model(model_name: str):
     try:
         raw_keys = list(handler.keys())
         has_prefix = any(k.startswith("upscaler.") for k in raw_keys)
-        key_to_raw = {k[len("upscaler.") :]: k for k in raw_keys if k.startswith("upscaler.")} if has_prefix else {k: k for k in raw_keys}
+        key_to_raw = {k[len("upscaler."):]: k for k in raw_keys if k.startswith("upscaler.")} if has_prefix else {k: k for k in raw_keys}
         model = _build_minimax_h3_latent_upscaler_from_header(handler, key_to_raw, cleaned, model_dtype)
         expected, lazy_parameters = _collect_expected_module_shapes(model)
         missing = sorted(set(expected) - set(key_to_raw))
