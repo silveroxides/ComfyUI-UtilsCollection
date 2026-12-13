@@ -31,8 +31,6 @@ Native inference uses ComfyUI model management and attention, UEL safetensors lo
 - `UC_AdvancedVisualConditioningEncode`
 - `UC_AdvancedMiniMaxH3ImageToVideo`
 - `UC_AdvancedMiniMaxH3RefMediaImageToVideo`
-- `UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion`
-- `UC_AdvMiniMaxH3ImageToVideoTemporalFusion`
 - `UC_MiniMaxH3ReferenceMedia`
 - `UC_VisualFusionImages`
 - `UC_MiniMaxH3ClipContinuationEncoder`
@@ -70,9 +68,9 @@ Native inference uses ComfyUI model management and attention, UEL safetensors lo
 
 #### MiniMax H3 experiments
 
-All four H3 image-to-video encoders preserve joint Qwen encoding regardless of enable_caching. Enabled modes cache complete joint encoded results; changing their prompt or media invalidates those results. Image/video modes select matching VAE outputs; all also includes audio VAE outputs. Raw vision, DeepStack, and pre-Qwen tokens are never saved. Guide retains its established independent encoding and caches in images_only and all. Entries use UnifiedEfficientLoader under ComfyUI temporary storage.
+All MiniMax H3 image-to-video encoders preserve joint Qwen encoding regardless of enable_caching. Enabled modes cache complete joint encoded results; changing their prompt or media invalidates those results. Image/video modes select matching VAE outputs; all also includes audio VAE outputs. Raw vision, DeepStack, and pre-Qwen tokens are never saved. Guide retains its established independent encoding and caches in images_only and all. Entries use UnifiedEfficientLoader under ComfyUI temporary storage.
 
-The temporal encoders fuse offset video samples into the ordinary video token budget. Set temporal density and consensus/spatial method on `UC_MiniMaxH3MediaConfig`; density 1 preserves ordinary sampling. Consensus uses `UC_TextConsensusBlendConfig`, spatial fusion uses `UC_VisualFusionConfig`.
+`UC_MiniMaxH3MediaConfig` ("H3 Video Configurator") optionally fuses offset video frame samples within the normal video token budget across all MiniMax H3 encoders when `temporal_fusion_mode` is set to `conds_fusion` or `token_fusion` with `temporal_density` above 1 (`off` or density 1 keeps normal single-pass sampling). `consensus` uses optional `text_blend_config` from `UC_TextConsensusBlendConfig`; `spatial` uses optional `visual_fusion_config` from `UC_VisualFusionConfig`.
 
 `UC_MiniMaxH3VLMGuide` inserts an independently encoded timestamp/image block before the prompt in compatible H3 conditioning. `UC_MiniMaxH3VLMFrameGuide` is its frame-indexed child node using zero-based indexing (0 is first frame, 1 is second frame, -1 is last frame) at 24 fps, accepting an optional AV latent to resolve negative frame indices when conditioning lacks frame-count metadata. Chained guides retain insertion order. This experiment does not re-encode the original prompt jointly with the guide.
 

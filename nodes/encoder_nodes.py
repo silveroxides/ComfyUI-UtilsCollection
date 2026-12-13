@@ -2865,7 +2865,7 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
             display_name="H3 Video Configurator",
             category="advanced/conditioning",
             is_input_list=True,
-            description="Sets Qwen Video sampling and Video motion-guidance memory use for the Advanced MiniMax H3 nodes.",
+            description="Configures reference video sampling, motion-guidance memory modes, reference video skipping, and optional video temporal fusion for MiniMax H3 encoders.",
             inputs=[
                 io.Int.Input(
                     "video_reference_resolution",
@@ -2885,8 +2885,8 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                     tooltip="Controls Video motion guidance. Full Video uses uncompressed reference memory. Pooled compresses video references spatially and temporally on the latent side to save VRAM. Refined optimizes the compressed latent to preserve sharper features. Off sends Video only to Qwen.",
                 ),
                 io.Int.Input("refine_steps", default=200, min=1, max=1000, step=1, optional=True, tooltip="Optimization steps for 'refined' mode. Trains the small reference latent to match source features."),
-                io.Int.Input("temporal_density", default=1, min=1, max=24, step=1, tooltip="Offset sample density used only by the experimental temporal encoders."),
-                io.Combo.Input("temporal_fusion_method", options=["consensus", "spatial"], default="consensus", tooltip="Video-block fusion used only by the experimental temporal encoders."),
+                io.Int.Input("temporal_density", default=1, min=1, max=24, step=1, tooltip="Number of offset video frame samples blended together when temporal_fusion_mode is active (1 to 24). Default 1 uses normal single-pass sampling with no extra cost. Higher values blend more nearby frames for smoother temporal video guidance."),
+                io.Combo.Input("temporal_fusion_method", options=["consensus", "spatial"], default="consensus", tooltip="How offset video samples are combined when temporal_fusion_mode is active and temporal_density is above 1. consensus (default): blends agreement across offset samples (tunable via text_blend_config). spatial: spatially blends visual features across offset samples (requires visual_fusion_config with an active method)."),
                 io.Combo.Input(
                     "ref_video_size",
                     options=["core", "match"],
@@ -2938,6 +2938,23 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                     advanced=True,
                     tooltip="Also skips the same still video parts inside the text encoder to encode faster. On (default): faster encoding and matches pruning LoRAs. Off: text encoder reads the full reference video.",
                 ),
+                io.Combo.Input(
+                    "temporal_fusion_mode",
+                    options=["off", "conds_fusion", "token_fusion"],
+                    default="off",
+                    optional=True,
+                    tooltip="Combines multiple offset frame samples from a reference video within the normal video token budget when temporal_density is above 1. off (default): normal single-sample video encoding. conds_fusion: blends completed text-encoder outputs across separate passes (strongest separation, slower). token_fusion: blends video visual features before a single text-encoder pass (much faster).",
+                ),
+                TextBlendConfig.Input(
+                    "text_blend_config",
+                    optional=True,
+                    tooltip="Optional consensus blend settings from Text Consensus Blend Config when temporal_fusion_method is set to consensus. Leave disconnected for balanced default consensus.",
+                ),
+                VisualFusionConfig.Input(
+                    "visual_fusion_config",
+                    optional=True,
+                    tooltip="Optional spatial blend settings from Visual Fusion Config when temporal_fusion_method is set to spatial. Ignored when temporal_fusion_method is consensus.",
+                ),
             ],
             outputs=[MiniMaxH3MediaConfig.Output(display_name="media_config", tooltip="Runtime media configuration for the Advanced MiniMax H3 encoder nodes.")],
         )
@@ -2961,6 +2978,9 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
         prune_motion_threshold=5.0,
         prune_detail_threshold=1.0,
         prune_vlm_tokens=True,
+        temporal_fusion_mode="off",
+        text_blend_config=None,
+        visual_fusion_config=None,
         **kwargs,
     ):
         return io.NodeOutput(build_minimax_h3_media_config(
@@ -2980,6 +3000,9 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
             prune_motion_threshold=prune_motion_threshold,
             prune_detail_threshold=prune_detail_threshold,
             prune_vlm_tokens=prune_vlm_tokens,
+            temporal_fusion_mode=temporal_fusion_mode,
+            text_blend_config=text_blend_config,
+            visual_fusion_config=visual_fusion_config,
             **kwargs,
         ))
 
@@ -3108,7 +3131,7 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                     default="all",
                     tooltip="All modes preserve joint Qwen encoding. Enabled modes cache the complete encoded presentation; prompt or media changes invalidate it. Images/video modes select matching VAE outputs; all includes audio VAE outputs. Raw tokens and DeepStack are never saved.",
                 ),
-                MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optionally formats Picture timestamps, sets Qwen Video sampling, and controls Video motion guidance. Its default Picture constructor matches Core handling."),
+                MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optional connection from H3 Video Configurator to control reference video sampling, motion-guidance memory mode, reference video skipping, Picture timestamps, and optional video temporal fusion."),
                 MiniMaxH3ContextConfig.Input("context_config", optional=True, tooltip="Optional connection from MiniMax H3 Context Patcher. When connected on a clip longer than one context window, automatically slices a single long timestamped MiniMax H3 prompt per window and packs window-aligned embeddings into positive."),
                 io.Image.Input("video", optional=True, tooltip="Complete Video frame batch at 24 fps. The configurator controls Qwen sampling and full, spaced, or disabled VAE motion guidance."),
                 io.Audio.Input("audio", optional=True, tooltip="Optional H3 reference audio. Missing audio from a video is ignored."),
@@ -3588,9 +3611,10 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
     def define_schema(cls):
         schema = super().define_schema()
         schema.node_id = "UC_AdvMiniMaxH3ImageToVideoTemporalFusion"
-        schema.is_experimental = True
+        schema.is_deprecated = True
+        schema.is_experimental = False
         schema.display_name = "Adv MiniMax H3 Image to Video (Temporal Fusion)"
-        schema.description = "Experimentally fuses corresponding video visual blocks before or after Qwen encoding, preserving the ordinary video token budget."
+        schema.description = "Deprecated: use Advanced MiniMax H3 Image to Video with temporal_fusion_mode configured on H3 Video Configurator. Existing workflows retain video temporal fusion."
         selector = next(value for value in schema.inputs if value.id == "fusion_method")
         selector.tooltip = ("Temporal fusion target: corresponding video visual blocks. conds_fusion blends their conditioning after separate Qwen encodes. token_fusion blends their features and DeepStack before one Qwen encode per schedule. Temporal density and consensus/spatial settings remain in their existing configurators.")
         autogrow = [value for value in schema.inputs if value.id == "reference_images"]
@@ -3703,10 +3727,11 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalTokenFusion(UC_AdvMiniMaxH3ImageToVideo
         schema.node_id = "UC_AdvMiniMaxH3ImageToVideoTemporalTokenFusion"
         schema.display_name = "Adv MiniMax H3 Image to Video (Temporal TokenFusion)"
         schema.is_deprecated = True
+        schema.is_experimental = False
         for value in schema.inputs:
             if value.id == "enable_caching":
                 value.tooltip = "Preserves joint Qwen encoding and caches the complete post-Qwen result. Prompt or media changes invalidate it. Pre-Qwen tokens and DeepStack are never saved. VAE caching follows the selected media mode."
-        schema.description = "Deprecated: use Adv MiniMax H3 Image to Video (Temporal Fusion) with fusion_method set to token_fusion. Existing workflows retain temporal token_fusion by default."
+        schema.description = "Deprecated: use Advanced MiniMax H3 Image to Video with temporal_fusion_mode set to token_fusion on H3 Video Configurator. Existing workflows retain temporal token_fusion by default."
         return schema
 
 
@@ -3762,7 +3787,7 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
                 io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32),
                 io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32),
                 io.Combo.Input("enable_caching", options=list(H3_CACHE_MODES), default="all"),
-                MiniMaxH3MediaConfig.Input("media_config", optional=True),
+                MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optional connection from H3 Video Configurator to control reference video sampling, motion-guidance memory mode, reference video skipping, and optional video temporal fusion across all bundled reference videos."),
                 io.Autogrow.Input("reference_images", template=reference_template, optional=True, tooltip="Ordered native H3 image references and separately numbered Qwen pictures (Picture 1, Picture 2, ...). Encoded by VAE and presented to Qwen VLM."),
             ],
             outputs=[
@@ -3875,6 +3900,8 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
             Provides spatial fusion settings when temporal_fusion_method is 'spatial'.
     """
 
+    _DESCRIPTION = None
+    _DEPRECATED = None
     _EXPERIMENTAL = None
     DEFAULT_FUSION_METHOD = "conds_fusion"
 
@@ -3882,9 +3909,10 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
     def define_schema(cls):
         schema = super().define_schema()
         schema.node_id = "UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion"
-        schema.is_experimental = True
+        schema.is_deprecated = True
+        schema.is_experimental = False
         schema.display_name = "Adv MiniMax H3 Reference Media to Video (Temporal Fusion)"
-        schema.description = "Experimentally fuses corresponding video visual blocks from reference media before or after Qwen encoding, preserving the ordinary video token budget."
+        schema.description = "Deprecated: use Advanced MiniMax H3 Reference Media to Video with temporal_fusion_mode configured on H3 Video Configurator. Existing workflows retain video temporal fusion."
         autogrow = [value for value in schema.inputs if value.id == "reference_images"]
         schema.inputs = [value for value in schema.inputs if value.id != "reference_images"]
         schema.inputs.append(VisualFusionConfig.Input("visual_fusion_config", optional=True, display_name="fusion_config", tooltip="Optional spatial visual fusion configuration from UC_VisualFusionConfig when temporal_fusion_method is spatial."))

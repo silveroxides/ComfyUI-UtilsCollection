@@ -443,6 +443,9 @@ def tokenize_minimax_h3_media_prompt(clip, text, pictures, picture_timestamps, t
     return {"qwen3vl_32b": [entries]}
 
 
+MINIMAX_H3_TEMPORAL_FUSION_MODES = ("off", "conds_fusion", "token_fusion")
+
+
 def build_minimax_h3_media_config(
     timestamps,
     timestamp_format="0.0s",
@@ -461,6 +464,9 @@ def build_minimax_h3_media_config(
     prune_motion_threshold=5.0,
     prune_detail_threshold=1.0,
     prune_vlm_tokens=True,
+    temporal_fusion_mode="off",
+    text_blend_config=None,
+    visual_fusion_config=None,
 ):
     if isinstance(timestamp_format, list):
         timestamp_format = timestamp_format[0] if timestamp_format else "0.0s"
@@ -540,6 +546,25 @@ def build_minimax_h3_media_config(
     if isinstance(prune_vlm_tokens, list):
         prune_vlm_tokens = prune_vlm_tokens[0] if prune_vlm_tokens else True
     prune_vlm_tokens = bool(prune_vlm_tokens)
+    if isinstance(temporal_fusion_mode, list):
+        temporal_fusion_mode = temporal_fusion_mode[0] if temporal_fusion_mode else "off"
+    temporal_fusion_mode = str(temporal_fusion_mode or "off").strip().lower()
+    if temporal_fusion_mode in ("disabled", "none", "false"):
+        temporal_fusion_mode = "off"
+    if temporal_fusion_mode not in MINIMAX_H3_TEMPORAL_FUSION_MODES:
+        raise ValueError(f"Unsupported MiniMax H3 temporal fusion mode: {temporal_fusion_mode}")
+    if isinstance(text_blend_config, list):
+        text_blend_config = text_blend_config[0] if text_blend_config else None
+    if text_blend_config is not None:
+        if not isinstance(text_blend_config, Mapping):
+            raise ValueError("MiniMax H3 text_blend_config must be a mapping.")
+        text_blend_config = dict(text_blend_config)
+    if isinstance(visual_fusion_config, list):
+        visual_fusion_config = visual_fusion_config[0] if visual_fusion_config else None
+    if visual_fusion_config is not None:
+        if not isinstance(visual_fusion_config, Mapping):
+            raise ValueError("MiniMax H3 temporal visual_fusion_config must be a mapping.")
+        visual_fusion_config = dict(visual_fusion_config)
     return {
         "schema_version": 3,
         "timestamps_seconds": tuple(timestamps),
@@ -560,6 +585,9 @@ def build_minimax_h3_media_config(
         "prune_motion_threshold": prune_motion_threshold,
         "prune_detail_threshold": prune_detail_threshold,
         "prune_vlm_tokens": prune_vlm_tokens,
+        "temporal_fusion_mode": temporal_fusion_mode,
+        "text_blend_config": text_blend_config,
+        "temporal_visual_fusion_config": visual_fusion_config,
     }
 
 
@@ -3634,6 +3662,8 @@ def _minimax_h3_stage0_prepare(item: dict, cache) -> dict:
     multiplier = item.get("multiplier", 1.0)
     ref_image_size = item.get("ref_image_size", "match")
     media_config = item.get("media_config")
+    while isinstance(media_config, (tuple, list)):
+        media_config = media_config[0] if len(media_config) > 0 else None
     ref_video_size = (media_config or {}).get("ref_video_size") or item.get("ref_video_size") or "core"
     vlm_resolution = item.get("vlm_resolution", 384)
     vlm_video_resolution = item.get("vlm_video_resolution", 384)
@@ -3641,13 +3671,31 @@ def _minimax_h3_stage0_prepare(item: dict, cache) -> dict:
     continuation_media = item.get("continuation_media")
     audio = item.get("audio")
     token_fusion = item.get("token_fusion", False)
-    temporal_fusion = item.get("temporal_fusion", False)
-    temporal_token_fusion = item.get("temporal_token_fusion", False)
-    text_blend_config = item.get("text_blend_config")
 
     _, flat_references, _ = extract_and_flatten_images(reference_images)
     _, flat_fusion_images, _ = extract_and_flatten_images(fusion_images)
     fusion_socket_batches = extract_image_socket_batches(fusion_images)
+
+    explicit_tf = bool(item.get("temporal_fusion", False))
+    raw_cfg_tf_mode = (media_config or {}).get("temporal_fusion_mode", "off") if isinstance(media_config, Mapping) else "off"
+    cfg_tf_mode = str(raw_cfg_tf_mode or "off").strip().lower()
+    if cfg_tf_mode in ("disabled", "none", "false"):
+        cfg_tf_mode = "off"
+    if cfg_tf_mode not in MINIMAX_H3_TEMPORAL_FUSION_MODES:
+        raise ValueError(f"Unsupported MiniMax H3 temporal fusion mode: {cfg_tf_mode}")
+    temporal_fusion = explicit_tf or (cfg_tf_mode != "off")
+    temporal_token_fusion = bool(item.get("temporal_token_fusion", False)) if explicit_tf else (cfg_tf_mode == "token_fusion")
+    cfg_text_blend = (media_config or {}).get("text_blend_config") if isinstance(media_config, Mapping) else None
+    text_blend_config = item.get("text_blend_config") if item.get("text_blend_config") is not None else cfg_text_blend
+    cfg_temp_vis = (media_config or {}).get("temporal_visual_fusion_config") if isinstance(media_config, Mapping) else None
+    if cfg_temp_vis is not None:
+        if not isinstance(cfg_temp_vis, Mapping):
+            raise ValueError("MiniMax H3 temporal visual_fusion_config must be a mapping.")
+        temporal_visual_config = dict(cfg_temp_vis)
+    elif explicit_tf and not flat_fusion_images and visual_fusion_config is not None:
+        temporal_visual_config = dict(visual_fusion_config)
+    else:
+        temporal_visual_config = {}
     keyframe_mode = first_frame is not None or last_frame is not None
     if continuation_media is not None and first_frame is not None:
         raise ValueError("MiniMax H3 Clip Continuation uses its saved tail frame 0. Disconnect first_frame.")
@@ -3887,6 +3935,7 @@ def _minimax_h3_stage0_prepare(item: dict, cache) -> dict:
         "temporal_fusion": temporal_fusion,
         "temporal_token_fusion": temporal_token_fusion,
         "text_blend_config": text_blend_config,
+        "temporal_visual_config": temporal_visual_config,
         "token_fusion": token_fusion,
         "audio_reference": None,
         "picture_timestamps": picture_timestamps,
@@ -4083,6 +4132,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
     temporal_fusion = stage1_res["temporal_fusion"]
     temporal_token_fusion = stage1_res["temporal_token_fusion"]
     text_blend_config = stage1_res["text_blend_config"]
+    temporal_visual_config = stage1_res.get("temporal_visual_config") or {}
     token_fusion = stage1_res["token_fusion"]
     fusion_active = stage1_res["fusion_active"]
     keyframe_mode = stage1_res["keyframe_mode"]
@@ -4159,7 +4209,8 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
             raise ValueError("Unsupported MiniMax H3 temporal fusion method.")
         default_consensus = {"blend_preset": "custom", "alignment_method": "index", "consensus_type": "median", "power_alpha": 2.0, "diversity_beta": 0.0, "rescale_norm": True, "global_scale": 1.0}
         settings = resolve_consensus_blend_settings(default_consensus if text_blend_config is None else text_blend_config)
-        enabled = settings["blend_preset"] != "off" if method == "consensus" else stage1_res["visual_method"] != "off"
+        temporal_visual_method = temporal_visual_config.get("visual_fusion_method", "off")
+        enabled = settings["blend_preset"] != "off" if method == "consensus" else temporal_visual_method != "off"
         if continuation_temporal or (density > 1 and enabled):
             indices = minimax_h3_video_sample_indices(video_frames.shape[0], video_fps) if media_config is not None else list(range(0, video_frames.shape[0], 12))
             frame_pairs = continuation_fusion_video[3] if continuation_temporal else minimax_h3_temporal_frame_pairs(video_frames.shape[0], indices, int(density))
@@ -4168,11 +4219,11 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
             def fuse_video_block(sources, grids, deepstack):
 
                 def compute():
-                    return fuse_temporal_block(sources, method, settings, config, grids, spatial_fuse_callback=fuse_visual_token_sources, position_score_callback=_position_biased_similarity_scores, deepstack_layers=deepstack)
+                    return fuse_temporal_block(sources, method, settings, temporal_visual_config, grids, spatial_fuse_callback=fuse_visual_token_sources, position_score_callback=_position_biased_similarity_scores, deepstack_layers=deepstack)
 
                 if len(sources) == 1 or temporal_token_fusion:
                     return compute()
-                return cache.get_or_compute("encoded_section", {"sources": sources, "grids": grids, "deepstack": deepstack, "method": method, "settings": temporal_cache_settings(method, settings, config), "section": "temporal_post_qwen", "device": str(sources[0].device)}, compute)
+                return cache.get_or_compute("encoded_section", {"sources": sources, "grids": grids, "deepstack": deepstack, "method": method, "settings": temporal_cache_settings(method, settings, temporal_visual_config), "section": "temporal_post_qwen", "device": str(sources[0].device)}, compute)
 
             def temporal_encode(tokens, encode_tokens_callback=None):
                 return encode_temporal_conditioning(
@@ -4191,6 +4242,9 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
                     cache=cache,
                 )
 
+    if fusion_active and temporal_encode is not None and visual_encoder_path != "grid-deepstack":
+        raise ValueError("MiniMax H3 simultaneous Picture fusion and Video temporal fusion requires the grid-deepstack visual encoder path.")
+
     ref_prune_masks_by_id = stage1_res.get("ref_prune_masks_by_id") or {}
     vid_prune_mask = stage1_res.get("vid_prune_mask")
     img_vlm_keeps = stage1_res.get("img_vlm_keeps") or []
@@ -4205,7 +4259,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
         def encode(lane_tokens):
             return encode_token_fused_visual_slots(clip, lane_tokens, slots, config, visual_encoder_path, cache=cache, **({"export_slot_keeps": slot_keeps} if slot_keeps else {}))
 
-        return temporal_encode(tokens, encode) if continuation_temporal else encode(tokens)
+        return temporal_encode(tokens, encode) if temporal_encode is not None else encode(tokens)
 
     video_export_tokens = None
     video_export_offset = 0
@@ -4246,7 +4300,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
             video_export_img_count = len(base_vlm_images)
         else:
             raw_prompt = item.get("prompt") or ""
-            conditioning = encode_embedding_classical_scaled_bias(clip, raw_prompt, tokenize_callback=tokenize_callback, visual_encoder_path=visual_encoder_path, encode_callback=temporal_encode if continuation_temporal else None, cache=cache)
+            conditioning = encode_embedding_classical_scaled_bias(clip, raw_prompt, tokenize_callback=tokenize_callback, visual_encoder_path=visual_encoder_path, encode_callback=temporal_encode, cache=cache)
             if len(conditioning) != 1:
                 raise ValueError("MiniMax H3 visual conditioning requires one schedule entry.")
             base_tensor, base_metadata = conditioning[0]
@@ -4259,7 +4313,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
                     branch_images = list(base_vlm_images)
                     branch_images[visual_index] = fusion_image
                     branch_callback = lambda text, images=branch_images: tokenize_presentation(text, images)
-                    branch_conditioning = encode_embedding_classical_scaled_bias(clip, raw_prompt, tokenize_callback=branch_callback, visual_encoder_path=visual_encoder_path, encode_callback=temporal_encode if continuation_temporal else None, cache=cache)
+                    branch_conditioning = encode_embedding_classical_scaled_bias(clip, raw_prompt, tokenize_callback=branch_callback, visual_encoder_path=visual_encoder_path, encode_callback=temporal_encode, cache=cache)
                     if len(branch_conditioning) != 1:
                         raise ValueError("MiniMax H3 visual fusion requires one conditioning schedule entry.")
                     branch_tensor, branch_metadata = branch_conditioning[0]
@@ -4300,7 +4354,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
             for index, image in enumerate(fusion_vlm_images):
                 branch_images = [*base_vlm_images, image]
                 tokenize_callback = lambda text, images=branch_images: tokenize_presentation(text, images)
-                cond = encode_embedding_classical_scaled_bias(clip, raw_prompt, tokenize_callback=tokenize_callback, visual_encoder_path=visual_encoder_path, encode_callback=temporal_encode if continuation_temporal else None, cache=cache)
+                cond = encode_embedding_classical_scaled_bias(clip, raw_prompt, tokenize_callback=tokenize_callback, visual_encoder_path=visual_encoder_path, encode_callback=temporal_encode, cache=cache)
                 if len(cond) != 1:
                     raise ValueError("MiniMax H3 visual fusion requires one conditioning schedule entry.")
                 tensor, metadata = cond[0]

@@ -23,6 +23,7 @@ import torchaudio
 from comfy.text_encoders.minimax import token_tags_from_embeds_info
 
 from .encoder_helpers import (
+    MINIMAX_H3_TEMPORAL_FUSION_MODES,
     _active_clip_model,
     _encode_preprocessed_clip_model,
     _encode_scheduled_with_visual_path,
@@ -788,15 +789,33 @@ def _minimax_h3_ref_media_stage0_prepare(item: dict, cache) -> dict:
     img_prune_latent = ref_image_pruning in ("prune_latent", "prune_both")
     img_prune_vlm = ref_image_pruning in ("prune_vlm", "prune_both")
     ref_image_prune_threshold = 1.5 if item.get("ref_image_prune_threshold") is None else float(item.get("ref_image_prune_threshold"))
-    media_config = item.get("media_config")
+    media_config = _unwrap_single(item.get("media_config"))
     ref_video_size = (media_config or {}).get("ref_video_size") or item.get("ref_video_size") or "core"
     vlm_resolution = 384 if item.get("vlm_resolution") is None else item.get("vlm_resolution")
     vlm_video_resolution = 384 if item.get("vlm_video_resolution") is None else item.get("vlm_video_resolution")
     reference_media = item.get("reference_media")
-    visual_fusion_config = item.get("visual_fusion_config")
-    temporal_fusion = bool(item.get("temporal_fusion", False))
-    temporal_token_fusion = bool(item.get("temporal_token_fusion", False))
-    text_blend_config = item.get("text_blend_config")
+    visual_fusion_config = _unwrap_single(item.get("visual_fusion_config"))
+    explicit_tf = bool(item.get("temporal_fusion", False))
+    raw_cfg_tf_mode = (media_config or {}).get("temporal_fusion_mode", "off") if isinstance(media_config, Mapping) else "off"
+    cfg_tf_mode = str(raw_cfg_tf_mode or "off").strip().lower()
+    if cfg_tf_mode in ("disabled", "none", "false"):
+        cfg_tf_mode = "off"
+    if cfg_tf_mode not in MINIMAX_H3_TEMPORAL_FUSION_MODES:
+        raise ValueError(f"Unsupported MiniMax H3 temporal fusion mode: {cfg_tf_mode}")
+    temporal_fusion = explicit_tf or (cfg_tf_mode != "off")
+    temporal_token_fusion = bool(item.get("temporal_token_fusion", False)) if explicit_tf else (cfg_tf_mode == "token_fusion")
+    raw_item_tbc = _unwrap_single(item.get("text_blend_config"))
+    cfg_text_blend = (media_config or {}).get("text_blend_config") if isinstance(media_config, Mapping) else None
+    text_blend_config = raw_item_tbc if raw_item_tbc is not None else cfg_text_blend
+    cfg_temp_vis = (media_config or {}).get("temporal_visual_fusion_config") if isinstance(media_config, Mapping) else None
+    if cfg_temp_vis is not None:
+        if not isinstance(cfg_temp_vis, Mapping):
+            raise ValueError("MiniMax H3 temporal visual_fusion_config must be a mapping.")
+        temporal_visual_config = dict(cfg_temp_vis)
+    elif explicit_tf and visual_fusion_config is not None:
+        temporal_visual_config = dict(visual_fusion_config)
+    else:
+        temporal_visual_config = {}
 
     parsed_videos, parsed_audios = extract_minimax_h3_reference_media(reference_media)
     if audio_vae is not None:
@@ -990,6 +1009,7 @@ def _minimax_h3_ref_media_stage0_prepare(item: dict, cache) -> dict:
         "refine_steps": refine_steps,
         "media_config": media_config,
         "visual_fusion_config": visual_fusion_config,
+        "temporal_visual_config": temporal_visual_config,
         "temporal_fusion": temporal_fusion,
         "temporal_token_fusion": temporal_token_fusion,
         "text_blend_config": text_blend_config,
@@ -1115,7 +1135,7 @@ def _minimax_h3_ref_media_stage3_clip(item: dict, stage1_res: dict, cache):
     vlm_video_resolution = stage1_res["vlm_video_resolution"]
     video_fps = stage1_res["video_fps"]
     media_config = stage1_res["media_config"]
-    visual_fusion_config = stage1_res["visual_fusion_config"]
+    temporal_visual_config = stage1_res.get("temporal_visual_config") or {}
     temporal_fusion = stage1_res["temporal_fusion"]
     temporal_token_fusion = stage1_res["temporal_token_fusion"]
     text_blend_config = stage1_res["text_blend_config"]
@@ -1175,7 +1195,7 @@ def _minimax_h3_ref_media_stage3_clip(item: dict, stage1_res: dict, cache):
             raise ValueError("Unsupported MiniMax H3 temporal fusion method.")
         default_consensus = {"blend_preset": "custom", "alignment_method": "index", "consensus_type": "median", "power_alpha": 2.0, "diversity_beta": 0.0, "rescale_norm": True, "global_scale": 1.0}
         settings = resolve_consensus_blend_settings(default_consensus if text_blend_config is None else text_blend_config)
-        visual_config = visual_fusion_config or {}
+        visual_config = temporal_visual_config
         visual_method = visual_config.get("visual_fusion_method", "off")
         enabled = settings["blend_preset"] != "off" if method == "consensus" else visual_method != "off"
 
