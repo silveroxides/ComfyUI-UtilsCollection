@@ -205,6 +205,16 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
 
     sb_edit_instr, _, _ = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 1, 1, 0, "none").args
     assert '"task_types":["video editing","reference generation"]' in sb_edit_instr
+    assert "honor preset, `system_query`, `user_query`, and user prompt cues for `timeline[*].music` and `timeline[*].sounds` on active segments" in sb_edit_instr
+    assert "populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (never emit unrequested dialogue merely because the preset or `system_query` defines `[SPEECH]` formatting rules, and omit `speech_lines` completely when silent)" in sb_edit_instr
+    assert "Isolate non-replaced `<Video 1>` subjects as their own `<Subject N>` (`provenance_videos: [1]`) (if any actually speak or sing in `<Video 1>` or by explicit user request, attribute their `speech_lines` strictly to their own `<Subject N> (Sx)`; otherwise omit `speech_lines`)" in sb_edit_instr
+    assert "<Subject M>" not in sb_edit_instr and "(Sm)" not in sb_edit_instr
+    assert "4.0-4.5" in sb_edit_instr and "<Subject 2> (S1)" in sb_edit_instr
+    sb_speech_schema = sb_dyn_schema["properties"]["timeline"]["items"]["properties"]["speech_lines"]
+    assert "4.0-4.5" in sb_speech_schema["description"]
+    assert "4.0-4.5" in sb_speech_schema["items"]["properties"]["spoken_content"]["description"]
+    assert "<Subject 2> (S1)" in sb_speech_schema["items"]["properties"]["speaker_alias"]["description"]
+    assert "<Subject 2> (S1)" in sb_dyn_schema["properties"]["standalone_media"]["items"]["properties"]["declaration"]["description"]
 
     _, _, sb_state_e_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 0, 0, 1, "preset_default").args
     assert sb_state_e_cfg["required_standalone_audios"] == 1
@@ -261,6 +271,86 @@ def test_minimax_h3_json_to_prompt_contract():
     }
     _, _, sb_rep_str = compiler.execute(json.dumps(sb_doc), sb_cfg, "raise_error", 2, 2.5).args
     assert any("Storyboard" in e for e in json.loads(sb_rep_str)["errors"])
+
+    # Chronological (Sx) speaker-order renumbering (including compound (S2,S1) -> (S1,S2) and <Audio 1> sync) + uncompiled validator gate.
+    _, _, sx_aud_cfg = coord.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 0, 0, 1, "preset_default").args
+    sx_doc = {
+        "subjects": [
+            {
+                "id": 1,
+                "description": "a tall man in a charcoal trench coat"
+            },
+            {
+                "id": 2,
+                "description": "a short woman in an olive wool jacket"
+            },
+        ],
+        "standalone_media": [
+            {
+                "media_type": "Audio",
+                "id": 1,
+                "declaration": "the vocal-timbre reference providing voice characteristics and delivery style for <Subject 2> (S2)."
+            },
+        ],
+        "summary": {
+            "task_types": ["reference generation"],
+            "caption": "<Subject 2> and <Subject 1> exchange brief cues inside a quiet concrete corridor using the vocal timbre from <Audio 1>.",
+        },
+        "retention_analysis": [
+            {
+                "target_type": "Audio",
+                "target_id": 1,
+                "marker": "reference",
+                "descriptor": "vocal-timbre reference providing voice characteristics for <Subject 2>"
+            },
+        ],
+        "timeline": [
+            {
+                "start_seconds": 0.0,
+                "end_seconds": 2.0,
+                "visual": "Medium view of <Subject 2> in an olive wool jacket stepping forward inside a concrete corridor under cool overhead lights while <Subject 1> in a charcoal trench coat stands beside the doorway.",
+                "speech_lines": [{
+                    "speaker_alias": "<Subject 2> (S2)",
+                    "language": "English",
+                    "spoken_content": "Hold the line right here."
+                }],
+            },
+            {
+                "start_seconds": 2.0,
+                "end_seconds": 3.5,
+                "visual": "<Subject 1> in a charcoal trench coat turns toward <Subject 2> in an olive wool jacket inside the concrete corridor as steady fluorescent light reflects across the floor.",
+                "speech_lines": [{
+                    "speaker_alias": "<Subject 1> (S1)",
+                    "language": "English",
+                    "spoken_content": "Ready on your mark."
+                }],
+            },
+            {
+                "start_seconds": 3.5,
+                "end_seconds": 5.0,
+                "visual": "<Subject 2> in an olive wool jacket and <Subject 1> in a charcoal trench coat advance down the concrete corridor under cool overhead lights.",
+                "speech_lines": [{
+                    "speaker_alias": "(S2,S1)",
+                    "language": "English",
+                    "spoken_content": "Move forward now."
+                }],
+            },
+        ],
+        "audio_channels": {
+            "overall_soundscape": "Soft boot steps and quiet corridor room tone.",
+            "non_diegetic_music": "N/A",
+        },
+    }
+    sx_prompt, _, sx_rep_str = compiler.execute(json.dumps(sx_doc), sx_aud_cfg, "raise_error", 2, 2.5).args
+    sx_rep = json.loads(sx_rep_str)
+    assert sx_rep["valid"] is True, sx_rep["errors"]
+    assert "for <Subject 2> (S1)." in sx_prompt and "for <Subject 2> (S2)" not in sx_prompt
+    assert "[SPEECH]: <Subject 2> (S1) <d>[English] Hold the line right here.</d>" in sx_prompt
+    assert "[SPEECH]: <Subject 1> (S2) <d>[English] Ready on your mark.</d>" in sx_prompt
+    assert "[SPEECH]: (S1,S2) <d>[English] Move forward now.</d>" in sx_prompt
+    uncompiled_bad_sx = sx_prompt.replace("[SPEECH]: <Subject 2> (S1)", "[SPEECH]: <Subject 2> (S2)", 1).replace("[SPEECH]: <Subject 1> (S2)", "[SPEECH]: <Subject 1> (S1)", 1)
+    bad_sx_rep = h3_helpers.validate_compiled_h3_prompt(uncompiled_bad_sx, sx_aud_cfg)
+    assert bad_sx_rep["valid"] is False and any("found '(S2)' before '(S1)'" in e for e in bad_sx_rep["errors"])
 
     # Segment count & empty visual guard against underspecified or conform-padded stub items.
     _, _, min_seg_cfg = coord.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 0, "", 0.5, 2, 2).args
@@ -455,6 +545,21 @@ def test_minimax_h3_json_to_prompt_contract():
                         "language": "English",
                         "spoken_content": "(sighs)"
                     },
+                    {
+                        "speaker_alias": "<Subject 1> (S1)",
+                        "language": "English",
+                        "spoken_content": "chirp, chirp!"
+                    },
+                    {
+                        "speaker_alias": "S2",
+                        "language": "English",
+                        "spoken_content": "Meow"
+                    },
+                    {
+                        "speaker_alias": "<Subject 9> (S3)",
+                        "language": "English",
+                        "spoken_content": "squeak"
+                    },
                 ],
                 "sounds": "[SOUNDS]: Crisp bow rosin friction.",
             },
@@ -475,6 +580,11 @@ def test_minimax_h3_json_to_prompt_contract():
                         "delivery_before": "sings operatically",
                         "language": "Italian",
                         "spoken_content": "Avanti!"
+                    },
+                    {
+                        "speaker_alias": "<Subject 1> (S1)",
+                        "language": "English",
+                        "spoken_content": "Meow, where did you hide the key?"
                     },
                 ],
             },
@@ -498,7 +608,10 @@ def test_minimax_h3_json_to_prompt_contract():
     assert "[Shot 2] [Shot 2]" not in vd_prompt and "[VISUAL]: [VISUAL]:" not in vd_prompt
     assert "[SPEECH]: <Subject 1> (S1) whispers softly <d>[Japanese] Hajimemashou.</d> while <Subject 1> keeps lips closed." in vd_prompt
     assert "[SPEECH]: <Subject 1> (S1,S2) sings operatically <d>[Italian] Avanti!</d>" in vd_prompt
+    assert "[SPEECH]: <Subject 1> (S1) <d>[English] Meow, where did you hide the key?</d>" in vd_prompt
     assert "(No dialogue)" not in vd_prompt and "(sighs)" not in vd_prompt
+    assert "chirp, chirp!" not in vd_prompt and "<d>[English] Meow</d>" not in vd_prompt and "<d>[English] squeak</d>" not in vd_prompt
+    assert "[SOUNDS]: Crisp bow rosin friction. <Subject 1> produces a chirp sound. Distinct meow animal vocalization. Distinct squeak animal vocalization." in vd_prompt
 
     # E. ANY2VA Variant B (<Audio 1>: reference with (S1)) + Variant E (weakly_referenced) + missing retention check.
     any_var_be = {

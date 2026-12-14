@@ -1409,7 +1409,7 @@ def test_minimax_h3_attr_transfer_multi_subject_contracts():
             instruction = collection[key]
             assert "Original subjects from `<Video 1>` designated for replacement must NEVER be defined under `subject_definitions:`" in instruction or "Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`" in instruction
             assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own `<Subject {N}>` under `subject_definitions:` using its visible traits from `<Video 1>`." in instruction or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>." in instruction)
-            assert ("When other subjects in `<Video 1>` have dialogue, attribute their `[SPEECH]` lines to their own `<Subject {N}> (S{N})` tag and never set their dialogue to be spoken by the reference-replaced subject." in instruction or "When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{N}) tag and never set their dialogue to be spoken by the reference-replaced subject." in instruction)
+            assert ("When other subjects in `<Video 1>` have dialogue, attribute their `[SPEECH]` lines to their own `<Subject {N}> (S{x})` tag and never set their dialogue to be spoken by the reference-replaced subject." in instruction or "When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{x}) tag and never set their dialogue to be spoken by the reference-replaced subject." in instruction)
             assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from `<Video 1>`." in instruction or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>." in instruction)
             assert ("Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it; if other subjects in `<Video 1>` have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction or "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it; if other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction)
             assert "`<Subject {N}>` is a {visual description of the subject that will be used in the video}, referenced from `<Picture {N}>`." in instruction or "<Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}>." in instruction
@@ -1546,7 +1546,9 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
         for module in (vlm_presets, vlm_motion_presets):
             collection = module.system_instructions_vlm if hasattr(module, "system_instructions_vlm") else module.motion_system_instructions_vlm
             inst = collection[key]
-            assert "[SPEECH]: <Subject {N}> (S{N})" in inst, key
+            assert "[SPEECH]: <Subject {N}> (S{x})" in inst, key
+            assert "## Dialogue Pacing Constraints" in inst and "Default baseline: 4.0-4.5 SPS." in inst, key
+            assert "independent of <Subject N> numbering" in inst and "<Subject 2> (S1)" in inst, key
             assert "[SPEECH]: (S1)" not in inst, key
             assert "schema [SPEECH]: <Subject N> (Sx) `<d>`[Language]" in inst, key
             assert "Never omit the speaking <Subject N> alias" in inst, key
