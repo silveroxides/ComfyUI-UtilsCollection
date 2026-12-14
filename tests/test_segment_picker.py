@@ -1,5 +1,6 @@
 import asyncio
 import json
+from types import SimpleNamespace
 
 import comfy.model_management
 import torch
@@ -9,15 +10,21 @@ from ..nodes.model_nodes import UC_SAM3SegmentPicker
 
 
 class _DummyDiffusionModel:
+
+    def __init__(self):
+        self.calls = 0
+
     def __call__(self, frame, text_embeddings=None, text_mask=None, boxes=None, threshold=0.5, orig_size=None):
+        self.calls += 1
         oh, ow = orig_size if orig_size is not None else (1008, 1008)
         b_boxes = torch.tensor([[[ow * 0.2, oh * 0.2, ow * 0.6, oh * 0.6]]], dtype=torch.float32)
         scores = torch.tensor([[2.5]], dtype=torch.float32)
         mask = torch.zeros((1, 1, oh, ow), dtype=torch.float32)
-        mask[:, :, int(oh * 0.2) : int(oh * 0.6), int(ow * 0.2) : int(ow * 0.6)] = 1.0
+        mask[:, :, int(oh * 0.2):int(oh * 0.6), int(ow * 0.2):int(ow * 0.6)] = 1.0
         return {"boxes": b_boxes, "scores": scores, "masks": mask}
 
     def forward_segment(self, frame, mask_inputs=None, point_inputs=None, box_inputs=None):
+        self.calls += 1
         if mask_inputs is not None:
             return mask_inputs
         out = torch.full((1, 1, 1008, 1008), -5.0, dtype=torch.float32)
@@ -26,6 +33,7 @@ class _DummyDiffusionModel:
 
 
 class _DummyInnerModel:
+
     def __init__(self):
         self.diffusion_model = _DummyDiffusionModel()
 
@@ -34,6 +42,7 @@ class _DummyInnerModel:
 
 
 class _DummyModelWrapper:
+
     def __init__(self):
         self.model = _DummyInnerModel()
 
@@ -42,6 +51,7 @@ class _DummyModelWrapper:
 
 
 class _DummyClip:
+
     def tokenize(self, text):
         return [text]
 
@@ -50,12 +60,25 @@ class _DummyClip:
 
 
 class _FakeRequest:
+
     def __init__(self, payload=None, match_info=None):
         self._payload = payload or {}
         self.match_info = match_info or {}
 
     async def json(self):
         return self._payload
+
+
+class _FakeDynprompt:
+
+    def __init__(self, nodes):
+        self.nodes = nodes
+
+    def has_node(self, node_id):
+        return node_id in self.nodes
+
+    def get_node(self, node_id):
+        return self.nodes[node_id]
 
 
 def test_uc_sam3_segment_picker_contract(monkeypatch):
@@ -67,6 +90,12 @@ def test_uc_sam3_segment_picker_contract(monkeypatch):
     schema = UC_SAM3SegmentPicker.define_schema()
     assert schema.node_id == "UC_SAM3SegmentPicker"
     assert schema.is_output_node is True
+    assert schema.has_intermediate_output is True
+    input_by_id = {inp.id: inp for inp in schema.inputs}
+    assert input_by_id["model"].lazy is True and input_by_id["clip"].lazy is True
+    widget_ids = [inp.id for inp in schema.inputs if inp.id not in ("model", "clip", "image")]
+    assert widget_ids[9:12] == ["picker_state", "expand", "feather"]
+    assert input_by_id["expand"].optional is True and input_by_id["feather"].optional is True
     assert [out.id for out in schema.outputs] == ["mask", "masks", "bboxes", "tinted_image", "overlay_image", "selection_json"]
     for inp in schema.inputs:
         assert inp.tooltip
@@ -76,20 +105,22 @@ def test_uc_sam3_segment_picker_contract(monkeypatch):
     image = torch.zeros((2, 120, 160, 3), dtype=torch.float32)
     model = _DummyModelWrapper()
     clip = _DummyClip()
+    dynprompt = _FakeDynprompt({"1": {"class_type": "UC_SAM31CheckpointLoader", "inputs": {"ckpt_name": "sam3.1.safetensors"}}, "10": {"class_type": "UC_SAM3SegmentPicker", "inputs": {"model": ["1", 0], "clip": ["1", 1]}}})
+    monkeypatch.setattr(UC_SAM3SegmentPicker, "hidden", SimpleNamespace(unique_id="10", dynprompt=dynprompt), raising=False)
 
-    initial_state = json.dumps({"selected": ["a1", "p1", "e1"], "added": [{"id": "p1", "points": [{"x": 0.3, "y": 0.3, "label": 1}]}, {"id": "e1", "remove": True, "image": picker_helpers.compute_image_key(image[1:2]), "strokes": [{"r": 0.05, "pts": [[0.3, 0.3], [0.35, 0.35]]}]}], "next": 3})
+    image_key = picker_helpers.compute_image_key(image[1:2])
+    initial_state = json.dumps({"selected": ["a1", "p1", "e1"], "added": [{"id": "p1", "points": [{"x": 0.3, "y": 0.3, "label": 1}]}, {"id": "e1", "remove": True, "image": image_key, "strokes": [{"r": 0.05, "pts": [[0.3, 0.3], [0.35, 0.35]]}]}], "next": 3})
+    run_kwargs = {"image": image, "frame_index": 99, "concepts": "person", "threshold": 0.4, "tiling": False, "refine_iterations": 1}
+    assert UC_SAM3SegmentPicker.check_lazy_status(picker_state=initial_state, **run_kwargs) == ["model", "clip"]
 
     output = UC_SAM3SegmentPicker.execute(
         model=model,
         clip=clip,
-        image=image,
-        frame_index=99,  # clamps safely to frame index 1
-        concepts="person",
-        threshold=0.4,
-        tiling=False,
-        refine_iterations=1,
         picker_state=initial_state,
+        **run_kwargs,
     )
+    initial_calls = model.model.diffusion_model.calls
+    assert initial_calls > 0
     mask, masks, bboxes, tinted, overlay, summary_raw = output.args
     assert mask.shape == (1, 120, 160)
     assert masks.shape == (2, 120, 160)
@@ -104,7 +135,21 @@ def test_uc_sam3_segment_picker_contract(monkeypatch):
     session_id = payload["session"]
     assert payload["image_url"].startswith(f"/uc/api/segment_picker/asset/{session_id}/")
 
-    # Verify live /add, /edit, and /asset route handlers
+    # Verify warm lazy status, zero extra SAM3 calls on None or recreated model wrapper, and expand/feather mask refinement
+    touching_state = json.dumps({"selected": ["b1", "b2"], "added": [{"id": "b1", "image": image_key, "strokes": [{"r": 0.10, "pts": [[0.0, 0.5], [0.21, 0.5]]}]}, {"id": "b2", "image": image_key, "strokes": [{"r": 0.10, "pts": [[0.39, 0.5], [0.55, 0.5]]}]}], "next": 5})
+    assert UC_SAM3SegmentPicker.check_lazy_status(picker_state=touching_state, expand=4, feather=6, **run_kwargs) == []
+    base_mask = UC_SAM3SegmentPicker.execute(model=None, clip=None, picker_state=touching_state, **run_kwargs).args[0]
+    grown_mask = UC_SAM3SegmentPicker.execute(model=None, clip=None, picker_state=touching_state, expand=4, **run_kwargs).args[0]
+    shrunk_mask = UC_SAM3SegmentPicker.execute(model=None, clip=None, picker_state=touching_state, expand=-4, **run_kwargs).args[0]
+    fresh_wrapper = _DummyModelWrapper()
+    feathered_mask, feathered_stack = UC_SAM3SegmentPicker.execute(model=fresh_wrapper, clip=None, picker_state=touching_state, feather=6, **run_kwargs).args[:2]
+    assert model.model.diffusion_model.calls == initial_calls and fresh_wrapper.model.diffusion_model.calls == 0
+    assert float(grown_mask.sum()) > float(base_mask.sum()) > float(shrunk_mask.sum()) > 0.0
+    assert float(shrunk_mask[0, 60, 0]) == 1.0  # negative expand preserves frame-border contact
+    assert bool(((feathered_mask > 0.05) & (feathered_mask < 0.95)).any())
+    assert float(feathered_mask[0, 60, 48]) > 0.99 and float(feathered_stack[:, 60, 48].amax()) < 0.9
+
+    # Verify live /add (after model=None lazy runs), /edit, and /asset route handlers, plus upstream ckpt_name invalidation
     add_res = asyncio.run(picker_helpers.handle_segment_picker_add(_FakeRequest({"session": session_id, "entry": {"id": "t3", "text": "hat"}})))
     assert add_res.status == 200
     add_body = json.loads(add_res.text)
@@ -120,3 +165,6 @@ def test_uc_sam3_segment_picker_contract(monkeypatch):
     assert asset_res.status == 200
     assert asset_res.content_type == "image/png"
     assert asset_res.body.startswith(b"\x89PNG")
+
+    dynprompt.nodes["1"]["inputs"]["ckpt_name"] = "sam3.1_alt.safetensors"
+    assert UC_SAM3SegmentPicker.check_lazy_status(picker_state=touching_state, **run_kwargs) == ["model", "clip"]

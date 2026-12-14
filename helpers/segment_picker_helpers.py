@@ -6,11 +6,14 @@ import hashlib
 import io
 import json
 import logging
+import math
 import uuid
 from collections import OrderedDict
 
+import cv2
 import numpy as np
 import torch
+import torch.nn.functional as F
 from PIL import Image, ImageDraw, ImageFont
 
 from .model_helpers import detect_sam3
@@ -18,7 +21,7 @@ from .model_helpers import detect_sam3
 PICKER_PALETTE = [(230, 70, 60), (45, 125, 225), (50, 180, 90), (235, 205, 35), (205, 55, 180), (30, 200, 205), (240, 130, 35), (135, 75, 210), (120, 200, 60), (225, 95, 150), (80, 160, 230), (190, 150, 90)]
 DEFAULT_PICKER_CONCEPTS = "person, animal"
 PREVIEW_MAX_SIDE = 1024
-MAX_PICKER_SESSIONS = 6
+MAX_PICKER_SESSIONS = 12
 MAX_SESSION_ASSETS = 96
 
 _PICKER_SESSIONS: OrderedDict[str, dict] = OrderedDict()
@@ -92,16 +95,45 @@ def deduplicate_masks(candidates: list[tuple[torch.Tensor, dict]], overlap_thres
     return kept
 
 
-def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, width: int) -> tuple[torch.Tensor, torch.Tensor, list[dict]]:
+def refine_picker_mask(mask_2d: torch.Tensor, expand: int = 0, feather: int = 0) -> torch.Tensor:
+    """Apply elliptical pixel grow/contract and border-replicated Gaussian feathering to a 2D mask."""
+    expand_px = int(expand or 0)
+    feather_px = max(0, int(feather or 0))
+    if expand_px != 0:
+        radius = abs(expand_px)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+        mask_u8 = (mask_2d.detach().cpu().numpy() > 0.5).astype(np.uint8) * 255
+        op = cv2.dilate if expand_px > 0 else cv2.erode
+        morphed = op(mask_u8, kernel, iterations=1, borderType=cv2.BORDER_REPLICATE)
+        out = torch.from_numpy(morphed.astype(np.float32) / 255.0)
+    else:
+        out = mask_2d.detach().cpu().float().clamp(0.0, 1.0)
+
+    if feather_px > 0:
+        sigma = max(float(feather_px) / 3.0, 0.1)
+        kernel_radius = max(1, int(math.ceil(sigma * 3.0)))
+        coords = torch.arange(-kernel_radius, kernel_radius + 1, dtype=torch.float32)
+        kernel_1d = torch.exp(-(coords * coords) / (2.0 * sigma * sigma))
+        kernel_1d = kernel_1d / kernel_1d.sum()
+        padded = F.pad(out[None, None], (kernel_radius, kernel_radius, kernel_radius, kernel_radius), mode="replicate")
+        blurred = F.conv2d(padded, kernel_1d.view(1, 1, 1, -1))
+        blurred = F.conv2d(blurred, kernel_1d.view(1, 1, -1, 1))
+        out = blurred[0, 0].clamp(0.0, 1.0)
+    return out
+
+
+def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, width: int, expand: int = 0, feather: int = 0) -> tuple[torch.Tensor, torch.Tensor, list[dict]]:
     """Build combined union mask [1, H, W], per-object stack [N, H, W], and pixel bounding boxes."""
     if not selected_masks:
         empty = torch.zeros(1, height, width, dtype=torch.float32)
         return empty, empty.clone(), []
-    stack = torch.stack([mask.float() for mask in selected_masks])
-    union_mask = stack.amax(dim=0, keepdim=True)
+    union_bool = torch.stack([mask.bool() for mask in selected_masks]).any(dim=0)
+    union_mask = refine_picker_mask(union_bool, expand=expand, feather=feather).unsqueeze(0)
+    refined_list = [refine_picker_mask(mask, expand=expand, feather=feather) for mask in selected_masks]
+    stack = torch.stack(refined_list)
     bboxes = []
-    for mask in selected_masks:
-        x, y, bw, bh = mask_bbox_xywh(mask)
+    for refined in refined_list:
+        x, y, bw, bh = mask_bbox_xywh(refined > 0.01)
         if bw > 0 and bh > 0:
             bboxes.append({"x": int(x), "y": int(y), "width": int(bw), "height": int(bh)})
     return union_mask, stack, bboxes
@@ -218,10 +250,72 @@ def compute_image_key(frame: torch.Tensor) -> str:
     return digest.hexdigest()[:12]
 
 
-def _session_cache_key(frame: torch.Tensor, spec: dict, model) -> str:
+def _build_picker_spec(concepts: str, threshold: float, max_per_concept: int, min_area_ratio: float, tiling: bool, refine_iterations: int) -> dict:
+    return {
+        "concepts": ", ".join(split_concepts(concepts)),
+        "threshold": round(float(threshold), 4),
+        "max_per_concept": int(max_per_concept),
+        "min_area_ratio": round(float(min_area_ratio), 5),
+        "tiling": bool(tiling),
+        "refine_iterations": int(refine_iterations),
+    }
+
+
+def _extract_picker_frame(image: torch.Tensor, frame_index: int) -> tuple[torch.Tensor, int]:
+    if not torch.is_tensor(image) or image.ndim != 4 or image.shape[0] == 0:
+        raise ValueError("SAM3 Segment Picker requires a non-empty 4D image tensor [B, H, W, C].")
+    clamped_index = max(0, min(int(frame_index or 0), int(image.shape[0]) - 1))
+    return image[clamped_index:clamped_index + 1, ..., :3].float().cpu(), clamped_index
+
+
+def resolve_picker_model_key(model=None, dynprompt=None, unique_id: str | None = None) -> str:
+    """Derive a stable model/clip identity across lazy runs and RAMPressureCache loader evictions."""
+    node_id = str(unique_id or "")
+    if dynprompt is not None and node_id and hasattr(dynprompt, "has_node") and dynprompt.has_node(node_id):
+        visited: dict[str, int] = {}
+        records: list = []
+
+        def _visit(nid: str) -> int:
+            if nid in visited:
+                return visited[nid]
+            idx = len(visited)
+            visited[nid] = idx
+            if not dynprompt.has_node(nid):
+                records.append((idx, None, ()))
+                return idx
+            node = dynprompt.get_node(nid)
+            raw_inputs = node.get("inputs") or {}
+            items = []
+            for key in sorted(raw_inputs.keys()):
+                val = raw_inputs[key]
+                if isinstance(val, (list, tuple)) and len(val) == 2 and isinstance(val[0], str) and isinstance(val[1], int):
+                    items.append((key, ("LINK", _visit(val[0]), int(val[1]))))
+                else:
+                    items.append((key, val))
+            records.append((idx, node.get("class_type"), items))
+            return idx
+
+        root_inputs = dynprompt.get_node(node_id).get("inputs") or {}
+        roots = []
+        for socket_name in ("model", "clip"):
+            link = root_inputs.get(socket_name)
+            if isinstance(link, (list, tuple)) and len(link) == 2 and isinstance(link[0], str) and isinstance(link[1], int):
+                roots.append((socket_name, _visit(link[0]), int(link[1])))
+        if roots:
+            payload = json.dumps({"roots": roots, "nodes": records}, sort_keys=True, default=str)
+            return "graph:" + hashlib.sha1(payload.encode()).hexdigest()[:16]
+
+    init = getattr(model, "cached_patcher_init", None)
+    if isinstance(init, tuple) and len(init) >= 2:
+        patches_uuid = str(getattr(model, "patches_uuid", ""))
+        return "patcher:" + hashlib.sha1(f"{init[1]!r}:{patches_uuid}".encode()).hexdigest()[:16]
+    return f"id:{id(getattr(model, 'model', model))}"
+
+
+def _session_cache_key(frame: torch.Tensor, spec: dict, model=None, dynprompt=None, unique_id: str | None = None) -> str:
     digest = hashlib.sha1(compute_image_key(frame).encode())
     digest.update(json.dumps(spec, sort_keys=True).encode())
-    digest.update(str(id(getattr(model, "model", model))).encode())
+    digest.update(resolve_picker_model_key(model=model, dynprompt=dynprompt, unique_id=unique_id).encode())
     return digest.hexdigest()[:16]
 
 
@@ -231,6 +325,7 @@ def _remember_session(session_id: str, session: dict) -> dict:
     while len(_PICKER_SESSIONS) > MAX_PICKER_SESSIONS:
         _, evicted = _PICKER_SESSIONS.popitem(last=False)
         evicted.get("_assets", {}).clear()
+        evicted.pop("_last_render", None)
     return session
 
 
@@ -274,16 +369,66 @@ def _segment_entry(model, clip, frame: torch.Tensor, entry: dict, spec: dict) ->
     return objs
 
 
-def get_or_create_session(model, clip, frame: torch.Tensor, spec: dict) -> tuple[str, dict]:
+def picker_required_lazy_inputs(
+    image: torch.Tensor,
+    frame_index: int = 0,
+    concepts: str = DEFAULT_PICKER_CONCEPTS,
+    threshold: float = 0.4,
+    max_per_concept: int = 8,
+    min_area_ratio: float = 0.002,
+    tiling: bool = True,
+    refine_iterations: int = 2,
+    picker_state: str = "{}",
+    model=None,
+    clip=None,
+    dynprompt=None,
+    unique_id: str | None = None,
+) -> list[str]:
+    """Return lazy upstream sockets ('model', 'clip') required for this picker execution."""
+    if not torch.is_tensor(image) or image.ndim != 4 or image.shape[0] == 0:
+        return []
+    frame, _ = _extract_picker_frame(image, frame_index)
+    spec = _build_picker_spec(concepts, threshold, max_per_concept, min_area_ratio, tiling, refine_iterations)
+    session_id = _session_cache_key(frame, spec, model=model, dynprompt=dynprompt, unique_id=unique_id)
+    session = _PICKER_SESSIONS.get(session_id)
+    if session is None:
+        return [name for name, val in (("model", model), ("clip", clip)) if val is None]
+
+    need_model = False
+    need_clip = False
+    state = parse_picker_state(picker_state)
+    for entry in state["added"]:
+        if entry.get("target") or entry.get("strokes"):
+            continue
+        cached = session["entries"].get(entry["id"])
+        if cached is None or cached["key"] != entry_cache_key(entry):
+            need_model = True
+            if entry.get("text"):
+                need_clip = True
+    required = []
+    if need_model and model is None and session.get("model") is None:
+        required.append("model")
+    if need_clip and clip is None and session.get("clip") is None:
+        required.append("clip")
+    return required
+
+
+def get_or_create_session(model, clip, frame: torch.Tensor, spec: dict, dynprompt=None, unique_id: str | None = None) -> tuple[str, dict]:
     """Return cached session or run initial concept segmentation on CPU frame."""
-    session_id = _session_cache_key(frame, spec, model)
+    session_id = _session_cache_key(frame, spec, model=model, dynprompt=dynprompt, unique_id=unique_id)
     if session_id in _PICKER_SESSIONS:
         _PICKER_SESSIONS.move_to_end(session_id)
         session = _PICKER_SESSIONS[session_id]
-        session["model"] = model
-        session["clip"] = clip
+        if model is not None:
+            session["model"] = model
+        if clip is not None:
+            session["clip"] = clip
         return session_id, session
 
+    if model is None:
+        raise RuntimeError("SAM3 Segment Picker requires a connected SAM3 model to initialize a new segmentation session.")
+    if split_concepts(spec["concepts"]) and clip is None:
+        raise RuntimeError("SAM3 Segment Picker requires a connected CLIP text encoder to detect text concepts.")
     auto_objs = _auto_detect_objects(model, clip, frame, spec)
     session = {"frame": frame.cpu(), "image_key": compute_image_key(frame), "spec": spec, "auto": auto_objs, "entries": {}, "model": model, "clip": clip, "_assets": {}}
     return session_id, _remember_session(session_id, session)
@@ -367,7 +512,7 @@ def _store_session_asset(session: dict, asset_id: str, image: Image.Image) -> st
     assets[asset_id] = _encode_png_bytes(image)
     if len(assets) > MAX_SESSION_ASSETS:
         stale_keys = [k for k in assets if k != "frame" and k != asset_id]
-        for key in stale_keys[: len(assets) - MAX_SESSION_ASSETS]:
+        for key in stale_keys[:len(assets) - MAX_SESSION_ASSETS]:
             assets.pop(key, None)
     return asset_id
 
@@ -408,19 +553,37 @@ def build_panel_payload(session_id: str, session: dict, objects: list[dict]) -> 
 
 
 def run_sam3_segment_picker(
-    model, clip, image: torch.Tensor, frame_index: int = 0, concepts: str = DEFAULT_PICKER_CONCEPTS, threshold: float = 0.4, max_per_concept: int = 8, min_area_ratio: float = 0.002, tiling: bool = True, refine_iterations: int = 2, tint_color: str = "#FF00FF", tint_opacity: float = 0.3, picker_state: str = "{}"
+    model,
+    clip,
+    image: torch.Tensor,
+    frame_index: int = 0,
+    concepts: str = DEFAULT_PICKER_CONCEPTS,
+    threshold: float = 0.4,
+    max_per_concept: int = 8,
+    min_area_ratio: float = 0.002,
+    tiling: bool = True,
+    refine_iterations: int = 2,
+    tint_color: str = "#FF00FF",
+    tint_opacity: float = 0.3,
+    picker_state: str = "{}",
+    expand: int = 0,
+    feather: int = 0,
+    dynprompt=None,
+    unique_id: str | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, list[dict], torch.Tensor, torch.Tensor, str, dict]:
     """Execute SAM3 segment picker on selected frame and return outputs plus UI payload."""
     register_segment_picker_routes()
-    if not torch.is_tensor(image) or image.ndim != 4 or image.shape[0] == 0:
-        raise ValueError("SAM3 Segment Picker requires a non-empty 4D image tensor [B, H, W, C].")
-
-    clamped_index = max(0, min(int(frame_index), int(image.shape[0]) - 1))
-    frame = image[clamped_index : clamped_index + 1, ..., :3].float().cpu()
+    frame, clamped_index = _extract_picker_frame(image, frame_index)
     height, width = frame.shape[1:3]
-    spec = {"concepts": ", ".join(split_concepts(concepts)), "threshold": round(float(threshold), 4), "max_per_concept": int(max_per_concept), "min_area_ratio": round(float(min_area_ratio), 5), "tiling": bool(tiling), "refine_iterations": int(refine_iterations)}
+    spec = _build_picker_spec(concepts, threshold, max_per_concept, min_area_ratio, tiling, refine_iterations)
     state = parse_picker_state(picker_state)
-    session_id, session = get_or_create_session(model, clip, frame, spec)
+    session_id, session = get_or_create_session(model, clip, frame, spec, dynprompt=dynprompt, unique_id=unique_id)
+    parsed_tint = parse_hex_color(tint_color)
+    render_key = (json.dumps(state, sort_keys=True), int(expand or 0), max(0, int(feather or 0)), parsed_tint, round(float(tint_opacity), 4), clamped_index)
+    last_render = session.get("_last_render")
+    if last_render is not None and last_render[0] == render_key:
+        return last_render[1]
+
     objects = collect_all_objects(session, state)
     by_id = {obj["id"]: obj for obj in objects}
     chosen = [by_id[item_id] for item_id in state["selected"] if item_id in by_id]
@@ -429,14 +592,16 @@ def run_sam3_segment_picker(
     cutout = torch.stack(cut_masks).any(dim=0) if cut_masks else torch.zeros(height, width, dtype=torch.bool)
     kept_masks = [obj["mask"] & ~cutout for obj in chosen if not obj.get("remove")]
 
-    mask, masks, bboxes = compose_selected_masks(kept_masks, height, width)
-    tinted_image = render_tinted_image(frame, mask, parse_hex_color(tint_color), tint_opacity)
+    mask, masks, bboxes = compose_selected_masks(kept_masks, height, width, expand=expand, feather=feather)
+    tinted_image = render_tinted_image(frame, mask, parsed_tint, tint_opacity)
     selected_ids = {obj["id"] for obj in chosen}
     overlay_image = render_numbered_overlay(frame, objects, selected_ids)
 
     payload = build_panel_payload(session_id, session, objects)
     summary = {"width": int(width), "height": int(height), "frame_index": clamped_index, "selected": [obj["id"] for obj in chosen], "objects": [{k: v for k, v in item.items() if k != "mask_url"} for item in payload["objects"]]}
-    return mask, masks, bboxes, tinted_image, overlay_image, json.dumps(summary), payload
+    result = (mask, masks, bboxes, tinted_image, overlay_image, json.dumps(summary), payload)
+    session["_last_render"] = (render_key, result)
+    return result
 
 
 async def handle_segment_picker_add(request):
@@ -458,6 +623,7 @@ async def handle_segment_picker_add(request):
     except Exception as exc:  # noqa: BLE001 - surfaced to canvas error bar
         return web.json_response({"error": f"SAM3 segmentation failed: {exc}"}, status=500)
 
+    session.pop("_last_render", None)
     height, width = session["frame"].shape[1:3]
     preview_size = _preview_dimensions(height, width)
     return web.json_response({"objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in objs]})
@@ -479,6 +645,7 @@ async def handle_segment_picker_edit(request):
         return web.json_response({"error": f"Object {target} is not in this frame session."}, status=404)
 
     edits = [entry for entry in parse_picker_state(json.dumps({"added": body.get("edits") or []}))["added"] if entry.get("target") == target and (not entry["image"] or entry["image"] == session["image_key"])]
+    session.pop("_last_render", None)
     height, width = session["frame"].shape[1:3]
     preview_size = _preview_dimensions(height, width)
     edited_objs = apply_object_brush_edits(session, [base_obj], edits)

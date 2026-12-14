@@ -37,7 +37,7 @@ from ..helpers.model_helpers import (
     upscale_minimax_h3_latent,
     yolo_forward,
 )
-from ..helpers.segment_picker_helpers import DEFAULT_PICKER_CONCEPTS, run_sam3_segment_picker
+from ..helpers.segment_picker_helpers import DEFAULT_PICKER_CONCEPTS, picker_required_lazy_inputs, run_sam3_segment_picker
 
 WhisperModel = io.Custom("WHISPER_MODEL")
 BBoxDetectorType = io.Custom("BBOX_DETECTOR")
@@ -374,11 +374,11 @@ class UC_SAM3SegmentPicker(io.ComfyNode):
             node_id="UC_SAM3SegmentPicker",
             display_name="SAM3 Segment Picker",
             category="image/detection",
-            description="Interactive canvas node for SAM3 and SAM3.1 segmentation. Auto-detects concepts, lets you click objects to select or add text, point, and brush masks live, and outputs combined masks, per-object masks, bounding boxes, and preview images.",
-            search_aliases=["sam3 picker", "segment picker", "interactive segment", "click mask", "sam3 canvas"],
+            description="Interactive canvas node for SAM3 and SAM3.1 segmentation. Auto-detects concepts, lets you click objects to select or add text, point, and brush masks live, refines selected masks with pixel expand/contract and edge feathering, and outputs combined masks, per-object masks, bounding boxes, and preview images.",
+            search_aliases=["sam3 picker", "segment picker", "interactive segment", "click mask", "sam3 canvas", "mask expand feather"],
             inputs=[
-                io.Model.Input("model", display_name="model", tooltip="SAM3 or SAM3.1 model loaded from Load SAM 3.1 Checkpoint."),
-                io.Clip.Input("clip", display_name="clip", tooltip="CLIP text encoder from Load SAM 3.1 Checkpoint, used to encode concepts and interactive text prompts."),
+                io.Model.Input("model", display_name="model", lazy=True, tooltip="SAM3 or SAM3.1 model loaded from Load SAM 3.1 Checkpoint. Skipped automatically on subsequent runs when the current frame and detection settings are already cached."),
+                io.Clip.Input("clip", display_name="clip", lazy=True, tooltip="CLIP text encoder from Load SAM 3.1 Checkpoint, used to encode concepts and interactive text prompts. Skipped automatically when no new text prompts need encoding."),
                 io.Image.Input("image", display_name="image", tooltip="Source image to segment. When an image batch is connected, segments the selected frame index."),
                 io.Int.Input("frame_index", display_name="frame_index", default=0, min=0, max=99999, step=1, optional=True, tooltip="Zero-based frame index to segment when a multi-frame batch is connected (clamped to batch length)."),
                 io.String.Input("concepts", display_name="concepts", default=DEFAULT_PICKER_CONCEPTS, tooltip="Comma-separated labels to detect automatically on run (for example: person, animal, car). Leave blank to add objects interactively only."),
@@ -390,22 +390,45 @@ class UC_SAM3SegmentPicker(io.ComfyNode):
                 io.String.Input("tint_color", display_name="tint_color", default="#FF00FF", advanced=True, tooltip="Hex highlight color used to tint selected regions in the tinted preview image."),
                 io.Float.Input("tint_opacity", display_name="tint_opacity", default=0.3, min=0.0, max=1.0, step=0.05, advanced=True, tooltip="Opacity of the highlight tint over selected regions in the tinted preview image (0 disables tinting)."),
                 io.String.Input("picker_state", display_name="picker_state", default="{}", multiline=True, advanced=True, tooltip="Serialized selection, interactive prompts, and brush edits managed automatically by the canvas widget."),
+                io.Int.Input("expand", display_name="expand", default=0, min=-512, max=512, step=1, optional=True, tooltip="Grow or contract selected output masks in pixels. Positive values expand masks outward to avoid clipped edges; negative values contract masks inward to trim background spillover (0 leaves edges unchanged)."),
+                io.Int.Input("feather", display_name="feather", default=0, min=0, max=256, step=1, optional=True, tooltip="Soften selected output mask edges with a smooth pixel falloff after expand or contract (0 keeps sharp binary edges)."),
             ],
             outputs=[
-                io.Mask.Output("mask", tooltip="Combined binary mask of all selected objects minus active erase or cutout entries."),
-                io.Mask.Output("masks", tooltip="Individual binary masks for each selected object in selection order, with cutout entries subtracted."),
-                io.BoundingBox.Output("bboxes", tooltip="Pixel bounding boxes for each selected object, ready for Extract Bounding Box or Adjust Bounding Box."),
+                io.Mask.Output("mask", tooltip="Combined mask of all selected objects minus active erase or cutout entries, with expand/contract and feathering applied."),
+                io.Mask.Output("masks", tooltip="Individual masks for each selected object in selection order, with cutout entries subtracted and expand/contract plus feathering applied."),
+                io.BoundingBox.Output("bboxes", tooltip="Pixel bounding boxes enclosing each selected object after expand/contract and feathering, ready for Extract Bounding Box or Adjust Bounding Box."),
                 io.Image.Output("tinted_image", tooltip="Input frame tinted over the final combined selection using tint_color and tint_opacity."),
                 io.Image.Output("overlay_image", tooltip="Input frame showing all detected and added objects with numbered IDs and stronger highlight on selected items."),
                 io.String.Output("selection_json", tooltip="JSON summary containing image size, selected IDs, and metadata for every detected object."),
             ],
-            hidden=[io.Hidden.unique_id],
+            hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
             is_output_node=True,
+            has_intermediate_output=True,
         )
 
     @classmethod
-    def execute(cls, model, clip, image, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}") -> io.NodeOutput:
-        mask, masks, bboxes, tinted_image, overlay_image, selection_json, payload = run_sam3_segment_picker(model=model, clip=clip, image=image, frame_index=frame_index, concepts=concepts, threshold=threshold, max_per_concept=max_per_concept, min_area_ratio=min_area_ratio, tiling=tiling, refine_iterations=refine_iterations, tint_color=tint_color, tint_opacity=tint_opacity, picker_state=picker_state)
+    def check_lazy_status(cls, image, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}", expand=0, feather=0, model=None, clip=None, **kwargs) -> list[str]:
+        hidden = getattr(cls, "hidden", None)
+        return picker_required_lazy_inputs(
+            image=image,
+            frame_index=frame_index,
+            concepts=concepts,
+            threshold=threshold,
+            max_per_concept=max_per_concept,
+            min_area_ratio=min_area_ratio,
+            tiling=tiling,
+            refine_iterations=refine_iterations,
+            picker_state=picker_state,
+            model=model,
+            clip=clip,
+            dynprompt=getattr(hidden, "dynprompt", None),
+            unique_id=getattr(hidden, "unique_id", None),
+        )
+
+    @classmethod
+    def execute(cls, image, model=None, clip=None, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}", expand=0, feather=0) -> io.NodeOutput:
+        hidden = getattr(cls, "hidden", None)
+        mask, masks, bboxes, tinted_image, overlay_image, selection_json, payload = run_sam3_segment_picker(model=model, clip=clip, image=image, frame_index=frame_index, concepts=concepts, threshold=threshold, max_per_concept=max_per_concept, min_area_ratio=min_area_ratio, tiling=tiling, refine_iterations=refine_iterations, tint_color=tint_color, tint_opacity=tint_opacity, picker_state=picker_state, expand=expand, feather=feather, dynprompt=getattr(hidden, "dynprompt", None), unique_id=getattr(hidden, "unique_id", None))
         return io.NodeOutput(mask, masks, bboxes, tinted_image, overlay_image, selection_json, ui={"uc_segment_picker": [payload]})
 
 
