@@ -3,7 +3,7 @@ import logging
 from comfy_api.latest import io
 
 from ..helpers.minimax_h3_response_schema_helpers import MINIMAX_H3_AUDIO_MODES, build_minimax_h3_response_schema, collect_minimax_h3_vlm_presets, project_h3_instruction_for_json_schema, resolve_minimax_h3_preset_settings
-from ..helpers.minimax_h3_timeline_helpers import H3_TIMELINE_MODES, MINIMAX_H3_CONTEXT_CONFIG_TYPE, format_h3_window_preview_markdown, slice_h3_timeline_prompt_for_windows
+from ..helpers.minimax_h3_timeline_helpers import H3_STRADDLING_SPEECH_MODES, H3_TIMELINE_MODES, MINIMAX_H3_CONTEXT_CONFIG_TYPE, format_h3_window_preview_markdown, slice_h3_timeline_prompt_for_windows
 from ..helpers.patcher_helpers import build_minimax_h3_context_config
 from ..minimax_h3_vlm_experimental_presets import minimax_h3_system_instructions_vlm_experimental
 from ..minimax_h3_vlm_presets import minimax_h3_system_instructions_vlm, minimax_h3_vlm_jailbreak_prefix, minimax_h3_vlm_jailbreak_suffix
@@ -269,6 +269,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 io.AnyType.Input("tail_frames", optional=True, tooltip="Optional overlap frame count from H3 Reference Video Segments (List). When connected alongside segment_lengths, explicitly sets the segment overlap (including 0, 5, 22, 39, 56, 73, or 90) so plain integer segment_lengths work without hidden metadata."),
                 io.Int.Input("trim_trailing_frames", optional=True, force_input=True, tooltip="Optional trailing padded frame counts from H3 Reference Video Segments (List). When connected alongside segment_lengths, explicitly supplies per-segment padding without relying on hidden metadata."),
                 io.Boolean.Input("prune_summary_prose", default=False, optional=True, tooltip="When splitting into multiple clips, keeps only square-bracket task tags (such as [reference generation + audio reuse]) in the summary section and drops full-video prose so events from later clips do not leak prematurely into earlier clips. Disabled by default to preserve full summary prose; enable if full-video summaries cause premature event leaks."),
+                io.Combo.Input("straddling_speech_mode", options=list(H3_STRADDLING_SPEECH_MODES), default="split_by_words", optional=True, advanced=True, tooltip="Controls how dialogue lines that cross a clip or window boundary are handled. split_by_words (default) distributes spoken words proportionally across overlapping clips; majority_window keeps the full dialogue line only in the clip covering most of that segment; duplicate keeps the full dialogue line in every overlapping clip."),
             ],
             outputs=[
                 io.String.Output("window_prompts", display_name="window_prompts", is_output_list=True, tooltip="Ordered list of per-clip or per-window MiniMax H3 prompts."),
@@ -296,6 +297,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
         tail_frames=None,
         trim_trailing_frames=None,
         prune_summary_prose=False,
+        straddling_speech_mode="split_by_words",
     ) -> io.NodeOutput:
 
         def _first(val):
@@ -316,6 +318,10 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
         tail_frames_val = _first(tail_frames)
         prune_summary_raw = _first(prune_summary_prose)
         prune_summary_val = bool(prune_summary_raw) if prune_summary_raw is not None else False
+        straddling_speech_raw = _first(straddling_speech_mode)
+        straddling_speech_val = str(straddling_speech_raw or "split_by_words").strip().lower()
+        if isinstance(context_config_val, dict) and context_config_val.get("straddling_speech_mode"):
+            straddling_speech_val = str(context_config_val["straddling_speech_mode"]).strip().lower()
 
         def _flatten_ints(raw_input, *, preserve_int_subclass: bool = False):
             if raw_input is None:
@@ -352,6 +358,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 tail_frames=tail_frames_val,
                 trim_trailing_frames=flat_trim_trailing,
                 prune_summary_prose=False,
+                straddling_speech_mode=straddling_speech_val,
             )
             window_prompts = [prompt_val]
             windows = windows[:1]
@@ -370,6 +377,7 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
                 tail_frames=tail_frames_val,
                 trim_trailing_frames=flat_trim_trailing,
                 prune_summary_prose=prune_summary_val,
+                straddling_speech_mode=straddling_speech_val,
             )
         window_lengths = [int(win["frame_length"]) for win in windows]
         resolved_total = int(windows[0]["total_frames"]) if windows else (total_length_val or eff_len)
@@ -396,5 +404,6 @@ class UC_MiniMaxH3TimelineWindowSplitter(io.ComfyNode):
             segment_lengths=flat_segments,
             tail_frames=tail_frames_val,
             trim_trailing_frames=flat_trim_trailing,
+            straddling_speech_mode=straddling_speech_val,
         )
         return io.NodeOutput(window_prompts, window_lengths, len(window_prompts), resolved_total, preview, out_context_config)

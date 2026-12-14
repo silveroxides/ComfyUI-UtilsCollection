@@ -1019,12 +1019,14 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
         rezero_timestamps=True,
         preserve_subject_anchors=True,
         context_config=ctx_cfg,
+        straddling_speech_mode="split_by_words",
     ).args
     assert total_frames == 243  # 10.00s -> 240 -> snapped to 17*14 + 5 = 243
     assert win_count == 3 and len(win_prompts) == 3 and win_lengths == [124, 124, 124]
     assert out_ctx_cfg["enabled"] is True and out_ctx_cfg["context_length"] == 124 and out_ctx_cfg["context_overlap"] == 39
     assert out_ctx_cfg["rezero_timestamps"] is True and out_ctx_cfg["preserve_subject_anchors"] is True
     assert out_ctx_cfg["min_segment_overlap_seconds"] == 0.25 and out_ctx_cfg["prune_summary_prose"] is False
+    assert out_ctx_cfg["straddling_speech_mode"] == "split_by_words"
     assert "subject_definitions:" in win_prompts[-1] and "overall_soundscape:" in win_prompts[-1]
     assert "[00.00s-" in win_prompts[-1] and "[Shot 1]" in win_prompts[-1]
     assert "Marco leans over the butcher block" not in win_prompts[-1]
@@ -1070,6 +1072,46 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     ).args
     assert dis_count == 1 and dis_prompts == [detailed_prompt] and dis_lengths == [243] and dis_ctx_cfg["enabled"] is False
 
+    # Straddling speech modes: split_by_words (default), majority_window, duplicate
+    straddle_prompt = ("Timeline:\n"
+                       "[00.00s-04.00s]:\n[VISUAL]: Opening beat.\n\n"
+                       "[04.00s-08.00s]:\n[VISUAL]: Dialogue beat.\n"
+                       "[SPEECH]: <Subject 1> (S1) <d>One two three four five six</d>\n\n"
+                       "[08.00s-10.00s]:\n[VISUAL]: Closing beat.")
+    split_def_prompts, _, _, _, _, split_def_cfg = splitter.execute(
+        prompt=straddle_prompt,
+        total_length=243,
+        context_length=124,
+        context_overlap=5,
+        mode="context_windows",
+    ).args
+    assert split_def_cfg["straddling_speech_mode"] == "split_by_words"
+    assert "[SPEECH]: <Subject 1> (S1) <d>" in split_def_prompts[0] and "[SPEECH]: <Subject 1> (S1) <d>" in split_def_prompts[1]
+    assert "One two three four five six" not in split_def_prompts[0] and "One two three four five six" not in split_def_prompts[1]
+
+    maj_prompts, _, _, _, _, maj_cfg = splitter.execute(
+        prompt=straddle_prompt,
+        total_length=243,
+        context_length=124,
+        context_overlap=5,
+        mode="context_windows",
+        straddling_speech_mode="majority_window",
+    ).args
+    assert maj_cfg["straddling_speech_mode"] == "majority_window"
+    assert "[SPEECH]:" not in maj_prompts[0]
+    assert "<d>One two three four five six</d>" in maj_prompts[1]
+
+    dup_prompts, _, _, _, _, dup_cfg = splitter.execute(
+        prompt=straddle_prompt,
+        total_length=243,
+        context_length=124,
+        context_overlap=5,
+        mode="context_windows",
+        straddling_speech_mode="duplicate",
+    ).args
+    assert dup_cfg["straddling_speech_mode"] == "duplicate"
+    assert "<d>One two three four five six</d>" in dup_prompts[0] and "<d>One two three four five six</d>" in dup_prompts[1]
+
     # Prose numeric ranges are not misparsed as timeline headers; dense short segments stay strictly increasing on rezero
     from utils_collection_h3_schema_test.helpers import minimax_h3_timeline_helpers as timeline_helpers
 
@@ -1082,6 +1124,97 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     dense_prompts, _ = timeline_helpers.slice_h3_timeline_prompt_for_windows(dense_prompt, total_frames=243, context_length=124, context_overlap=39)
     dense_w0_segs = timeline_helpers.parse_h3_timeline_prompt(dense_prompts[0])["segments"]
     assert len(dense_w0_segs) >= 3 and all(seg["end_s"] > seg["start_s"] for seg in dense_w0_segs)
+
+    # Cross-window [SPEECH] straddling: even boundary split (0.84s vs 0.67s) partitions words without duplication or ellipses;
+    # tiny sliver (< 0.35s) omits [SPEECH] while keeping [VISUAL] and leaves full dialogue in the bulk window.
+    even_speech_prompt = ("Timeline:\n"
+                          "[00.00s-04.33s]:\n[VISUAL]: Marco sets the pan on the stove.\n\n"
+                          "[04.33s-05.84s]:\n[VISUAL]: Marco leans toward Biscotto.\n"
+                          "[SPEECH]: <Subject 1> (S1) <d>[English] Listen carefully, you cannot steal the fish right now!</d>\n\n"
+                          "[05.84s-08.70s]:\n[VISUAL]: Biscotto sits by the counter.")
+    even_prompts, _, even_count, _, _, _ = splitter.execute(
+        prompt=even_speech_prompt,
+        total_length=209,
+        context_length=124,
+        context_overlap=39,
+        mode="clip_continuation",
+        rezero_timestamps=True,
+    ).args
+    assert even_count == 2 and len(even_prompts) == 2
+    w0_speech = [ln for ln in even_prompts[0].splitlines() if ln.startswith("[SPEECH]:")]
+    w1_speech = [ln for ln in even_prompts[1].splitlines() if ln.startswith("[SPEECH]:")]
+    assert len(w0_speech) == 1 and len(w1_speech) == 1
+    assert "..." not in w0_speech[0] and "..." not in w1_speech[0]
+    w0_words = timeline_helpers._SPEECH_D_TAG_RE.match(w0_speech[0]).group(2).split()
+    w1_words = timeline_helpers._SPEECH_D_TAG_RE.match(w1_speech[0]).group(2).split()
+    assert w0_words and w1_words
+    assert w0_words + w1_words == ["Listen", "carefully,", "you", "cannot", "steal", "the", "fish", "right", "now!"]
+
+    sliver_speech_prompt = ("Timeline:\n"
+                            "[00.00s-04.90s]:\n[VISUAL]: Marco chops herbs.\n\n"
+                            "[04.90s-07.00s]:\n[VISUAL]: Biscotto leaps onto the counter.\n"
+                            "[SPEECH]: <Subject 1> (S1) <d>[English] Hey, get down from there!</d>\n\n"
+                            "[07.00s-08.70s]:\n[VISUAL]: Marco laughs.")
+    sliver_prompts, _, sliver_count, _, _, _ = splitter.execute(
+        prompt=sliver_speech_prompt,
+        total_length=209,
+        context_length=124,
+        context_overlap=39,
+        mode="clip_continuation",
+        rezero_timestamps=True,
+    ).args
+    assert sliver_count == 2 and len(sliver_prompts) == 2
+    assert "Biscotto leaps onto the counter." in sliver_prompts[0]
+    assert "[SPEECH]:" not in sliver_prompts[0]
+    assert "[SPEECH]: <Subject 1> (S1) <d>[English] Hey, get down from there!</d>" in sliver_prompts[1]
+
+    # Per-window (Sx) speaker renumbering: Window 2 renumbers (S2)->(S1) when (S1) is omitted,
+    # updates subject_definitions/retention_analysis, strips unreferenced (S1), and sorts compound (S2,S1)->(S1,S2)
+    multi_speaker_prompt = ("subject_definitions:\n"
+                            "<Subject 1> (S1): Marco, a chef.\n"
+                            "<Subject 2> (S2): Elena, a sous-chef.\n\n"
+                            "retention_analysis:\n"
+                            "Keep <Audio 1> for <Subject 2> (S2) and <Subject 1> (S1).\n\n"
+                            "Timeline:\n"
+                            "[00.00s-03.50s]:\n[VISUAL]: Marco preps herbs.\n"
+                            "[SPEECH]: <Subject 1> (S1) <d>[English] Pass the salt.</d>\n\n"
+                            "[05.50s-08.70s]:\n[VISUAL]: Elena plates the dish.\n"
+                            "[SPEECH]: <Subject 2> (S2) <d>[English] Order up!</d>")
+    ms_prompts, _, ms_count, _, _, _ = splitter.execute(
+        prompt=multi_speaker_prompt,
+        total_length=209,
+        context_length=124,
+        context_overlap=39,
+        mode="clip_continuation",
+        rezero_timestamps=True,
+    ).args
+    assert ms_count == 2 and len(ms_prompts) == 2
+    assert "[SPEECH]: <Subject 2> (S1) <d>[English] Order up!</d>" in ms_prompts[1]
+    assert "<Subject 2> (S1): Elena, a sous-chef." in ms_prompts[1]
+    assert "<Subject 1>: Marco, a chef." in ms_prompts[1]
+    assert "Keep <Audio 1> for <Subject 2> (S1) and <Subject 1>." in ms_prompts[1]
+    assert "(S2)" not in ms_prompts[1]
+
+    compound_speaker_prompt = ("Timeline:\n"
+                               "[00.00s-03.50s]:\n[VISUAL]: Marco waves.\n"
+                               "[SPEECH]: <Subject 1> (S1) <d>[English] Ready?</d>\n\n"
+                               "[05.50s-07.00s]:\n[VISUAL]: Elena nods.\n"
+                               "[SPEECH]: <Subject 2> (S2) <d>[English] Ready!</d>\n\n"
+                               "[07.00s-08.70s]:\n[VISUAL]: Both cheer.\n"
+                               "[SPEECH]: <Subject 1> (S1) <d>[English] Let us go!</d>\n"
+                               "[SPEECH]: <Subject 2>, <Subject 1> (S2,S1) <d>[English] Cheers!</d>")
+    cmp_prompts, _, cmp_count, _, _, _ = splitter.execute(
+        prompt=compound_speaker_prompt,
+        total_length=209,
+        context_length=124,
+        context_overlap=39,
+        mode="clip_continuation",
+        rezero_timestamps=True,
+    ).args
+    assert cmp_count == 2 and len(cmp_prompts) == 2
+    assert "[SPEECH]: <Subject 2> (S1) <d>[English] Ready!</d>" in cmp_prompts[1]
+    assert "[SPEECH]: <Subject 1> (S2) <d>[English] Let us go!</d>" in cmp_prompts[1]
+    assert "[SPEECH]: <Subject 2>, <Subject 1> (S1,S2) <d>[English] Cheers!</d>" in cmp_prompts[1]
 
     # Explicit tail_frames and trim_trailing_frames reconstruct exact segment windows even from plain ints
     plain_prompts, plain_lengths, plain_count, plain_total, plain_preview, _ = splitter.execute(

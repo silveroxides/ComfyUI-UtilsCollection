@@ -4111,6 +4111,7 @@ def _minimax_h3_stage3_clip(item: dict, stage1_res: dict, cache):
                 tail_frames=context_config.get("tail_frames"),
                 trim_trailing_frames=context_config.get("trim_trailing_frames"),
                 prune_summary_prose=bool(context_config.get("prune_summary_prose", False)),
+                straddling_speech_mode=str(context_config.get("straddling_speech_mode", "split_by_words") or "split_by_words"),
             )
             if len(window_prompts) > 1:
                 clip = stage1_res["clip"]

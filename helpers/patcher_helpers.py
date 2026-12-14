@@ -4900,6 +4900,7 @@ def build_minimax_h3_context_config(
     segment_lengths: list[int] | tuple[int, ...] | None = None,
     tail_frames: int | str | None = None,
     trim_trailing_frames: list[int] | tuple[int, ...] | int | None = None,
+    straddling_speech_mode: str = "split_by_words",
 ) -> dict[str, Any]:
     disabled_by_len = str(context_length).strip().lower().startswith("disable") or (isinstance(context_length, (int, float)) and not isinstance(context_length, bool) and int(context_length) <= 0)
     w_frames = h3_snap_frame_count(max(22, parse_h3_context_frames(context_length, 124)))
@@ -4929,6 +4930,7 @@ def build_minimax_h3_context_config(
         "segment_lengths": norm_segments,
         "tail_frames": tail_frames,
         "trim_trailing_frames": norm_trim,
+        "straddling_speech_mode": str(straddling_speech_mode or "split_by_words").strip().lower(),
     }
 
 

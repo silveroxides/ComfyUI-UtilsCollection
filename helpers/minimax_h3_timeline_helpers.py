@@ -13,6 +13,7 @@ H3_LATENT_BASE = 2
 H3_LATENT_GROUP = 5
 MINIMAX_H3_CONTEXT_CONFIG_TYPE = "MINIMAX_H3_CONTEXT_CONFIG"
 H3_TIMELINE_MODES = ("context_windows", "clip_continuation")
+H3_STRADDLING_SPEECH_MODES = ("split_by_words", "majority_window", "duplicate")
 
 
 def h3_snap_frame_count(n: int) -> int:
@@ -531,6 +532,152 @@ def _prune_summary_section(text: str) -> str:
     return "\n".join(out).strip("\n")
 
 
+_SPEECH_D_TAG_RE = re.compile(r"^(\[SPEECH\]:.*?<d>(?:\[[^\]]+\]\s*)?)(.*?)(</d>.*)$", re.IGNORECASE | re.DOTALL)
+_CLAUSE_PUNCT = (",", ";", ".", "!", "?", "\u2014")
+
+
+def _split_words_across_slices(words: list[str], slice_durs: list[float], min_split_dur: float = 0.35) -> list[list[str]]:
+    """Partition dialogue words across chronological window slices without duplication or ellipsis insertion."""
+    if len(slice_durs) <= 1:
+        return [list(words)] if slice_durs else []
+    best_idx = max(range(len(slice_durs)), key=lambda i: slice_durs[i])
+    eligible = [i for i, dur in enumerate(slice_durs) if dur >= min_split_dur]
+    if len(words) < 2 or len(eligible) < 2:
+        out = [[] for _ in slice_durs]
+        out[best_idx] = list(words)
+        return out
+
+    sum_eligible = sum(slice_durs[i] for i in eligible)
+    if sum_eligible <= 0.0:
+        out = [[] for _ in slice_durs]
+        out[best_idx] = list(words)
+        return out
+
+    n_words = len(words)
+    n_elig = len(eligible)
+    splits: list[int] = []
+    cum_dur = 0.0
+    prev_idx = 0
+    for pos in range(1, n_elig):
+        cum_dur += slice_durs[eligible[pos - 1]]
+        raw_idx = round(n_words * (cum_dur / sum_eligible))
+        min_idx = prev_idx + 1 if n_words >= n_elig else prev_idx
+        max_idx = n_words - (n_elig - pos) if n_words >= n_elig else n_words
+        idx = max(min_idx, min(max_idx, raw_idx))
+        if idx > 0 and not words[idx - 1].endswith(_CLAUSE_PUNCT):
+            if idx - 1 >= min_idx and idx >= 2 and words[idx - 2].endswith(_CLAUSE_PUNCT):
+                idx -= 1
+            elif idx + 1 <= max_idx and words[idx].endswith(_CLAUSE_PUNCT):
+                idx += 1
+        splits.append(idx)
+        prev_idx = idx
+
+    out = [[] for _ in slice_durs]
+    bounds = [0, *splits, n_words]
+    for pos, win_pos in enumerate(eligible):
+        out[win_pos] = words[bounds[pos]:bounds[pos + 1]]
+    return out
+
+
+def _build_window_speech_overrides(
+    windows: list[dict[str, Any]],
+    selected_per_win: list[list[dict[str, Any]]],
+    straddling_speech_mode: str = "split_by_words",
+) -> dict[tuple[int, int], dict[int, str | None]]:
+    """Compute per-window [SPEECH] line overrides for segments selected across multiple windows."""
+    if straddling_speech_mode == "duplicate":
+        return {}
+    occurrences: dict[int, list[tuple[int, dict[str, Any], float]]] = {}
+    prev_claimed_end: dict[int, float] = {}
+    for w_idx, (win, win_segs) in enumerate(zip(windows, selected_per_win)):
+        for seg in win_segs:
+            seg_id = id(seg)
+            prev_end = prev_claimed_end.get(seg_id, seg["start_s"])
+            eff_start = max(seg["start_s"], win["start_seconds"], prev_end)
+            eff_end = min(seg["end_s"], win["end_seconds"])
+            eff_dur = max(0.0, eff_end - eff_start)
+            prev_claimed_end[seg_id] = max(prev_end, eff_end)
+            occurrences.setdefault(seg_id, []).append((w_idx, seg, eff_dur))
+
+    overrides: dict[tuple[int, int], dict[int, str | None]] = {}
+    for seg_id, occs in occurrences.items():
+        if len(occs) < 2:
+            continue
+        sample_seg = occs[0][1]
+        slice_durs = [dur for _, _, dur in occs]
+        best_occ_idx = max(range(len(slice_durs)), key=lambda i: slice_durs[i])
+        for line_idx, line in enumerate(sample_seg["lines"]):
+            if not line.lstrip().startswith("[SPEECH]:"):
+                continue
+            match = _SPEECH_D_TAG_RE.match(line) if straddling_speech_mode == "split_by_words" else None
+            if match:
+                prefix_tag, body_text, suffix_tag = match.group(1), match.group(2), match.group(3)
+                chunks = _split_words_across_slices(body_text.split(), slice_durs)
+                for (w_idx, _, _), chunk_words in zip(occs, chunks):
+                    overrides.setdefault((w_idx, seg_id), {})[line_idx] = (f"{prefix_tag}{' '.join(chunk_words)}{suffix_tag}" if chunk_words else None)
+            else:
+                for occ_i, (w_idx, _, _) in enumerate(occs):
+                    if occ_i != best_occ_idx:
+                        overrides.setdefault((w_idx, seg_id), {})[line_idx] = None
+    return overrides
+
+
+_SPEAKER_PAREN_GROUP_RE = re.compile(r"\(\s*(S[1-9][0-9]*(?:\s*,\s*S[1-9][0-9]*)*)\s*\)")
+
+
+def _renumber_window_speakers(rendered_lines: list[list[str]], prefix: str) -> tuple[list[list[str]], str]:
+    """Renumber per-window (Sx) speaker IDs sequentially from S1 and sync prefix metadata."""
+    old_to_new: dict[str, str] = {}
+    for seg_lines in rendered_lines:
+        for line in seg_lines:
+            if not line.lstrip().startswith("[SPEECH]:"):
+                continue
+            head = line.split("<d>", 1)[0] if "<d>" in line else line
+            for m in _SPEAKER_PAREN_GROUP_RE.finditer(head):
+                for tok in re.findall(r"S[1-9][0-9]*", m.group(1)):
+                    if tok not in old_to_new:
+                        old_to_new[tok] = f"S{len(old_to_new) + 1}"
+
+    def _remap_group(match: re.Match[str], *, drop_unseen: bool) -> str:
+        tokens = re.findall(r"S[1-9][0-9]*", match.group(1))
+        mapped: list[str] = []
+        seen: set[str] = set()
+        for tok in tokens:
+            new_tok = old_to_new.get(tok) if drop_unseen else old_to_new.get(tok, tok)
+            if new_tok and new_tok not in seen:
+                seen.add(new_tok)
+                mapped.append(new_tok)
+        if not mapped:
+            return ""
+        mapped.sort(key=lambda t: int(t[1:]))
+        return f"({','.join(mapped)})"
+
+    if old_to_new:
+        new_rendered: list[list[str]] = []
+        for seg_lines in rendered_lines:
+            updated_seg: list[str] = []
+            for line in seg_lines:
+                if line.lstrip().startswith("[SPEECH]:"):
+                    if "<d>" in line:
+                        head, tail = line.split("<d>", 1)
+                        head = _SPEAKER_PAREN_GROUP_RE.sub(lambda m: _remap_group(m, drop_unseen=False), head)
+                        line = f"{head}<d>{tail}"
+                    else:
+                        line = _SPEAKER_PAREN_GROUP_RE.sub(lambda m: _remap_group(m, drop_unseen=False), line)
+                updated_seg.append(line)
+            new_rendered.append(updated_seg)
+    else:
+        new_rendered = rendered_lines
+
+    if prefix and _SPEAKER_PAREN_GROUP_RE.search(prefix):
+        new_prefix = _SPEAKER_PAREN_GROUP_RE.sub(lambda m: _remap_group(m, drop_unseen=True), prefix)
+        new_prefix = re.sub(r" +([.,;:!?])", r"\1", re.sub(r" +(?=\n|$)", "", re.sub(r" {2,}", " ", new_prefix)))
+    else:
+        new_prefix = prefix
+
+    return new_rendered, new_prefix
+
+
 def slice_h3_timeline_prompt_for_windows(
     prompt: str,
     total_frames: int = 0,
@@ -545,8 +692,12 @@ def slice_h3_timeline_prompt_for_windows(
     tail_frames: int | str | None = None,
     trim_trailing_frames: list[int] | tuple[int, ...] | int | None = None,
     prune_summary_prose: bool = False,
+    straddling_speech_mode: str = "split_by_words",
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Slice a long MiniMax H3 timeline prompt into per-window prompts matching exact H3 temporal windows."""
+    resolved_speech_mode = str(straddling_speech_mode or "split_by_words").strip().lower()
+    if resolved_speech_mode not in H3_STRADDLING_SPEECH_MODES:
+        raise ValueError(f"Unsupported H3 straddling speech mode '{straddling_speech_mode}'. Expected one of {H3_STRADDLING_SPEECH_MODES}.")
     parsed = parse_h3_timeline_prompt(prompt)
     resolved_total_frames = int(total_frames or 0)
     if resolved_total_frames <= 0 and not segment_lengths:
@@ -579,12 +730,22 @@ def slice_h3_timeline_prompt_for_windows(
     segments = parsed["segments"]
     need_inline_anchors = bool(preserve_subject_anchors) and not parsed["has_subject_definitions"]
 
+    selected_per_win = [_select_window_segments(segments, w["start_seconds"], w["end_seconds"], min_segment_overlap_seconds=min_segment_overlap_seconds) for w in windows]
+    speech_overrides = _build_window_speech_overrides(windows, selected_per_win, straddling_speech_mode=resolved_speech_mode)
+
     window_prompts: list[str] = []
-    for win in windows:
+    for w_idx, win in enumerate(windows):
         win_start_s = win["start_seconds"]
-        win_end_s = win["end_seconds"]
         win_dur_s = win["duration_seconds"]
-        selected = _select_window_segments(segments, win_start_s, win_end_s, min_segment_overlap_seconds=min_segment_overlap_seconds)
+        raw_selected = selected_per_win[w_idx]
+        selected: list[dict[str, Any]] = []
+        for seg in raw_selected:
+            seg_ovr = speech_overrides.get((w_idx, id(seg)))
+            if not seg_ovr:
+                selected.append(seg)
+                continue
+            new_lines = [seg_ovr[li] if li in seg_ovr else line for li, line in enumerate(seg["lines"])]
+            selected.append({**seg, "lines": [line for line in new_lines if line is not None]})
         rendered_lines = _renumber_and_anchor_lines(
             selected,
             uses_shot_tags=parsed["uses_shot_tags"],
@@ -592,6 +753,8 @@ def slice_h3_timeline_prompt_for_windows(
             setting_sentence=parsed["setting_sentence"],
             subject_descriptors=parsed["subject_descriptors"],
         )
+        win_prefix = prefix
+        rendered_lines, win_prefix = _renumber_window_speakers(rendered_lines, win_prefix)
 
         # Compute contiguous window-local or original-time intervals
         intervals: list[tuple[float, float]] = []
@@ -627,8 +790,8 @@ def slice_h3_timeline_prompt_for_windows(
 
         timeline_body = "\n\n".join(blocks)
         parts = []
-        if prefix:
-            parts.append(prefix + "\n" + timeline_body)
+        if win_prefix:
+            parts.append(win_prefix + "\n" + timeline_body)
         else:
             parts.append(timeline_body)
         if suffix:
