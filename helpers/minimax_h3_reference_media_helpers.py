@@ -27,6 +27,7 @@ from .encoder_helpers import (
     _active_clip_model,
     _encode_preprocessed_clip_model,
     _encode_scheduled_with_visual_path,
+    _minimax_h3_equivalent_square_pool_shape,
     _position_biased_similarity_scores,
     _resolve_clip_transformer,
     build_token_to_conditioning_map,
@@ -76,6 +77,8 @@ class H3RefPruneMasks(NamedTuple):
 
     keep: torch.Tensor
     vlm_keep: torch.Tensor | None = None
+    motion: np.ndarray | None = None
+    res: np.ndarray | None = None
 
 
 def h3_codec_frame_groups(num_frames: int) -> list[int]:
@@ -238,6 +241,69 @@ def _priority_drop_mask(motion: torch.Tensor, res: torch.Tensor, drop_rate: floa
     return keep.reshape(score.shape)
 
 
+def _resolve_video_keep_from_signals(
+    motion: np.ndarray,
+    res: np.ndarray,
+    h_px: int,
+    w_px: int,
+    *,
+    mode: str,
+    drop_rate: float,
+    motion_threshold: float,
+    detail_threshold: float,
+) -> torch.Tensor:
+    """Compute a boolean video token keep mask from codec motion/residual grids."""
+    resolved_mode = str(mode or "off").strip().lower()
+    if resolved_mode not in H3_REF_TOKEN_PRUNE_MODES or resolved_mode == "off":
+        raise ValueError(f"Unsupported active MiniMax H3 reference token pruning mode: {mode!r}")
+    floor = _codec_threshold_decision(motion, res, _H3_CODEC_VIDEO_CFG, h_px, w_px, motion_threshold=motion_threshold, detail_threshold=detail_threshold)
+    keep = torch.from_numpy(floor)
+    if resolved_mode in ("adaptive", "fixed_rate"):
+        rate = float(drop_rate)
+        if not 0.0 < rate < 1.0:
+            raise ValueError(f"prune_drop_rate must be in (0, 1), got {rate!r}")
+        if resolved_mode == "fixed_rate" or (1.0 - float(floor.mean()) < rate):
+            keep = _priority_drop_mask(torch.from_numpy(motion), torch.from_numpy(res), rate)
+    if not keep.any():
+        keep.view(-1)[0] = True
+    return keep
+
+
+def retarget_h3_prune_masks_for_latent(
+    masks: H3RefPruneMasks,
+    latent: torch.Tensor,
+    *,
+    mode: str,
+    drop_rate: float,
+    motion_threshold: float = 5.0,
+    detail_threshold: float = 1.0,
+) -> H3RefPruneMasks:
+    """Retarget video DiT prune masks to match a pooled/refined latent grid while preserving VLM keep masks."""
+    target_grid = (int(latent.shape[2]), (int(latent.shape[3]) + 1) // 2, (int(latent.shape[4]) + 1) // 2)
+    if tuple(masks.keep.shape) == target_grid:
+        return masks
+    if masks.motion is not None and masks.res is not None:
+        motion_pooled = F.adaptive_max_pool3d(torch.from_numpy(masks.motion).to(torch.float32).unsqueeze(0).unsqueeze(0), target_grid).squeeze(0).squeeze(0).numpy()
+        res_pooled = F.adaptive_avg_pool3d(torch.from_numpy(masks.res).to(torch.float32).unsqueeze(0).unsqueeze(0), target_grid).squeeze(0).squeeze(0).numpy()
+        keep_pooled = _resolve_video_keep_from_signals(
+            motion_pooled,
+            res_pooled,
+            target_grid[1] * 32,
+            target_grid[2] * 32,
+            mode=mode,
+            drop_rate=drop_rate,
+            motion_threshold=motion_threshold,
+            detail_threshold=detail_threshold,
+        )
+    else:
+        motion_pooled = None
+        res_pooled = None
+        keep_pooled = F.adaptive_max_pool3d(masks.keep.to(torch.float32).unsqueeze(0).unsqueeze(0), target_grid).squeeze(0).squeeze(0) > 0.5
+        if not keep_pooled.any():
+            keep_pooled.view(-1)[0] = True
+    return H3RefPruneMasks(keep=keep_pooled, vlm_keep=masks.vlm_keep, motion=motion_pooled, res=res_pooled)
+
+
 def compute_h3_reference_prune_masks(
     frames: torch.Tensor,
     kind: str,
@@ -260,19 +326,25 @@ def compute_h3_reference_prune_masks(
 
     motion, res = _extract_codec_signals_pyav(rgb_np, cfg)
 
-    floor = _codec_threshold_decision(motion, res, cfg, h, w, motion_threshold=motion_threshold, detail_threshold=resolved_detail)
-    keep = torch.from_numpy(floor)
-    if not is_image and resolved_mode in ("adaptive", "fixed_rate"):
-        rate = float(drop_rate)
-        if not 0.0 < rate < 1.0:
-            raise ValueError(f"prune_drop_rate must be in (0, 1), got {rate!r}")
-        if resolved_mode == "fixed_rate" or (1.0 - float(floor.mean()) < rate):
-            keep = _priority_drop_mask(torch.from_numpy(motion), torch.from_numpy(res), rate)
-    if not keep.any():
-        keep.view(-1)[0] = True
+    if is_image:
+        floor = _codec_threshold_decision(motion, res, cfg, h, w, motion_threshold=motion_threshold, detail_threshold=resolved_detail)
+        keep = torch.from_numpy(floor)
+        if not keep.any():
+            keep.view(-1)[0] = True
+    else:
+        keep = _resolve_video_keep_from_signals(
+            motion,
+            res,
+            h,
+            w,
+            mode=resolved_mode,
+            drop_rate=drop_rate,
+            motion_threshold=motion_threshold,
+            detail_threshold=resolved_detail,
+        )
 
     vlm_keep = keep.clone() if prune_vlm else None
-    return H3RefPruneMasks(keep=keep, vlm_keep=vlm_keep)
+    return H3RefPruneMasks(keep=keep, vlm_keep=vlm_keep, motion=motion, res=res)
 
 
 def _or_resize_mask_2d(keep_2d: torch.Tensor, height: int, width: int) -> torch.Tensor:
@@ -860,7 +932,9 @@ def _minimax_h3_ref_media_stage0_prepare(item: dict, cache) -> dict:
         prune_vlm_tokens = bool(media_config.get("prune_vlm_tokens", True))
 
     encode_reference = video_latent_mode in ("full video", "pooled", "refined") and vae is not None
-    prune_active = ref_token_pruning != "off" and video_latent_mode == "full video" and encode_reference
+    vid_prune_latent = ref_token_pruning != "off" and encode_reference
+    vid_prune_vlm = ref_token_pruning != "off" and prune_vlm_tokens
+    prune_active = vid_prune_latent or vid_prune_vlm
     vid_prune_jobs: list[tuple[int, torch.Tensor]] = []
 
     prepared_reference_videos = []
@@ -992,12 +1066,15 @@ def _minimax_h3_ref_media_stage0_prepare(item: dict, cache) -> dict:
         "image_references": [],
         "references": [],
         "ref_prune_masks_by_id": {},
+        "vid_prune_latent": vid_prune_latent,
         "vid_prune_masks": vid_prune_masks,
         "img_prune_masks": img_prune_masks,
         "img_vlm_keeps": img_vlm_keeps,
         "ref_token_pruning": ref_token_pruning if prune_active else "off",
         "prune_drop_rate": prune_drop_rate,
-        "prune_vlm_tokens": (prune_vlm_tokens and prune_active) or (img_prune_vlm and bool(flat_images)),
+        "prune_motion_threshold": prune_motion_threshold,
+        "prune_detail_threshold": prune_detail_threshold,
+        "prune_vlm_tokens": vid_prune_vlm or (img_prune_vlm and bool(flat_images)),
         "latent": latent,
         "frame_count": frame_count,
         "seg_ov": seg_ov,
@@ -1027,6 +1104,8 @@ def _minimax_h3_ref_media_stage2_vae(item: dict, stage1_res: dict, cache) -> Non
     video_latent_mode = stage1_res["video_latent_mode"]
     video_reference_resolution = stage1_res["video_reference_resolution"]
     video_latent_fps = stage1_res["video_latent_fps"]
+    refine_steps = int(stage1_res.get("refine_steps", 100))
+    vid_prune_latent = bool(stage1_res.get("vid_prune_latent", False))
     vid_prune_masks = stage1_res.get("vid_prune_masks") or []
     img_prune_masks = stage1_res.get("img_prune_masks") or []
 
@@ -1037,21 +1116,29 @@ def _minimax_h3_ref_media_stage2_vae(item: dict, stage1_res: dict, cache) -> Non
         if encode_reference and vae is not None:
             v_ref = _encode_minimax_h3_ref_media_video_frames(v_frames, vae, cache=cache)
             if video_latent_mode in ("pooled", "refined"):
+                from .model_helpers import _refine_minimax_h3_visual_latent
+
                 source_latent_t = v_ref["latent"].shape[2]
                 target_latent_frames = max(1, min(source_latent_t, round(source_latent_t * (video_latent_fps / 24.0))))
-                target_h = max(2, (video_reference_resolution // 32) * 2)
-                target_w = max(2, (video_reference_resolution // 32) * 2)
-                target_shape = (target_latent_frames, target_h, target_w)
+                target_shape = _minimax_h3_equivalent_square_pool_shape(v_ref["latent"], video_reference_resolution, target_latent_frames)
                 if target_shape == tuple(v_ref["latent"].shape[2:]):
                     pooled_latent = v_ref["latent"].clone()
                 else:
                     pooled_latent = F.adaptive_avg_pool3d(v_ref["latent"].to(torch.float32), target_shape).to(v_ref["latent"].dtype)
-                v_ref = {**v_ref, "latent": pooled_latent, "latent_t": pooled_latent.shape[2], "latent_h": pooled_latent.shape[3], "latent_w": pooled_latent.shape[4]}
+                final_latent = _refine_minimax_h3_visual_latent(v_ref["latent"], pooled_latent, refine_steps) if video_latent_mode == "refined" else pooled_latent
+                v_ref = {**v_ref, "latent": final_latent, "latent_t": final_latent.shape[2], "latent_h": final_latent.shape[3], "latent_w": final_latent.shape[4]}
             v_ref["kind"] = "video"
             v_ref["ref_audio_t"] = 0
             v_ref["audio_latent"] = None
-            if idx < len(vid_prune_masks) and vid_prune_masks[idx] is not None:
-                ref_prune_masks_by_id[id(v_ref)] = vid_prune_masks[idx]
+            if vid_prune_latent and idx < len(vid_prune_masks) and vid_prune_masks[idx] is not None:
+                ref_prune_masks_by_id[id(v_ref)] = retarget_h3_prune_masks_for_latent(
+                    vid_prune_masks[idx],
+                    v_ref["latent"],
+                    mode=stage1_res["ref_token_pruning"],
+                    drop_rate=stage1_res["prune_drop_rate"],
+                    motion_threshold=stage1_res["prune_motion_threshold"],
+                    detail_threshold=stage1_res["prune_detail_threshold"],
+                )
         updated_videos.append((v_frames, soundtrack, v_ref, a_ref))
 
     keyframes = []

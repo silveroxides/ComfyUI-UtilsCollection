@@ -2296,7 +2296,7 @@ def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch, caplog):
     import comfy.context_windows
     from comfy.ldm.minimax import model as minimax_model
     from utils_collection_patcher_test.helpers.helper_functions import atomic_uel_writer
-    from utils_collection_patcher_test.helpers.minimax_h3_reference_media_helpers import compute_h3_reference_prune_masks, log_h3_encoder_token_pruning, qwen3vl_vision_token_prune_scope
+    from utils_collection_patcher_test.helpers.minimax_h3_reference_media_helpers import compute_h3_reference_prune_masks, log_h3_encoder_token_pruning, qwen3vl_vision_token_prune_scope, retarget_h3_prune_masks_for_latent
 
     # 1. Schema & tooltips contract
     schema = patcher_nodes.UC_MiniMaxH3RefTokenPruner.define_schema()
@@ -2420,12 +2420,22 @@ def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch, caplog):
             self.blocks = torch.nn.ModuleList([torch.nn.Identity(), torch.nn.Identity()])
 
         def _cond_video_rows(self, payload, device):
+            if not payload.get("refs"):
+                return None
             return torch.arange(28, device=device, dtype=torch.float32).unsqueeze(1)
+
+    class FakeModel:
+
+        def __init__(self, dm):
+            self.diffusion_model = dm
+
+        def extra_conds(self, **kwargs):
+            return {"minimax_payload": comfy.conds.CONDRegular({"refs": list(kwargs.get("refs") or [])})}
 
     class FakeModelPatcher:
 
         def __init__(self, dm):
-            self.model = types.SimpleNamespace(diffusion_model=dm)
+            self.model = FakeModel(dm)
             self.load_device = torch.device("cpu")
             self.offload_device = torch.device("cpu")
             self.model_options = {"transformer_options": {}}
@@ -2454,6 +2464,8 @@ def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch, caplog):
                 return self.model.diffusion_model
             if name == "diffusion_model._cond_video_rows":
                 return self.model.diffusion_model._cond_video_rows
+            if name == "extra_conds":
+                return self.model.extra_conds
             raise AssertionError(f"Unexpected get_model_object({name!r})")
 
         def add_object_patch(self, name, obj):
@@ -2551,6 +2563,36 @@ def test_minimax_h3_ref_token_pruner_end_to_end(tmp_path, monkeypatch, caplog):
     blk_copy = dict(refs[0])
     assert patcher_helpers._slice_ref_prune_mask_for_window(blk_copy, win) is True
     assert tuple(blk_copy["uc_ref_prune"]["keep"].shape) == (5, 2, 2)
+
+    # 6. Pooled reference latent retargeting preserves unpooled vlm_keep and matches pruned ref_img segment
+    pooled_ref_lat = torch.randn(1, 24, 3, 2, 2)
+    pooled_masks = retarget_h3_prune_masks_for_latent(vid_masks, pooled_ref_lat, mode="fixed_rate", drop_rate=0.50)
+    assert tuple(pooled_masks.keep.shape) == (3, 1, 1)
+    assert pooled_masks.vlm_keep is not None and torch.equal(pooled_masks.vlm_keep, vid_masks.vlm_keep)
+    pooled_refs = [{"kind": "video", "latent": pooled_ref_lat, "latent_t": 3, "latent_h": 2, "latent_w": 2, "ref_audio_t": 0, "audio_latent": None, "uc_ref_prune": {"keep": pooled_masks.keep}}]
+    pooled_lay = patcher_helpers.build_pruned_minimax_h3_layout(6, 7, 4, 4, 14, keyframes=None, refs=pooled_refs, text_rows=None, ref_keeps=[pooled_masks.keep])
+    pooled_ref_segs = [(a, b) for a, b, kind in pooled_lay.segments if kind == "ref_img"]
+    assert len(pooled_ref_segs) == 1 and pooled_ref_segs[0][1] - pooled_ref_segs[0][0] == int(pooled_masks.keep.sum().item())
+
+    # 7. VLM-only ("off") mode with zero visual_refs forwards prune metadata via extra_conds
+    assert "extra_conds" in patched_mp.object_patches
+    vlm_only_stats = {"image": (0, 0, 0), "video": (4, 2, 1)}
+    extra_out = patched_mp.object_patches["extra_conds"](
+        refs=[],
+        uc_ref_prune_text_rows=vlm_state["text_rows"],
+        uc_ref_prune_vlm_stats=vlm_only_stats,
+    )
+    vlm_payload = extra_out["minimax_payload"].cond
+    assert torch.equal(vlm_payload["uc_ref_prune_text_rows"], vlm_state["text_rows"])
+    assert vlm_payload["uc_ref_prune_vlm_stats"] == vlm_only_stats
+    caplog.clear()
+    seen.clear()
+    wrapper(_Exec(), [torch.zeros(1, 24, 7, 4, 4), torch.zeros(1, 32, 2, 14)], torch.tensor([500.0]), torch.zeros(1, 6, 8), {}, minimax_payload=vlm_payload)
+    vlm_only_full_lay = minimax_model.PackedLayout(8, 7, 4, 4, 14, keyframes=None, refs=[])
+    assert torch.equal(seen["layout"].position_ids[:6], vlm_only_full_lay.position_ids[:8][vlm_state["text_rows"]])
+    vlm_only_logs = [rec.getMessage() for rec in caplog.records if "[UC MiniMax H3 Prune]" in rec.getMessage()]
+    assert len(vlm_only_logs) == 1
+    assert "Sampler layout (target=VLM, media=video):" in vlm_only_logs[0]
 
 
 def test_minimax_h3_step_interval_lora_contract(tmp_path, monkeypatch, caplog):

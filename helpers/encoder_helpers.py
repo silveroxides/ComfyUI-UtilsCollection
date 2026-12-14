@@ -3837,7 +3837,9 @@ def _minimax_h3_stage0_prepare(item: dict, cache) -> dict:
     img_prune_latent = ref_image_pruning in ("prune_latent", "prune_both")
     img_prune_vlm = ref_image_pruning in ("prune_vlm", "prune_both")
 
-    vid_prune_active = ref_token_pruning != "off" and video_encode_ref and video_frames is not None and resolved_video_latent_mode == "full video"
+    vid_prune_latent = ref_token_pruning != "off" and video_encode_ref and video_frames is not None
+    vid_prune_vlm = ref_token_pruning != "off" and prune_vlm_tokens and video_frames is not None
+    vid_prune_active = vid_prune_latent or vid_prune_vlm
     vid_prune_mask = None
     img_sources = prepared_references if prepared_references else (flat_references if native_reference_mode else [])
     has_latent_img_refs = bool(prepared_references) and native_reference_mode
@@ -3921,11 +3923,16 @@ def _minimax_h3_stage0_prepare(item: dict, cache) -> dict:
         "keyframes": [],
         "references": [],
         "ref_prune_masks_by_id": {},
+        "vid_prune_latent": vid_prune_latent,
+        "ref_token_pruning": ref_token_pruning if vid_prune_active else "off",
+        "prune_drop_rate": prune_drop_rate,
+        "prune_motion_threshold": prune_motion_threshold,
+        "prune_detail_threshold": prune_detail_threshold,
         "vid_prune_mask": vid_prune_mask,
         "img_prune_masks": img_prune_masks,
         "img_vlm_keeps": img_vlm_keeps,
         "fusion_vlm_keeps": fusion_vlm_keeps,
-        "prune_vlm_tokens": (prune_vlm_tokens and vid_prune_active) or (img_prune_vlm and (bool(img_sources) or score_fusion_vlm)),
+        "prune_vlm_tokens": vid_prune_vlm or (img_prune_vlm and (bool(img_sources) or score_fusion_vlm)),
         "first_frame_present": first_frame is not None,
         "last_frame_present": last_frame is not None,
         "video_frames": video_frames,
@@ -4039,8 +4046,17 @@ def _minimax_h3_stage2_vae(item: dict, stage1_res: dict, cache) -> None:
 
     ref_prune_masks_by_id = {}
     vid_prune_mask = stage1_res.get("vid_prune_mask")
-    if vid_prune_mask is not None and video_reference is not None:
-        ref_prune_masks_by_id[id(video_reference)] = vid_prune_mask
+    if stage1_res.get("vid_prune_latent") and vid_prune_mask is not None and video_reference is not None:
+        from .minimax_h3_reference_media_helpers import retarget_h3_prune_masks_for_latent
+
+        ref_prune_masks_by_id[id(video_reference)] = retarget_h3_prune_masks_for_latent(
+            vid_prune_mask,
+            video_reference["latent"],
+            mode=stage1_res["ref_token_pruning"],
+            drop_rate=stage1_res["prune_drop_rate"],
+            motion_threshold=stage1_res["prune_motion_threshold"],
+            detail_threshold=stage1_res["prune_detail_threshold"],
+        )
     for idx, mask_res in enumerate(stage1_res.get("img_prune_masks") or []):
         if mask_res is not None and idx < len(references) and references[idx].get("kind") == "image":
             ref_prune_masks_by_id[id(references[idx])] = mask_res

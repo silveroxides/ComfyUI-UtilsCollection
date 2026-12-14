@@ -2899,7 +2899,7 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                     options=["off", "adaptive", "fixed_rate", "threshold"],
                     default="off",
                     optional=True,
-                    tooltip="Skips still, unchanged, or plain areas of a Full Video reference to save GPU memory and run faster (moving subjects and fine details are kept). Pair with MiniMax H3 Reference Token Pruner on the model. off: keep all (default). adaptive: skip at least the drop rate percent, or more on still video. fixed_rate: skip the exact drop rate percent. threshold: skip still or plain areas automatically.",
+                    tooltip="Skips still, unchanged, or plain areas of a reference video to save GPU memory and run faster (moving subjects and fine details are kept). Works across full video, pooled, and refined video latent modes (pair with MiniMax H3 Reference Token Pruner on the model), and still prunes VLM video tokens when video_latent_mode is off. off: keep all (default). adaptive: skip at least the drop rate percent, or more on still video. fixed_rate: skip the exact drop rate percent. threshold: skip still or plain areas automatically.",
                 ),
                 io.Int.Input(
                     "prune_drop_rate",
@@ -2936,7 +2936,7 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                     default=True,
                     optional=True,
                     advanced=True,
-                    tooltip="Also skips the same still video parts inside the text encoder to encode faster. On (default): faster encoding and matches pruning LoRAs. Off: text encoder reads the full reference video.",
+                    tooltip="Also skips the same still video parts inside the text encoder to encode faster, across full video, pooled, refined, and off video latent modes. On (default): faster encoding and matches pruning LoRAs. Off: text encoder reads the full reference video.",
                 ),
                 io.Combo.Input(
                     "temporal_fusion_mode",

@@ -5211,7 +5211,7 @@ def _build_h3_context_handler(
                 elif len(window.index_list) < window.total_frames:
                     # Core 6905872e3 may have already sliced the video latent while leaving a 3D prune mask unsliced
                     refs_cur = payload_cond.cond.get("refs") or []
-                    if any(isinstance(r.get("uc_ref_prune"), dict) and torch.is_tensor(r["uc_ref_prune"].get("keep")) and r["uc_ref_prune"]["keep"].ndim == 3 and r["uc_ref_prune"]["keep"].shape[0] == window.total_frames for r in refs_cur):
+                    if any(isinstance(r.get("uc_ref_prune"), dict) and torch.is_tensor(r["uc_ref_prune"].get("keep")) and r["uc_ref_prune"]["keep"].ndim == 3 and r["uc_ref_prune"]["keep"].shape[0] == window.total_frames and torch.is_tensor(r.get("latent")) and r["latent"].ndim == 5 and r["latent"].shape[2] == len(window.index_list) for r in refs_cur):
                         updated_refs = []
                         for r in refs_cur:
                             r_copy = dict(r)
@@ -6046,13 +6046,13 @@ class _PrunedPackedLayout:
 def _extract_h3_ref_prune_info(payload: dict[str, Any]) -> tuple[torch.Tensor | None, list[torch.Tensor | None]] | None:
     refs = payload.get("refs") or []
     visual_refs = [r for r in refs if r.get("kind") in ("image", "video", "video_audio")]
-    if not visual_refs:
-        return None
     infos = [r.get("uc_ref_prune") for r in visual_refs]
-    if all(i is None for i in infos):
-        return None
-    text_rows = next((i.get("text_rows") for i in infos if isinstance(i, dict) and i.get("text_rows") is not None), None)
+    text_rows = payload.get("uc_ref_prune_text_rows")
+    if text_rows is None:
+        text_rows = next((i.get("text_rows") for i in infos if isinstance(i, dict) and i.get("text_rows") is not None), None)
     keeps = [None if not isinstance(i, dict) else i.get("keep") for i in infos]
+    if text_rows is None and all(k is None for k in keeps):
+        return None
     return text_rows, keeps
 
 
@@ -6246,6 +6246,8 @@ def _log_h3_sampler_token_pruning(payload: dict[str, Any], text_rows: torch.Tens
     visual_refs = [r for r in (payload.get("refs") or ()) if isinstance(r, dict) and r.get("kind") in ("image", "video", "video_audio")]
     lat_stats: dict[str, list[int]] = {"image": [0, 0, 0], "video": [0, 0, 0]}
     vlm_stats = next((r["uc_ref_prune"].get("vlm_stats") for r in visual_refs if isinstance(r.get("uc_ref_prune"), dict) and isinstance(r["uc_ref_prune"].get("vlm_stats"), dict)), None)
+    if not isinstance(vlm_stats, dict) and isinstance(payload.get("uc_ref_prune_vlm_stats"), dict):
+        vlm_stats = payload.get("uc_ref_prune_vlm_stats")
     for ref_blk, k in zip(visual_refs, keeps):
         bucket = "image" if ref_blk.get("kind") == "image" else "video"
         if torch.is_tensor(k):
@@ -6351,6 +6353,30 @@ def _install_minimax_h3_ref_cond_rows_patch(patched: Any, diffusion_model: Any) 
     patched.add_object_patch("diffusion_model._cond_video_rows", types.MethodType(_narrowed_cond_video_rows, diffusion_model))
 
 
+def _install_minimax_h3_ref_extra_conds_patch(patched: Any) -> None:
+    """Install a reversible native ModelPatcher object patch forwarding VLM text-row prune metadata into minimax_payload."""
+    orig = patched.get_model_object("extra_conds") if hasattr(patched, "get_model_object") else getattr(getattr(patched, "model", None), "extra_conds", None)
+    if orig is None or getattr(orig, "_uc_ref_prune_wrapped", False):
+        return
+
+    def _wrapped_extra_conds(self_model, **kwargs):
+        out = orig(**kwargs)
+        text_rows = kwargs.get("uc_ref_prune_text_rows")
+        if text_rows is not None and isinstance(out, dict):
+            payload_cond = out.get("minimax_payload")
+            if payload_cond is not None and isinstance(getattr(payload_cond, "cond", None), dict) and hasattr(payload_cond, "_copy_with"):
+                patched_payload = dict(payload_cond.cond)
+                patched_payload["uc_ref_prune_text_rows"] = text_rows
+                vlm_stats = kwargs.get("uc_ref_prune_vlm_stats")
+                if vlm_stats is not None:
+                    patched_payload["uc_ref_prune_vlm_stats"] = vlm_stats
+                out["minimax_payload"] = payload_cond._copy_with(patched_payload)
+        return out
+
+    _wrapped_extra_conds._uc_ref_prune_wrapped = True
+    patched.add_object_patch("extra_conds", types.MethodType(_wrapped_extra_conds, patched.model))
+
+
 def patch_minimax_h3_ref_token_pruner(model: Any, enabled: bool = True) -> Any:
     """Patch a MiniMax H3 model to drop pruned reference tokens during denoising."""
     if not enabled:
@@ -6362,6 +6388,7 @@ def patch_minimax_h3_ref_token_pruner(model: Any, enabled: bool = True) -> Any:
         raise ValueError(f"MiniMax H3 Reference Token Pruner requires a MiniMax H3 diffusion model; received {type(diffusion_model).__name__}.")
 
     _install_minimax_h3_ref_cond_rows_patch(patched, diffusion_model)
+    _install_minimax_h3_ref_extra_conds_patch(patched)
     wrapper = _MiniMaxH3RefPruneWrapper()
     if hasattr(patched, "remove_wrappers_with_key"):
         patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_REF_PRUNE_WRAPPER_KEY)
