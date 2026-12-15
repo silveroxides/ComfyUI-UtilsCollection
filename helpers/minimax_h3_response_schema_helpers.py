@@ -960,7 +960,7 @@ def build_minimax_h3_response_schema(
         },
         "delivery_before": {
             "type": "string",
-            "description": "Optional vocal delivery or voiceover phrase placed BEFORE '<d>' (e.g. 'whispers softly', 'sings softly', 'says in an off-screen voiceover'). Never put delivery notes inside spoken_content."
+            "description": "Optional genuine vocal or acoustic delivery cue placed BEFORE '<d>' (only concrete cues like 'whispers softly', 'sings softly', 'off-screen voiceover', 'shouts'). Never emit generic emotion or speech-tag filler ('says with ...', 'asks in ...', 'in a ... voice') or put delivery notes inside spoken_content."
         },
         "language": {
             "type": "string",
@@ -968,7 +968,7 @@ def build_minimax_h3_response_schema(
         },
         "spoken_content": {
             "type": "string",
-            "description": "Exact verbatim intelligible human-language spoken words or character-sung lyrics only (never put animal vocalizations or phonetic animal onomatopoeia like 'chirp', 'meow', 'squeak', 'bark', 'purr', or 'roar', music descriptions, non-verbal sounds, or silence placeholders here). Total syllable count in this interval MUST fit `(end - prev_end) * SPS` (`4.0-4.5` SPS default baseline including pauses, `<= 5.5` SPS unless high-arousal or rapid delivery is explicitly required. Never cram 8+ syllables into 1 second)."
+            "description": "Exact verbatim intelligible human-language spoken words or character-sung lyrics only (never put animal vocalizations or phonetic animal onomatopoeia like 'chirp', 'meow', 'squeak', 'bark', 'purr', or 'roar', music descriptions, non-verbal sounds, or silence placeholders here). Keep each spoken line concise enough to fit naturally inside its own segment duration without spilling into adjacent segments, and only emit speech in segments where that speaker actually speaks."
         },
         "post_dialogue_note": {
             "type": "string",
@@ -1012,7 +1012,7 @@ def build_minimax_h3_response_schema(
         "visual": visual_schema,
         "speech_lines": {
             "type": "array",
-            "description": "Optional intelligible human-language spoken dialogue or character-sung verbatim lyric lines in this interval (never put animal sounds or animal onomatopoeia like 'chirp', 'meow', 'squeak', or 'bark' here. Route all non-speaking animal vocalizations to sounds). Total syllable count in this interval MUST fit `(end - prev_end) * SPS` (`4.0-4.5` SPS default baseline including pauses, `<= 5.5` SPS unless high-arousal or rapid delivery is explicitly required. Never cram 8+ syllables into 1 second). Keep a short line intact in one segment. When speech spans multiple segments, put only the words spoken in this interval without artificial '...' ellipses and never repeat lines across segments. Omit or leave empty when silent.",
+            "description": "Optional intelligible human-language spoken dialogue or character-sung verbatim lyric lines in this interval (never put animal sounds or animal onomatopoeia like 'chirp', 'meow', 'squeak', or 'bark' here. Route all non-speaking animal vocalizations to sounds). Keep each spoken line concise enough to fit naturally inside its own segment duration without spilling into adjacent segments, and only emit speech in segments where that speaker actually speaks. Never repeat lines across segments or use artificial '...' ellipses. Omit or leave empty when silent.",
             "items": {
                 "type": "object",
                 "properties": speech_item_props,
@@ -1187,7 +1187,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     if seg_count_note:
         top_header_lines.append(seg_count_note)
     animal_routing_note = " Natural animal vocalizations and phonetic animal onomatopoeia ('chirp', 'meow', 'squeak', 'bark', 'purr', 'roar') are never dialogue. Route them strictly to `timeline[*].sounds` or `audio_channels.overall_soundscape`, never `speech_lines` (unless an anthropomorphic character speaks actual human-language words)."
-    dialogue_pacing_note = " Pace every `timeline[*].speech_lines` entry strictly to its segment duration `(end_seconds - start_seconds)` under `## Dialogue Pacing Constraints` (default baseline `4.0-4.5` syllables per second [SPS] including pauses, never exceeding `5.5` SPS unless high-arousal or rapid speech such as explosive anger, panic, heated debate, or commentary is explicitly required. Never cram 8+ syllables or a full multi-clause sentence into a 1.0s segment; split across adjacent segments or trim wording to fit `duration_seconds * SPS`)."
+    dialogue_pacing_note = " Keep each `timeline[*].speech_lines` entry concise enough to fit naturally inside its own segment duration `(end_seconds - start_seconds)` without spilling into adjacent segments, and only emit speech in segments where that speaker actually speaks."
     speaker_order_note = " Number speaker IDs `(S1)`, `(S2)`, ... strictly in chronological order of first vocal event across `timeline[*].speech_lines`, completely independent of `<Subject N>` visual numbering (never copy `N` into `Sx` arbitrarily. If `<Subject 2>` speaks first, use `'<Subject 2> (S1)'` and later `'<Subject 1> (S2)'`; silent subjects receive no `(Sx)`)."
     top_header_lines.append("Do NOT output raw plain-text section headers (`subject_definitions:`, `summary:`, `retention_analysis:`, `detailed_description:`, `integrated_multimodal_description:`, `Timeline:`, `[VISUAL]:`, `[SPEECH]:`, `[SOUNDS]:`, `[MUSIC]:`) or markdown code fences outside JSON; the downstream compiler renders those exact MiniMax H3 tags deterministically from the JSON fields. Whenever the preset, `system_query`, `user_query`, or user prompt calls for `[SOUNDS]` or `[MUSIC]` in the timeline, populate `timeline[*].sounds` or `timeline[*].music` on the active segments so those tags render; populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (never emit unrequested dialogue merely because the preset or `system_query` defines `[SPEECH]` formatting rules, and omit `speech_lines` completely when silent)." + animal_routing_note + dialogue_pacing_note + speaker_order_note)
     top_header = "\n".join(top_header_lines)
@@ -1600,6 +1600,17 @@ def _salvage_animal_sound_speech_entry(raw_speech: dict[str, Any], valid_subject
     return (sound_token, f"{subj_tag} produces a {sound_token} sound." if subj_tag else f"Distinct {sound_token} animal vocalization.")
 
 
+_H3_GENERIC_DELIVERY_FILLER_RE = re.compile(r"(?:(?:says|asks|replies|speaks|murmurs|mumbles)\s+(?:with|in)\b.*|in\s+(?:a|an)\s+\w+\s+voice\b.*)", re.IGNORECASE)
+
+
+def _strip_generic_delivery_filler(delivery: str) -> str:
+    """Drop generic speech-tag filler while preserving genuine vocal/acoustic cues."""
+    text = str(delivery or "").strip()
+    if not text:
+        return ""
+    return _H3_GENERIC_DELIVERY_FILLER_RE.sub("", text).strip(" ,;:-")
+
+
 def _normalize_h3_speech_entry(raw_speech: dict[str, Any], default_lang: str) -> dict[str, Any] | None:
     spoken_raw = str(raw_speech.get("spoken_content") or "").strip()
     spoken_raw = _H3_LEADING_CHANNEL_RE.sub("", spoken_raw).strip()
@@ -1617,7 +1628,7 @@ def _normalize_h3_speech_entry(raw_speech: dict[str, Any], default_lang: str) ->
         return None
 
     alias = _H3_LEADING_CHANNEL_RE.sub("", str(raw_speech.get("speaker_alias") or "S1").strip()).strip()
-    delivery_before = str(raw_speech.get("delivery_before") or raw_speech.get("delivery_cue") or "").strip()
+    delivery_before = _strip_generic_delivery_filler(raw_speech.get("delivery_before") or raw_speech.get("delivery_cue") or "")
     post_note = str(raw_speech.get("post_dialogue_note") or "").strip()
 
     audio_match = _H3_AUDIO_TAG_RE.search(alias)

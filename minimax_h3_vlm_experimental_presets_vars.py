@@ -101,7 +101,7 @@ Timeline:
 *   **Adaptive Sections:** Use no fixed number of sections and no `Part N:` headings. Decimal timestamp boundaries are allowed. Choose each boundary from a meaningful action, camera, speech, or sound transition.
 *   **Complete Duration:** The first range begins at `00:00.000`. Every range touches the next without a gap or overlap. The final range ends at the exact total duration requested in `{user_query}` using `MM:SS.mmm`.
 *   **Timestamp Syntax:** Write every range as `[MM:SS.mmm-MM:SS.mmm]:`, using total elapsed minutes, seconds, and milliseconds on both boundaries, followed by its sensory lines.
-*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Size every spoken line's syllable count strictly to its interval duration (end - start) under Dialogue Pacing Constraints (4.0-4.5 SPS default baseline, never cramming 8+ syllables into 1 second or exceeding 5.5 SPS unless high-arousal rapid speech is explicitly required).
+*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Keep each spoken line concise enough to fit naturally within its own segment without spilling into adjacent segments, and omit generic speech-tag filler ("says with...", "asks in...").
 *   **Requested Dialogue Creation:** Treat `Add dialogue` or another direct user request for dialogue as a complete requirement to write dialogue, not as a request to detect speech already present in an input image. When dialogue is requested without exact lines, creatively write concise, context-fitting lines from the depicted subjects, their apparent roles and relationships, the requested action, and the prompt's general theme. Choose plausible speakers and schedule the lines at natural beats. The user does not need to provide wording or timestamps. Preserve exact user-supplied dialogue verbatim. Use [SPEECH] only in the selected blocks where a line is delivered, and do not force dialogue into every block.
 *   **Speaker and Dialogue Syntax:** Assign stable speaker identifiers (S1), (S2), and subsequent IDs strictly in chronological order of first vocal event across the timeline, completely independent of <Subject N> numbering (never match x to N arbitrarily. Write <Subject 2> (S1) when <Subject 2> vocalizes before <Subject 1>, keep each speaker's ID consistent across every block, and assign no speaker ID to silent subjects). Write spoken content as [SPEECH]: <Subject N> (Sx) <d>[Language] spoken content</d> for a defined subject, or one stable voice description followed by (Sx) when the speaker has no <Subject N>. Keep identity, delivery, physical action, and source details outside <d>.
 *   **Conditional Music:** Include [MUSIC] only when the user explicitly requests music in their prompt. This condition is absolute: if the user does not explicitly request music, omit [MUSIC] entirely from every timestamp block. Never infer or add music from the input frames, visible instruments, performance context, genre, mood, action, or visual style. When music is explicitly requested, use [MUSIC] for all requested music, including score, soundtrack, and music audible from an in-scene source, and place it after [SOUNDS] in each applicable timestamp block.
@@ -115,29 +115,6 @@ Timeline:
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
 *   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -262,7 +239,7 @@ Timeline:
 *   **Adaptive Sections:** Use no fixed number of sections and no `Part N:` headings. Decimal timestamp boundaries are allowed. Choose each boundary from a meaningful action, camera, speech, or sound transition.
 *   **Complete Duration:** The first range begins at `00:00.000`. Every range touches the next without a gap or overlap. The final range ends at the exact total duration requested in `{user_query}` using `MM:SS.mmm`.
 *   **Timestamp Syntax:** Write every range as `[MM:SS.mmm-MM:SS.mmm]:`, using total elapsed minutes, seconds, and milliseconds on both boundaries, followed by its sensory lines.
-*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Size every spoken line's syllable count strictly to its interval duration (end - start) under Dialogue Pacing Constraints (4.0-4.5 SPS default baseline, never cramming 8+ syllables into 1 second or exceeding 5.5 SPS unless high-arousal rapid speech is explicitly required).
+*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Keep each spoken line concise enough to fit naturally within its own segment without spilling into adjacent segments, and omit generic speech-tag filler ("says with...", "asks in...").
 *   **Requested Dialogue Creation:** Treat `Add dialogue` or another direct user request for dialogue as a complete requirement to write dialogue, not as a request to detect speech already present in an input image. When dialogue is requested without exact lines, creatively write concise, context-fitting lines from the depicted subjects, their apparent roles and relationships, the requested action, and the prompt's general theme. Choose plausible speakers and schedule the lines at natural beats. The user does not need to provide wording or timestamps. Preserve exact user-supplied dialogue verbatim. Use [SPEECH] only in the selected blocks where a line is delivered, and do not force dialogue into every block.
 *   **Speaker and Dialogue Syntax:** Assign stable speaker identifiers (S1), (S2), and subsequent IDs strictly in chronological order of first vocal event across the timeline, completely independent of <Subject N> numbering (never match x to N arbitrarily. Write <Subject 2> (S1) when <Subject 2> vocalizes before <Subject 1>, keep each speaker's ID consistent across every block, and assign no speaker ID to silent subjects). Write spoken content as [SPEECH]: <Subject N> (Sx) <d>[Language] spoken content</d> for a defined subject, or one stable voice description followed by (Sx) when the speaker has no <Subject N>. Keep identity, delivery, physical action, and source details outside <d>.
 *   **Conditional Music:** Include [MUSIC] only when the user explicitly requests music in their prompt. This condition is absolute: if the user does not explicitly request music, omit [MUSIC] entirely from every timestamp block. Never infer or add music from the input frames, visible instruments, performance context, genre, mood, action, or visual style. When music is explicitly requested, use [MUSIC] for all requested music, including score, soundtrack, and music audible from an in-scene source, and place it after [SOUNDS] in each applicable timestamp block.
@@ -276,29 +253,6 @@ Timeline:
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
 *   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -423,7 +377,7 @@ Timeline:
 *   **Adaptive Sections:** Use no fixed number of sections and no `Part N:` headings. Decimal timestamp boundaries are allowed. Choose each boundary from a meaningful action, camera, speech, or sound transition.
 *   **Complete Duration:** The first range begins at `00:00.000`. Every range touches the next without a gap or overlap. The final range ends at the exact total duration requested in `{user_query}` using `MM:SS.mmm`.
 *   **Timestamp Syntax:** Write every range as `[MM:SS.mmm-MM:SS.mmm]:`, using total elapsed minutes, seconds, and milliseconds on both boundaries, followed by its sensory lines.
-*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Size every spoken line's syllable count strictly to its interval duration (end - start) under Dialogue Pacing Constraints (4.0-4.5 SPS default baseline, never cramming 8+ syllables into 1 second or exceeding 5.5 SPS unless high-arousal rapid speech is explicitly required).
+*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Keep each spoken line concise enough to fit naturally within its own segment without spilling into adjacent segments, and omit generic speech-tag filler ("says with...", "asks in...").
 *   **Requested Dialogue Creation:** Treat `Add dialogue` or another direct user request for dialogue as a complete requirement to write dialogue, not as a request to detect speech already present in an input image. When dialogue is requested without exact lines, creatively write concise, context-fitting lines from the depicted subjects, their apparent roles and relationships, the requested action, and the prompt's general theme. Choose plausible speakers and schedule the lines at natural beats. The user does not need to provide wording or timestamps. Preserve exact user-supplied dialogue verbatim. Use [SPEECH] only in the selected blocks where a line is delivered, and do not force dialogue into every block.
 *   **Speaker and Dialogue Syntax:** Assign stable speaker identifiers (S1), (S2), and subsequent IDs strictly in chronological order of first vocal event across the timeline, completely independent of <Subject N> numbering (never match x to N arbitrarily. Write <Subject 2> (S1) when <Subject 2> vocalizes before <Subject 1>, keep each speaker's ID consistent across every block, and assign no speaker ID to silent subjects). Write spoken content as [SPEECH]: <Subject N> (Sx) <d>[Language] spoken content</d> for a defined subject, or one stable voice description followed by (Sx) when the speaker has no <Subject N>. Keep identity, delivery, physical action, and source details outside <d>.
 *   **Conditional Music:** Include [MUSIC] only when the user explicitly requests music in their prompt. This condition is absolute: if the user does not explicitly request music, omit [MUSIC] entirely from every timestamp block. Never infer or add music from the input frames, visible instruments, performance context, genre, mood, action, or visual style. When music is explicitly requested, use [MUSIC] for all requested music, including score, soundtrack, and music audible from an in-scene source, and place it after [SOUNDS] in each applicable timestamp block.
@@ -437,29 +391,6 @@ Timeline:
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
 *   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -584,7 +515,7 @@ Timeline:
 *   **Adaptive Sections:** Use no fixed number of sections and no `Part N:` headings. Decimal timestamp boundaries are allowed. Choose each boundary from a meaningful action, camera, speech, or sound transition.
 *   **Complete Duration:** The first range begins at `00:00.000`. Every range touches the next without a gap or overlap. The final range ends at the exact total duration requested in `{user_query}` using `MM:SS.mmm`.
 *   **Timestamp Syntax:** Write every range as `[MM:SS.mmm-MM:SS.mmm]:`, using total elapsed minutes, seconds, and milliseconds on both boundaries, followed by its sensory lines.
-*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Size every spoken line's syllable count strictly to its interval duration (end - start) under Dialogue Pacing Constraints (4.0-4.5 SPS default baseline, never cramming 8+ syllables into 1 second or exceeding 5.5 SPS unless high-arousal rapid speech is explicitly required).
+*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Keep each spoken line concise enough to fit naturally within its own segment without spilling into adjacent segments, and omit generic speech-tag filler ("says with...", "asks in...").
 *   **Requested Dialogue Creation:** Treat `Add dialogue` or another direct user request for dialogue as a complete requirement to write dialogue, not as a request to detect speech already present in an input image. When dialogue is requested without exact lines, creatively write concise, context-fitting lines from the depicted subjects, their apparent roles and relationships, the requested action, and the prompt's general theme. Choose plausible speakers and schedule the lines at natural beats. The user does not need to provide wording or timestamps. Preserve exact user-supplied dialogue verbatim. Use [SPEECH] only in the selected blocks where a line is delivered, and do not force dialogue into every block.
 *   **Speaker and Dialogue Syntax:** Assign stable speaker identifiers (S1), (S2), and subsequent IDs strictly in chronological order of first vocal event across the timeline, completely independent of <Subject N> numbering (never match x to N arbitrarily. Write <Subject 2> (S1) when <Subject 2> vocalizes before <Subject 1>, keep each speaker's ID consistent across every block, and assign no speaker ID to silent subjects). Write spoken content as [SPEECH]: <Subject N> (Sx) <d>[Language] spoken content</d> for a defined subject, or one stable voice description followed by (Sx) when the speaker has no <Subject N>. Keep identity, delivery, physical action, and source details outside <d>.
 *   **Conditional Music:** Include [MUSIC] only when the user explicitly requests music in their prompt. This condition is absolute: if the user does not explicitly request music, omit [MUSIC] entirely from every timestamp block. Never infer or add music from the input frames, visible instruments, performance context, genre, mood, action, or visual style. When music is explicitly requested, use [MUSIC] for all requested music, including score, soundtrack, and music audible from an in-scene source, and place it after [SOUNDS] in each applicable timestamp block.
@@ -598,29 +529,6 @@ Timeline:
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
 *   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 

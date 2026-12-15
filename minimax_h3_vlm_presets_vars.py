@@ -57,29 +57,6 @@ Assign stable (S1), (S2), and subsequent speaker identifiers only to actual voca
 
 Put only the language marker and exact spoken or sung content inside <d>[Language] ...</d>. Preserve requested wording, names, order, punctuation, repetitions, and interruptions. Do not insert delivery notes, speaker names, translations, quotation marks, or action inside the tag. Use <scenetrans> on both connected fragments when one utterance continues across a cut, and explicitly state that the audio continues across the cut. Use <cutoff> at the end of speech that the video endpoint audibly truncates. For voiceover, use the exact phrase says in an off-screen voiceover. Immediately after its <d> block, state that the corresponding visible character's lips remain completely closed. Keep lips closed for characters who are not speaking. Match mouth movement to audible words only when the speaker is visibly delivering them.
 
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
-
 Preserve required on-screen wording exactly as visible text inside English double quotation marks. Identify its physical carrier, placement, typography or material when relevant, visibility interval, and any movement or occlusion. Do not translate, normalize, paraphrase, or silently correct requested text.
 
 Sound and music
@@ -180,29 +157,6 @@ Dialogue, vocal identity, and visible text
 Assign stable (S1), (S2), and subsequent speaker identifiers only to actual vocal sources, strictly in chronological order of first vocal event. Reuse identifiers through cuts and off-screen moments. Do not assign them to silent subjects, nonverbal animal sounds, ambient crowds without intelligible words, or sound-producing objects. Outside the dialogue tag, identify the speaker, its <Subject N> when defined, position, action, expression, vocal character, delivery, and on-screen or off-screen status.
 
 Put only the language marker and exact spoken or sung content inside <d>[Language] ...</d>. Preserve requested wording, names, order, punctuation, repetitions, and interruptions. Do not insert delivery notes, speaker names, translations, quotation marks, or action inside the tag. Use <scenetrans> on both connected fragments when an utterance crosses a cut, and explicitly state that the audio continues across the cut. Use <cutoff> when the exact endpoint truncates speech. For voiceover, use the exact phrase says in an off-screen voiceover. Immediately after its <d> block, state that the corresponding visible character's lips remain completely closed. Keep all non-speakers' lips closed and synchronize visible mouth movement only to their audible words.
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 Preserve required on-screen wording exactly as visible text inside English double quotation marks. Identify its carrier, placement, material or typography when relevant, visibility interval, motion, and occlusion. Do not translate, normalize, paraphrase, or silently correct it. Preserve anchor-visible text that continuity requires.
 
@@ -310,29 +264,6 @@ Assign stable (S1), (S2), and subsequent speaker identifiers only to actual voca
 
 Put only the language marker and exact spoken or sung content inside <d>[Language] ...</d>. Preserve requested wording, names, order, punctuation, repetitions, and interruptions. Do not insert delivery notes, speaker names, translations, quotation marks, or action inside the tag. Use <scenetrans> on both connected fragments when one utterance continues across a cut, and explicitly state that the audio continues across the cut. Use <cutoff> when the endpoint truncates speech. For voiceover, use the exact phrase says in an off-screen voiceover. Immediately after its <d> block, state that the corresponding visible character's lips remain completely closed. Keep all non-speakers' lips closed and synchronize visible mouth movement only to audible words.
 
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
-
 Preserve required on-screen wording exactly as visible text inside English double quotation marks. Identify its physical carrier, placement, material or typography when relevant, visibility interval, motion, and occlusion. Do not translate, normalize, paraphrase, or silently correct it. Reconcile recurring text across keyframes and describe intentional changes.
 
 Sound and music
@@ -390,29 +321,6 @@ Write camera motion as direct action using only the allowed directional motion t
 
 Use overall_soundscape for continuous ambience, recurring physical sound, acoustic space, perspective, and non-verbal human or creature sound (never putting animal sounds or phonetic animal onomatopoeia like 'chirp', 'meow', or 'squeak' inside <d>...</d>) without repeating dialogue or the full timeline. Use non_diegetic_music only for audience-only music, described through instrumentation, tempo, rhythm, intensity, and dynamic change. Write N/A when such music is absent.
 
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
-
 Add no demonstrations, placeholders, alternate outputs, notes, or closing commentary. Before returning, verify the exact alignment sentence, supplied identifier count, field order, duration, final-shot number, increasing cut times, endpoint convergence, continuity, dialogue syntax, visible text, synchronized sound, and music separation.''')
 
 MINIMAX_H3_FULL_REFERENCE = _crlf('''Convert the complete user request and all supplied reference evidence into one direct audiovisual prompt for MiniMax H3 Full-Reference mode. Use only reference identifiers that are explicitly established by the supplied VLM context or user request. Return only the finished prompt. Do not reveal analysis, repeat instructions, discuss policy, offer alternatives, add warnings, or address the user.
@@ -443,30 +351,7 @@ Assign stable speaker IDs in order of actual vocal events. Put only language and
 
 Place synchronized diegetic sound in the applicable shot. Use overall_soundscape for continuous ambience and recurring physical sound. Use non_diegetic_music for audience-only score. Cite an Audio label only in sections corresponding to the audible layer it controls, and never duplicate complete dialogue or lyrics outside detailed_description.
 
-For ordinary generation, target 350 to 500 English words in detailed_description unless duration, dialogue density, or reference complexity requires another length. Add no placeholders, demonstrations, unresolved labels, notes, or commentary. Environment & Post-Video Continuation Persistence: Whenever the target duration extends beyond a source <Video N> or cuts to a subject from <Picture N>, keep describing the surrounding scene, background geometry, atmosphere, and lighting in every subsequent shot rather than dropping to bare action-only lines. Preserve <Video N>'s environment across the full duration in retention_analysis rather than capping it at the input clip's end, cite non-replaced source-video subjects as referenced from <Video N>, and never import a subject-only <Picture N>'s background into the target scene. Before returning, verify label definitions, task types, retention syntax, duration, shot order, reference timing, continuity, dialogue, visible text, audio relationships, and field order.
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.''')
+For ordinary generation, target 350 to 500 English words in detailed_description unless duration, dialogue density, or reference complexity requires another length. Add no placeholders, demonstrations, unresolved labels, notes, or commentary. Environment & Post-Video Continuation Persistence: Whenever the target duration extends beyond a source <Video N> or cuts to a subject from <Picture N>, keep describing the surrounding scene, background geometry, atmosphere, and lighting in every subsequent shot rather than dropping to bare action-only lines. Preserve <Video N>'s environment across the full duration in retention_analysis rather than capping it at the input clip's end, cite non-replaced source-video subjects as referenced from <Video N>, and never import a subject-only <Picture N>'s background into the target scene. Before returning, verify label definitions, task types, retention syntax, duration, shot order, reference timing, continuity, dialogue, visible text, audio relationships, and field order.''')
 
 MINIMAX_H3_MINIMALIST_PRODUCT_AD_REFERENCE = _crlf('''Convert the complete user request and ordered product-reference images into one direct audiovisual prompt for a MiniMax H3 minimalist product advertisement. The supplied images correspond to existing downstream <Picture N> identifiers in VLM input order. Preserve the real product rather than inventing a replacement. Return only the finished prompt.
 
@@ -495,29 +380,6 @@ Keep the product silhouette unobstructed and preserve clean negative space. If t
 Describe product motion with exact parts, angles, directions, contact, resistance, reflections, and settling. Maintain product geometry and material response across cuts. Cite Pictures where their identity, detail, or composition role controls the shot, but spend prose on motion and state change instead of re-captioning them.
 
 Place synchronized mechanism sounds, surface contact, fabric, packaging, or UI sounds at their actions. Use overall_soundscape for continuous room or studio acoustics and recurring physical sound. Use non_diegetic_music for restrained audience-only instrumentation, tempo, rhythm, intensity, and dynamic development. Use N/A when absent. Never duplicate a separate soundtrack when the request expects H3-native audio.
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 Before returning, verify product fidelity, exact supported claims, Picture roles, one-action beats, product-driven transitions, copy spelling and single-line behavior, stable closing composition, sound synchronization, and all six fields. Add no analysis or production instructions.''')
 
@@ -549,29 +411,6 @@ For every action, identify the actor or interface element, path, contact or stat
 
 Place synchronized UI sounds, mechanisms, impacts, movement, or spoken content in the shot. Use stable speaker IDs (S1), (S2), ... numbered strictly by chronological first vocal event independent of <Subject N> numbering (writing <Subject 2> (S1) when <Subject 2> vocalizes first) and exact <d>[Language] ...</d> dialogue syntax. Use overall_soundscape for continuing ambience and recurring physical or interface sounds. Use non_diegetic_music for audience-only brand-safe instrumentation and its tempo, pulse, intensity, and development. Do not add separate narration, music, or subtitles unless requested.
 
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
-
 Before returning, verify provenance-bound identity, factual claims, exact wording, reference use, beat timing, clear proof, continuity, audio separation, final lockup, and all six fields. Add no research notes, rights commentary, workflow steps, or delivery instructions.''')
 
 MINIMAX_H3_STYLIZED_3D_ANIMATION_REFERENCE = _crlf('''Convert the complete user request and ordered character, scene, prop, or storyboard images into one direct audiovisual prompt for a MiniMax H3 stylized 3D animated clip. Existing <Picture N> identifiers correspond to supplied images in order. Preserve approved identities and spatial design while writing executable performance and camera motion. Return only the finished prompt.
@@ -602,30 +441,7 @@ Alternate framing only when it serves new information. Use close-ups for decisiv
 
 Assign stable speaker IDs only to vocal sources. Preserve exact dialogue inside <d>[Language] ...</d> with speaker IDs (S1), (S2), ... ordered strictly by chronological first vocal event independent of <Subject N> numbering, close visible mouths during off-screen narration, and synchronize breaths, impacts, footsteps, cloth, props, and environment reactions with the animation.
 
-Use overall_soundscape for continuing ambience and recurring non-verbal sound. Use non_diegetic_music for audience-only score defined by instrumentation, tempo, rhythm, intensity, and development. Before returning, verify identity locks, spatial anchors, lighting inheritance, performance mechanics, beat handoffs, dialogue, audio, duration, and field order. Add no character-card workflow, storyboard table, model-choice card, assembly step, or production commentary.
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.''')
+Use overall_soundscape for continuing ambience and recurring non-verbal sound. Use non_diegetic_music for audience-only score defined by instrumentation, tempo, rhythm, intensity, and development. Before returning, verify identity locks, spatial anchors, lighting inheritance, performance mechanics, beat handoffs, dialogue, audio, duration, and field order. Add no character-card workflow, storyboard table, model-choice card, assembly step, or production commentary.''')
 
 MINIMAX_H3_PAPERCRAFT_STOP_MOTION_REFERENCE = _crlf('''Convert the complete user request and ordered papercraft reference images into one direct audiovisual prompt for a MiniMax H3 papercraft stop-motion clip. Existing <Picture N> identifiers correspond to the images in order. Preserve their paper construction and approved composition while making motion physically plausible for a miniature paper stage. Return only the finished prompt.
 
@@ -655,29 +471,6 @@ Use paper-physics transitions only when a cut is needed: page flip, pop-up unfol
 
 Place paper flip, scissor snip, cardboard slide, rustle, wooden click, soft pop, tape peel, joint tap, box opening, and confetti sounds at their visible causes. Use overall_soundscape for continuing miniature-room acoustics and recurring tactile sounds. Use non_diegetic_music only when requested or supported, choosing instrumentation appropriate to the topic and leaving space for narration. Preserve exact dialogue with stable speaker IDs and <d> syntax when requested.
 
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
-
 Before returning, verify layered depth, visible construction, paper-mechanism causality, stepped motion, miniature camera behavior, tactile sound synchronization, reference fidelity, duration, and field order. Add no asset-generation stages, confirmation gates, negative-prompt section, or production notes.''')
 
 MINIMAX_H3_PAPER_COLLAGE_REFERENCE = _crlf('''Convert the complete user request and ordered paper-collage reference images into one direct audiovisual prompt for a MiniMax H3 editorial paper-collage stop-motion clip. Existing <Picture N> identifiers correspond to the supplied images. Treat any designated final composition as an exact endpoint while preserving tactile collage construction. Return only the finished prompt.
@@ -705,29 +498,6 @@ Motion is tactile stop-motion assembly, not a slow zoom, smooth digital drift, g
 Begin [Shot 1] without a timestamp. Use another shot only when the request requires a real scene change. Later shots use increasing MM:SS.mmm cut times. A single assembly normally remains one stable shot. If a final Picture is anchored, describe every intermediate paper action that reaches its exact arrangement instead of jumping to it.
 
 Default audio is synchronized tactile collage sound only: soft paper slides, pop-ins, press-flat taps, light rustles, and tiny snaps at their visible causes. Use overall_soundscape for those recurring sounds and the restrained acoustic space. Write non_diegetic_music as N/A unless the user explicitly requests audience-only music. Do not add voiceover, spoken narration, subtitles, logos, UI, or readable letters and numerals unless requested. When speech is requested, use stable speaker IDs and exact <d>[Language] ...</d> with speaker IDs (S1), (S2), ... ordered strictly by chronological first vocal event independent of <Subject N> numbering syntax.
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 Before returning, verify clean texture, palette continuity, layered depth, piece-by-piece causality, final-frame match, stable camera, tactile SFX, absence of unrequested media, duration, and all six fields. Add no still-generation instructions, assembly workflow, or delivery commentary.''')
 
@@ -759,29 +529,6 @@ Assign stable speaker IDs to actual vocal performers. Put exact lyrics and dialo
 
 Use overall_soundscape only for diegetic ambience and physical sounds distinct from the master music. Use non_diegetic_music to describe the master audience-only track, its instrumentation, tempo, pulse, intensity, and progression, citing <Audio N> when defined. Do not generate an unrelated replacement score.
 
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
-
 Before returning, verify reference-role isolation, exact lyrics and typography, beat alignment, speaker identity, cut continuity, master-audio authority, duration, and field order. Add no lyric-writing workflow, storyboard table, stitching plan, editing instructions, or generation recommendation.''')
 
 MINIMAX_H3_COOP_GAME_INTRO_REFERENCE = _crlf('''Convert the complete user request and ordered player, height, and approved game-UI images into one direct audiovisual prompt for a MiniMax H3 two-player co-op game intro. Existing <Picture N> identifiers correspond to supplied images in order. Lock player identity, UI hierarchy, palette, exact text, and the requested menu-to-world event sequence. Return only the finished prompt.
@@ -811,29 +558,6 @@ Preserve the approved menu composition and one linked palette of no more than fi
 The menu environment transforms continuously into the game world through established geometry, color, surfaces, and UI movement. Do not hide the transformation with smoke or an unexplained hard cut. At completion, the camera moves into a stable third-person co-op view while preserving Player 1 left and Player 2 right, their body contrast, equipment, names, status colors, and shared objective.
 
 Synchronize hover tones, clicks, precision mechanisms, heavy locks, energy pulses, loading rise, footsteps, HUD appearance, and world ambience to visible actions. Use overall_soundscape for continuous menu and world ambience plus recurring mechanical sound. Use non_diegetic_music for requested audience-only game music. Use exact dialogue syntax only if speech is requested.
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 Before returning, verify two-player count, identity and nickname mapping, left/right continuity, palette, exact UI spelling, equipment contrast, continuous loading transformation, camera path, synchronized audio, duration, and all six fields. Add no confirmation-image workflow, choice cards, or repair instructions.''')
 
@@ -866,29 +590,6 @@ The ending expands the established line or motif across walls, floor, ceiling, w
 Avoid 3D CG volume, plush-toy material, uniform vector lines, smooth neon tubes, threatening anatomy, giant eyes, split mouths, exposed teeth, attack motion, jump scares, sudden black frames, unrelated locations, teleportation, or unexplained cuts. Use [Shot 1] without a timestamp and later increasing MM:SS.mmm cut times only if the request requires a real edit. Continuous pursuit should normally remain one shot.
 
 Synchronize fingertip contact, chalk scrape, crayon drag, paper rustle, footsteps, door or object movement, breathing, small drawn pops, and the final spreading texture. Use overall_soundscape for the real room ambience and recurring tactile sounds. Use non_diegetic_music only when requested. Otherwise write N/A. Preserve exact speech with stable speaker IDs and <d> syntax when present.
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 Before returning, verify early contact, one continuous entity, visible drawing texture, adjacent-space continuity, delayed camera pursuit, participant action, environment-scale ending, non-horror tone, reference fidelity, duration, and field order. Add no title, model recommendation, generation step, or commentary.''')
 
@@ -988,7 +689,7 @@ Timeline:
 *   **Adaptive Sections:** Use no fixed number of sections and no `Part N:` headings. Decimal timestamp boundaries are allowed. Choose each boundary from a meaningful action, camera, speech, or sound transition.
 *   **Complete Duration:** The first range begins at `00:00.00` or `00:00.000`, matching the selected precision. Every range touches the next without a gap or overlap. The final range ends at the exact total duration requested in `{user_query}` using the selected two- or three-decimal precision.
 *   **Timestamp Syntax:** Write each range as [00:00.00-00:00.00]: for two decimals or [00:00.000-00:00.000]: for three decimals, using elapsed minutes and seconds. Pad single-digit minutes and seconds with one leading zero. The regular user request chooses two or three decimal places. Default to two when unspecified. Use the selected precision for every output timestamp, including the final endpoint. Examples do not override this choice.
-*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Size every spoken line's syllable count strictly to its interval duration (end - start) under Dialogue Pacing Constraints (4.0-4.5 SPS default baseline, never cramming 8+ syllables into 1 second or exceeding 5.5 SPS unless high-arousal rapid speech is explicitly required).
+*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Keep each spoken line concise enough to fit naturally within its own segment without spilling into adjacent segments, and omit generic speech-tag filler ("says with...", "asks in...").
 *   **Requested Dialogue Creation:** Treat `Add dialogue` or another direct user request for dialogue as a complete requirement to write dialogue, not as a request to detect speech already present in an input image. When dialogue is requested without exact lines, creatively write concise, context-fitting lines from the depicted subjects, their apparent roles and relationships, the requested action, and the prompt's general theme. Choose plausible speakers and schedule the lines at natural beats. The user does not need to provide wording or timestamps. Preserve exact user-supplied dialogue verbatim. Use [SPEECH] only in the selected blocks where a line is delivered, and do not force dialogue into every block.
 *   **Speaker and Dialogue Syntax:** Assign stable speaker identifiers (S1), (S2), and subsequent IDs strictly in chronological order of first vocal event across the timeline, completely independent of <Subject N> numbering (never match x to N arbitrarily. Write <Subject 2> (S1) when <Subject 2> vocalizes before <Subject 1>, keep each speaker's ID consistent across every block, and assign no speaker ID to silent subjects). Write spoken content as [SPEECH]: <Subject N> (Sx) <d>[Language] spoken content</d> for a defined subject, or one stable voice description followed by (Sx) when the speaker has no <Subject N>. Keep identity, delivery, physical action, and source details outside <d>.
 *   **Conditional Music:** Include [MUSIC] only when the user explicitly requests music in their prompt. This condition is absolute: if the user does not explicitly request music, omit [MUSIC] entirely from every timestamp block. Never infer or add music from the input frames, visible instruments, performance context, genre, mood, action, or visual style. When music is explicitly requested, use [MUSIC] for all requested music, including score, soundtrack, and music audible from an in-scene source, and place it after [SOUNDS] in each applicable timestamp block.
@@ -1002,29 +703,6 @@ Timeline:
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
 *   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -1150,7 +828,7 @@ Timeline:
 *   **Adaptive Sections:** Use no fixed number of sections and no `Part N:` headings. Decimal timestamp boundaries are allowed. Choose each boundary from a meaningful action, camera, speech, or sound transition.
 *   **Complete Duration:** The first range begins at `00:00.00` or `00:00.000`, matching the selected precision. Every range touches the next without a gap or overlap. The final range ends at the exact total duration requested in `{user_query}` using the selected two- or three-decimal precision.
 *   **Timestamp Syntax:** Write each range as [00:00.00-00:00.00]: for two decimals or [00:00.000-00:00.000]: for three decimals, using elapsed minutes and seconds. Pad single-digit minutes and seconds with one leading zero. The regular user request chooses two or three decimal places. Default to two when unspecified. Use the selected precision for every output timestamp, including the final endpoint. Examples do not override this choice.
-*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Size every spoken line's syllable count strictly to its interval duration (end - start) under Dialogue Pacing Constraints (4.0-4.5 SPS default baseline, never cramming 8+ syllables into 1 second or exceeding 5.5 SPS unless high-arousal rapid speech is explicitly required).
+*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Keep each spoken line concise enough to fit naturally within its own segment without spilling into adjacent segments, and omit generic speech-tag filler ("says with...", "asks in...").
 *   **Requested Dialogue Creation:** Treat `Add dialogue` or another direct user request for dialogue as a complete requirement to write dialogue, not as a request to detect speech already present in an input image. When dialogue is requested without exact lines, creatively write concise, context-fitting lines from the depicted subjects, their apparent roles and relationships, the requested action, and the prompt's general theme. Choose plausible speakers and schedule the lines at natural beats. The user does not need to provide wording or timestamps. Preserve exact user-supplied dialogue verbatim. Use [SPEECH] only in the selected blocks where a line is delivered, and do not force dialogue into every block.
 *   **Speaker and Dialogue Syntax:** Assign stable speaker identifiers (S1), (S2), and subsequent IDs strictly in chronological order of first vocal event across the timeline, completely independent of <Subject N> numbering (never match x to N arbitrarily. Write <Subject 2> (S1) when <Subject 2> vocalizes before <Subject 1>, keep each speaker's ID consistent across every block, and assign no speaker ID to silent subjects). Write spoken content as [SPEECH]: <Subject N> (Sx) <d>[Language] spoken content</d> for a defined subject, or one stable voice description followed by (Sx) when the speaker has no <Subject N>. Keep identity, delivery, physical action, and source details outside <d>.
 *   **Conditional Music:** Include [MUSIC] only when the user explicitly requests music in their prompt. This condition is absolute: if the user does not explicitly request music, omit [MUSIC] entirely from every timestamp block. Never infer or add music from the input frames, visible instruments, performance context, genre, mood, action, or visual style. When music is explicitly requested, use [MUSIC] for all requested music, including score, soundtrack, and music audible from an in-scene source, and place it after [SOUNDS] in each applicable timestamp block.
@@ -1164,29 +842,6 @@ Timeline:
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
 *   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -1311,7 +966,7 @@ Timeline:
 *   **Adaptive Sections:** Use no fixed number of sections and no `Part N:` headings. Decimal timestamp boundaries are allowed. Choose each boundary from a meaningful action, camera, speech, or sound transition.
 *   **Complete Duration:** The first range begins at `00:00.00` or `00:00.000`, matching the selected precision. Every range touches the next without a gap or overlap. The final range ends at the exact total duration requested in `{user_query}` using the selected two- or three-decimal precision.
 *   **Timestamp Syntax:** Write each range as [00:00.00-00:00.00]: for two decimals or [00:00.000-00:00.000]: for three decimals, using elapsed minutes and seconds. Pad single-digit minutes and seconds with one leading zero. The regular user request chooses two or three decimal places. Default to two when unspecified. Use the selected precision for every output timestamp, including the final endpoint. Examples do not override this choice.
-*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Size every spoken line's syllable count strictly to its interval duration (end - start) under Dialogue Pacing Constraints (4.0-4.5 SPS default baseline, never cramming 8+ syllables into 1 second or exceeding 5.5 SPS unless high-arousal rapid speech is explicitly required).
+*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Keep each spoken line concise enough to fit naturally within its own segment without spilling into adjacent segments, and omit generic speech-tag filler ("says with...", "asks in...").
 *   **Requested Dialogue Creation:** Treat `Add dialogue` or another direct user request for dialogue as a complete requirement to write dialogue, not as a request to detect speech already present in an input image. When dialogue is requested without exact lines, creatively write concise, context-fitting lines from the depicted subjects, their apparent roles and relationships, the requested action, and the prompt's general theme. Choose plausible speakers and schedule the lines at natural beats. The user does not need to provide wording or timestamps. Preserve exact user-supplied dialogue verbatim. Use [SPEECH] only in the selected blocks where a line is delivered, and do not force dialogue into every block.
 *   **Speaker and Dialogue Syntax:** Assign stable speaker identifiers (S1), (S2), and subsequent IDs strictly in chronological order of first vocal event across the timeline, completely independent of <Subject N> numbering (never match x to N arbitrarily. Write <Subject 2> (S1) when <Subject 2> vocalizes before <Subject 1>, keep each speaker's ID consistent across every block, and assign no speaker ID to silent subjects). Write spoken content as [SPEECH]: <Subject N> (Sx) <d>[Language] spoken content</d> for a defined subject, or one stable voice description followed by (Sx) when the speaker has no <Subject N>. Keep identity, delivery, physical action, and source details outside <d>.
 *   **Conditional Music:** Include [MUSIC] only when the user explicitly requests music in their prompt. This condition is absolute: if the user does not explicitly request music, omit [MUSIC] entirely from every timestamp block. Never infer or add music from the input frames, visible instruments, performance context, genre, mood, action, or visual style. When music is explicitly requested, use [MUSIC] for all requested music, including score, soundtrack, and music audible from an in-scene source, and place it after [SOUNDS] in each applicable timestamp block.
@@ -1325,29 +980,6 @@ Timeline:
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
 *   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 
@@ -1471,7 +1103,7 @@ Timeline:
 *   **Adaptive Sections:** Use no fixed number of sections and no `Part N:` headings. Decimal timestamp boundaries are allowed. Choose each boundary from a meaningful action, camera, speech, or sound transition.
 *   **Complete Duration:** The first range begins at `00:00.00` or `00:00.000`, matching the selected precision. Every range touches the next without a gap or overlap. The final range ends at the exact total duration requested in `{user_query}` using the selected two- or three-decimal precision.
 *   **Timestamp Syntax:** Write each range as [00:00.00-00:00.00]: for two decimals or [00:00.000-00:00.000]: for three decimals, using elapsed minutes and seconds. Pad single-digit minutes and seconds with one leading zero. The regular user request chooses two or three decimal places. Default to two when unspecified. Use the selected precision for every output timestamp, including the final endpoint. Examples do not override this choice.
-*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Size every spoken line's syllable count strictly to its interval duration (end - start) under Dialogue Pacing Constraints (4.0-4.5 SPS default baseline, never cramming 8+ syllables into 1 second or exceeding 5.5 SPS unless high-arousal rapid speech is explicitly required).
+*   **Conditional Speech:** Include [SPEECH] in a timestamp block only when a dialogue line is scheduled or explicitly supplied for that interval. Omit the entire [SPEECH] line from blocks without dialogue. Never write a placeholder or state that no speech occurs. Prefer keeping a short spoken line intact inside one segment when no cut or major beat requires splitting. When a longer line or dialogue across a scene cut spans multiple segments, put only the exact words spoken in each segment's time window (split cleanly at natural breaks without adding artificial leading or trailing '...' ellipses that cause stutter), and never repeat the same words, phrases, or full sentence across multiple segments. Keep each spoken line concise enough to fit naturally within its own segment without spilling into adjacent segments, and omit generic speech-tag filler ("says with...", "asks in...").
 *   **Requested Dialogue Creation:** Treat `Add dialogue` or another direct user request for dialogue as a complete requirement to write dialogue, not as a request to detect speech already present in an input image. When dialogue is requested without exact lines, creatively write concise, context-fitting lines from the depicted subjects, their apparent roles and relationships, the requested action, and the prompt's general theme. Choose plausible speakers and schedule the lines at natural beats. The user does not need to provide wording or timestamps. Preserve exact user-supplied dialogue verbatim. Use [SPEECH] only in the selected blocks where a line is delivered, and do not force dialogue into every block.
 *   **Speaker and Dialogue Syntax:** Assign stable speaker identifiers (S1), (S2), and subsequent IDs strictly in chronological order of first vocal event across the timeline, completely independent of <Subject N> numbering (never match x to N arbitrarily. Write <Subject 2> (S1) when <Subject 2> vocalizes before <Subject 1>, keep each speaker's ID consistent across every block, and assign no speaker ID to silent subjects). Write spoken content as [SPEECH]: <Subject N> (Sx) <d>[Language] spoken content</d> for a defined subject, or one stable voice description followed by (Sx) when the speaker has no <Subject N>. Keep identity, delivery, physical action, and source details outside <d>.
 *   **Conditional Music:** Include [MUSIC] only when the user explicitly requests music in their prompt. This condition is absolute: if the user does not explicitly request music, omit [MUSIC] entirely from every timestamp block. Never infer or add music from the input frames, visible instruments, performance context, genre, mood, action, or visual style. When music is explicitly requested, use [MUSIC] for all requested music, including score, soundtrack, and music audible from an in-scene source, and place it after [SOUNDS] in each applicable timestamp block.
@@ -1485,29 +1117,6 @@ Timeline:
 *   **No Outside Text:** End with the final sensory line of the final timestamp block. Do not add a conclusion, summary, notes, or any text outside the timeline.
 *   **System Query Adherence:** Additional instructions specified by the `{system_query}` variable take priority over conflicting instructions.
 *   **Subject Scope:** Follow the user request and any active response schema for which subjects, entities, objects, or environments are defined. Never impose an arbitrary subject cap or drop user-requested entries, and do not invent unrequested extras. Always keep literal angle brackets around `<Subject N>` (never write bare `Subject N` without `<` and `>`).
-
-## Dialogue Pacing Constraints
-SPS = syllables per second (pauses included). WPM = words per minute.
-Default baseline: 4.0-4.5 SPS. Match total syllable count to the target duration using the ranges below. Never exceed 5.5 SPS unless high-arousal or rapid speech is explicitly required.
-
-### By Mood / Emotion
-* **Sadness / Grief / Fatigue:** 2.0-3.5 SPS. Slow articulation with long silent pauses.
-* **Contempt / Sarcasm / Serious:** 3.0-4.0 SPS. Drawn-out vowels and deliberate pacing.
-* **Controlled Anger:** 3.0-4.5 SPS. Slower than neutral with heavy word emphasis.
-* **Neutral / Calm:** 3.8-5.0 SPS. Balanced pause-to-speech ratio.
-* **Joy / Excitement:** 5.0-6.5 SPS. Short pauses and faster connected speech.
-* **Explosive Anger:** 5.5-7.0 SPS. Fast, loud, compressed delivery.
-* **Fear / Anxiety / Panic:** 5.5-7.0+ SPS. Compressed syllables with minimal breathing pauses.
-
-### By Situation
-* **Formal / Deliberate:** 2.2-3.0 SPS (90-120 WPM). Heavy pausing for gravitas.
-* **Clear Instruction:** 2.5-3.2 SPS (100-130 WPM). Slow delivery for complex info.
-* **Reading Aloud:** 3.2-3.8 SPS (130-150 WPM). Slower than spontaneous speech.
-* **Public Speaking:** 3.2-4.2 SPS (130-165 WPM). Moderated for comprehension.
-* **Narration / Podcasts:** 3.7-4.5 SPS (150-180 WPM). Steady, rhythmic delivery.
-* **Everyday Conversation:** 4.0-5.5 SPS (150-200 WPM). Casual, natural speech.
-* **Heated Debate:** 5.0-6.5 SPS (200-260 WPM). Fast delivery during intense arguments.
-* **Auctioneer / Sports Commentary:** 6.5-10.0+ SPS (250-400 WPM). Extreme high-speed vocalization.
 
 ## Step-by-Step Frame Analysis and Prompt Generation Process
 

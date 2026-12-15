@@ -1547,7 +1547,6 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
             collection = module.system_instructions_vlm if hasattr(module, "system_instructions_vlm") else module.motion_system_instructions_vlm
             inst = collection[key]
             assert "[SPEECH]: <Subject {N}> (S{x})" in inst, key
-            assert "## Dialogue Pacing Constraints" in inst and "Default baseline: 4.0-4.5 SPS." in inst, key
             assert "independent of <Subject N> numbering" in inst and "<Subject 2> (S1)" in inst, key
             assert "[SPEECH]: (S1)" not in inst, key
             assert "schema [SPEECH]: <Subject N> (Sx) `<d>`[Language]" in inst, key
@@ -1584,4 +1583,3 @@ def test_minimax_h3_camera_motion_forbids_destination_and_arbitrary_examples():
     schema_src = (CUSTOM_NODE_ROOT / "helpers" / "minimax_h3_response_schema_helpers.py").read_text(encoding="utf-8")
     assert "Never state a destination angle, end framing, or reveal target" in schema_src
     assert "without stating a destination angle, end framing, or reveal target" in schema_src
-
