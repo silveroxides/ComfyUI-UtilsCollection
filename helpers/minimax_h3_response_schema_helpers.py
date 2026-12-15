@@ -1460,8 +1460,26 @@ _TRAILING_PROVENANCE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_H3_LEADING_LABEL_PREFIX_RE = re.compile(r"^([A-Za-z0-9'_-]+(?:\s+[A-Za-z0-9'_-]+){0,3})\s+(?=(?:is|are)\s+)", re.IGNORECASE)
+_H3_LABEL_CLAUSE_GUARD_RE = re.compile(
+    r"^(?:an?\s+)|\b(?:who|whom|whose|which|that|where|when|while|and|or|but|with|without|in|on|at|by|for|from|to|of|into|onto|near|beside|behind|under|over|above|below|between|through|across|around|during|before|after|against|towards?|wearing|holding|carrying|standing|sitting|walking|running|smiling|looking|talking|speaking|playing|leaning|kneeling|lying|crouching|pointing|waving|reaching|facing|turning|dancing|singing|eating|drinking|reading|writing|driving|riding|flying|swimming|jumping|climbing|falling|staring|glancing|gazing|laughing|crying|shouting|whispering|dressed|seated|positioned|located)\b",
+    re.IGNORECASE,
+)
 
-def _format_subject_line(subj_id: int, description: str, def_syntax: str, provenance_mode: str | None = None, provenance_pictures: list[int] | None = None, raw_provenance: str = "", provenance_videos: list[int] | None = None) -> str:
+
+def _strip_redundant_subject_label_prefix(desc: str, name: str = "") -> str:
+    clean_name = name.strip()
+    if clean_name:
+        m_name = re.match(rf"^{re.escape(clean_name)}\s+(?=(?:is|are)\s+)", desc, re.IGNORECASE)
+        if m_name:
+            return desc[m_name.end():].lstrip()
+    m_label = _H3_LEADING_LABEL_PREFIX_RE.match(desc)
+    if m_label and not _H3_LABEL_CLAUSE_GUARD_RE.search(m_label.group(1)):
+        return desc[m_label.end():].lstrip()
+    return desc
+
+
+def _format_subject_line(subj_id: int, description: str, def_syntax: str, provenance_mode: str | None = None, provenance_pictures: list[int] | None = None, raw_provenance: str = "", provenance_videos: list[int] | None = None, name: str = "") -> str:
     tag = f"<Subject {subj_id}>"
     desc = re.sub(r"^<Subject\s+\d+>\s*:?\s*", "", description.strip(), flags=re.IGNORECASE).strip()
     if provenance_mode != "none" and (provenance_pictures or provenance_videos):
@@ -1487,8 +1505,11 @@ def _format_subject_line(subj_id: int, description: str, def_syntax: str, proven
             return f"{tag}: {body}, {prov_phrase}." if body else f"{tag}: {prov_phrase}."
         return f"{tag}: {desc}" if desc else f"{tag}:"
 
+    if def_syntax != "colon":
+        desc = _strip_redundant_subject_label_prefix(desc, name=name)
+
     if desc.lower().startswith(("is ", "are ")):
-        body = desc.rstrip(".")
+        body = re.sub(r"^(is|are)\b", lambda m: m.group(1).lower(), desc.rstrip("."), count=1, flags=re.IGNORECASE)
     else:
         clean_desc = _lowercase_leading_article(desc.rstrip("."))
         body = f"is {clean_desc}" if clean_desc else "is a primary visual subject"
@@ -2063,7 +2084,8 @@ def compile_h3_json_to_prompt_state(
                     prov_mode, pic_ids, vid_ids, raw_prov = "none", [], [], ""
                 elif pic_ids and vid_ids and s_id in attr_transfer_subject_ids:
                     vid_ids = []
-                raw_line = _format_subject_line(s_id, desc, def_syntax, prov_mode, pic_ids, raw_prov, vid_ids)
+                subj_name = str(item.get("name") or "").strip()
+                raw_line = _format_subject_line(s_id, desc, def_syntax, prov_mode, pic_ids, raw_prov, vid_ids, name=subj_name)
                 definitions.append({"kind": "subject", "id": s_id, "text": desc, "subject_id": f"<Subject {s_id}>", "raw": raw_line})
         elif isinstance(doc.get("subject_definitions"), list):
             for idx, item in enumerate(doc["subject_definitions"], 1):
@@ -2080,8 +2102,9 @@ def compile_h3_json_to_prompt_state(
                 d_id = int(num_match.group(0)) if num_match else idx
                 desc = str(item.get("description") or "").strip()
                 prov = "" if (envelope == "standalone_5" or is_state_c_omit) else str(item.get("provenance_reference") or "").strip()
+                subj_name = str(item.get("name") or "").strip()
                 if kind == "subject":
-                    raw_line = _format_subject_line(d_id, desc, def_syntax, raw_provenance=prov)
+                    raw_line = _format_subject_line(d_id, desc, def_syntax, raw_provenance=prov, name=subj_name)
                 else:
                     raw_line = _format_standalone_media_line(kind.capitalize(), d_id, desc, def_syntax)
                 definitions.append({"kind": kind, "id": d_id, "text": desc, "subject_id": subj_id, "raw": raw_line})
