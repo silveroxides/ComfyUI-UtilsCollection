@@ -28,9 +28,15 @@ the user that it must be installed before continuing.
   code inspection, upstream Core diffs, or contract checks clearly establish
   that an in-scope fix or alignment is needed, decide and implement, verify, and
   commit it directly instead of offloading code-derivable decisions to the user.
-  Never treat a read-only question, behavioral observation (e.g., reporting a
-  missing option or unexpected behavior), Git/codebase audit, or unapproved
-  `/plan` turn as authorization to edit repository files before plan approval.
+  Whenever the user reports broken output, a regression, an agent error, or an
+  over-correction—regardless of phrasing (including `"I noticed..."` or
+  `"Should probably..."`)—and inspection confirms the defect, fix, verify,
+  and commit it immediately in the same turn and report the fix; NEVER stop at
+  an explanation or ask for confirmation. Pause ONLY if the user explicitly
+  forbids edits (`"do not edit"`, `"proposal only"`, `"/plan"`) or a verified
+  contract/API/downstream constraint prevents a non-breaking fix (state that
+  exact constraint). Read-only questions, new unimplemented feature observations,
+  and unapproved `/plan` turns remain non-mutating until authorized.
 - Do not offload code-derivable engineering decisions or obvious fixes onto the
   user. The agent holds full codebase context; offloading creates heavy review
   overhead and delays development.
