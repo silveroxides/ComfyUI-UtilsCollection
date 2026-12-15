@@ -1,5 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { buildOutputClosure } from "./staged_queue.js";
 import {
   STAGED_INPUT_STYLE,
   bindHoldRepeat,
@@ -1248,7 +1249,8 @@ class SegmentPickerController {
     this.syncControls();
     try {
       const prompt = await app.graphToPrompt();
-      await api.queuePrompt(0, prompt, { partialExecutionTargets: [String(this.node.id)] });
+      const queuedPrompt = { ...prompt, output: buildOutputClosure(prompt.output, String(this.node.id)) };
+      await api.queuePrompt(0, queuedPrompt);
     } catch (err) {
       this.busyMessage = "";
       this.errorMessage = String(err.message || err);
