@@ -139,7 +139,7 @@ DESCRIPTIONS = {
     "UC_HighResolutionTilingGuide": "Returns workflow documentation for high-resolution image tiling and MiniMax H3 latent video upscaling.",
     "UC_LoraLoaderCLIPOnly": "Loads a LoRA into the text encoder without modifying the diffusion model.",
     "UC_LoraLoaderModelOnly": "Loads a LoRA into the diffusion model with layer regex and transformer block filtering, automatically handling MiniMax H3 reference-row and step-interval output-head LoRAs.",
-    "UC_LoraStackLoaderModelOnly": "Applies a stack of LoRAs to a diffusion model using a recursive DynamicCombo template, automatically handling MiniMax H3 reference-row and step-interval output-head LoRAs.",
+    "UC_LoraStackLoaderModelOnly": "Applies a stack of LoRAs to a diffusion model using a compact interactive table, automatically handling MiniMax H3 reference-row and step-interval output-head LoRAs.",
     "UC_LoraStack": "Specifies a stack of LoRAs using a recursive DynamicCombo template matching the DynamicGroup format.",
     "UC_BoldFrakturTextStyle": "Converts supported text characters to bold Fraktur Unicode styling.",
     "UC_UnBoldFrakturTextStyle": "Converts bold Fraktur Unicode characters back to plain text.",
