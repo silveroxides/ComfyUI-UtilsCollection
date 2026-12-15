@@ -38,6 +38,20 @@ import {
 
 const NODE_TYPES = new Set(["UC_SAM3SegmentPicker"]);
 const ACTIVE_INSTANCES = new WeakMap();
+let activePickerQueueNodeId = null;
+let pickerQueueHookInstalled = false;
+
+function ensurePickerQueueHook() {
+  if (pickerQueueHookInstalled || typeof api?.queuePrompt !== "function") return;
+  pickerQueueHookInstalled = true;
+  const originalApiQueuePrompt = api.queuePrompt;
+  api.queuePrompt = async function(index, prompt, ...args) {
+    const filteredPrompt = activePickerQueueNodeId && prompt?.output
+      ? { ...prompt, output: buildOutputClosure(prompt.output, activePickerQueueNodeId) }
+      : prompt;
+    return originalApiQueuePrompt.call(this, index, filteredPrompt, ...args);
+  };
+}
 const BRUSH_SETTINGS_KEY = "uc_sam3_picker_brush_settings";
 const DEFAULT_BRUSH_RADIUS = 0.025;
 const MAX_UNDO_STEPS = 20;
@@ -1263,17 +1277,24 @@ class SegmentPickerController {
   }
 
   async queueNodeRun() {
+    if (activePickerQueueNodeId) {
+      this.errorMessage = "Another segment request is already being queued.";
+      this.syncControls();
+      return;
+    }
     this.errorMessage = "";
     this.busyMessage = "Segmenting...";
     this.syncControls();
+    ensurePickerQueueHook();
+    activePickerQueueNodeId = String(this.node.id);
     try {
-      const prompt = await app.graphToPrompt();
-      const queuedPrompt = { ...prompt, output: buildOutputClosure(prompt.output, String(this.node.id)) };
-      await api.queuePrompt(0, queuedPrompt);
+      await app.queuePrompt(0);
     } catch (err) {
       this.busyMessage = "";
       this.errorMessage = String(err.message || err);
       this.syncControls();
+    } finally {
+      activePickerQueueNodeId = null;
     }
   }
 
@@ -1385,6 +1406,9 @@ class SegmentPickerController {
 
 app.registerExtension({
   name: "UC.SegmentPicker",
+  setup() {
+    ensurePickerQueueHook();
+  },
   nodeCreated(node) {
     if (!NODE_TYPES.has(node.comfyClass) || ACTIVE_INSTANCES.has(node)) return;
     ACTIVE_INSTANCES.set(node, new SegmentPickerController(node));
