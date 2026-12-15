@@ -987,6 +987,17 @@ def test_minimax_h3_json_to_prompt_contract():
     uc9_bad_rep = json.loads(uc9_bad_rep_str)
     assert uc9_bad_rep["valid"] is False and any("fully_preserved" in e for e in uc9_bad_rep["errors"])
 
+    # Verify _format_subject_line normalizes leading Is/Are and strips redundant subject labels without stripping descriptive clauses.
+    assert h3_helpers._format_subject_line(1, "Is a tall man.", "is_clause") == "<Subject 1> is a tall man."
+    assert h3_helpers._format_subject_line(1, "Are two guards.", "is_clause") == "<Subject 1> are two guards."
+    assert h3_helpers._format_subject_line(1, "Coach is a highly athletic woman.", "is_clause") == "<Subject 1> is a highly athletic woman."
+    assert h3_helpers._format_subject_line(1, "Transformed Spooderman is a voluptuous hero.", "is_clause") == "<Subject 1> is a voluptuous hero."
+    assert h3_helpers._format_subject_line(1, "the living room area is a warm space.", "is_clause") == "<Subject 1> is a warm space."
+    assert h3_helpers._format_subject_line(1, "The Ancient Dragon of the Peak is a massive beast.", "is_clause", name="The Ancient Dragon of the Peak") == "<Subject 1> is a massive beast."
+    assert h3_helpers._format_subject_line(1, "a woman wearing a red coat is standing.", "is_clause") == "<Subject 1> is a woman wearing a red coat is standing."
+    assert h3_helpers._format_subject_line(1, "a person who is smiling.", "is_clause") == "<Subject 1> is a person who is smiling."
+    assert h3_helpers._format_subject_line(1, "a man with a hat is walking.", "is_clause") == "<Subject 1> is a man with a hat is walking."
+
 
 def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     splitter = minimax_h3_vlm_nodes.UC_MiniMaxH3TimelineWindowSplitter
