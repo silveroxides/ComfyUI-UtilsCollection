@@ -174,6 +174,7 @@ class SegmentPickerController {
     this.drawFrame = 0;
     this.layoutFrame = 0;
     this.layoutMinWidth = 0;
+    this.layoutPanelWidth = 0;
     this.layoutMinHeight = 360;
     this.manualNodeSize = [...(node.size || [0, 0])];
     this.lastAppliedSize = null;
@@ -204,9 +205,19 @@ class SegmentPickerController {
       font: "12px sans-serif",
     });
 
+    this.stageRow = element("div", {
+      display: "flex",
+      flexDirection: "row",
+      gap: "6px",
+      flex: "1 1 auto",
+      minHeight: "0",
+      minWidth: "0",
+    });
+
     this.stage = element("div", {
       position: "relative",
       minHeight: "0",
+      minWidth: "0",
       flex: "1 1 auto",
       width: "auto",
       aspectRatio: "16 / 9",
@@ -324,7 +335,10 @@ class SegmentPickerController {
 
     this.brushToolbar = element("div", {
       display: "none",
-      flex: "0 0 auto",
+      boxSizing: "border-box",
+      width: "196px",
+      flex: "0 0 196px",
+      alignSelf: "flex-start",
       flexDirection: "column",
       gap: "3px",
       padding: "4px",
@@ -475,7 +489,8 @@ class SegmentPickerController {
     });
     this.objectListGroup.append(this.caption, this.objectList);
 
-    this.root.append(this.stage, this.toolbar, this.promptBar, this.brushToolbar, this.objectListGroup);
+    this.stageRow.append(this.stage, this.brushToolbar);
+    this.root.append(this.stageRow, this.toolbar, this.promptBar, this.objectListGroup);
 
     this.root.addEventListener("keydown", (event) => this.onKeyDown(event));
     for (const eventName of ["pointerdown", "pointermove", "pointerup", "click", "dblclick"]) {
@@ -543,7 +558,7 @@ class SegmentPickerController {
           Math.abs(resized[0] - this.lastAppliedSize[0]) <= 2 &&
           Math.abs(resized[1] - this.lastAppliedSize[1]) <= 2;
         if (!this.applyingLayoutSize && !matchesApplied) {
-          this.manualNodeSize = [resized[0], resized[1]];
+          this.manualNodeSize = [Math.max(0, resized[0] - this.layoutPanelWidth), resized[1]];
         }
       }
       const result = originalResize?.call(this.node, resized);
@@ -641,41 +656,45 @@ class SegmentPickerController {
     const computed = this.baseComputeSize?.() || this.node.computeSize?.() || this.node.size || [0, 0];
     const promptOverrides = new Map([[this.textInput, 140]]);
     const toolbarWidth = Math.max(this.measuredFlexWidth(this.toolbar), this.measuredFlexWidth(this.promptBar, promptOverrides));
-    const requiredWidth = naturalEditorWidth({
-      coreWidth: Math.max(computed[0], 540),
-      toolbarWidth,
-      overlayWidths: [340],
-      chromeWidth: rootHorizontalChrome + widgetMargins,
-    });
+    const rootStyle = getComputedStyle(this.root);
+    const gap = Number.parseFloat(rootStyle.rowGap || rootStyle.gap) || 0;
+    const showBrushToolbar = this.brushToolbar.style.display !== "none";
+    const panelWidth = showBrushToolbar ? 196 + gap : 0;
+    this.layoutPanelWidth = panelWidth;
+
+    const requiredWidth =
+      naturalEditorWidth({
+        coreWidth: Math.max(computed[0], 540),
+        toolbarWidth,
+        overlayWidths: [340],
+        chromeWidth: rootHorizontalChrome + widgetMargins,
+      }) + panelWidth;
     this.layoutMinWidth = requiredWidth;
-    const nodeWidth = Math.max(requiredWidth, this.manualNodeSize[0] || 0);
-    const stageWidth = Math.max(240, nodeWidth - rootHorizontalChrome - widgetMargins);
+    const nodeWidth = Math.max(requiredWidth, (this.manualNodeSize[0] || 0) + panelWidth);
+    const stageWidth = Math.max(240, nodeWidth - rootHorizontalChrome - widgetMargins - panelWidth);
     const dims = this.dimensions();
     const stageHeight = previewHeight(stageWidth, dims.width, dims.height);
+    const effectiveStageHeight = showBrushToolbar ? Math.max(stageHeight, this.brushToolbar.offsetHeight || 190) : stageHeight;
     this.stage.style.minHeight = `${stageHeight}px`;
     this.stage.style.height = "auto";
     this.stage.style.aspectRatio = "auto";
 
-    const rootStyle = getComputedStyle(this.root);
     const rootVerticalChrome = this.stylePixels(this.root, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
-    const gap = Number.parseFloat(rootStyle.rowGap || rootStyle.gap) || 0;
-    const showBrushToolbar = this.brushToolbar.style.display !== "none";
     const toolbarHeight =
       (this.toolbar.offsetHeight || 36) +
-      (this.promptBar.offsetHeight || 36) +
-      (showBrushToolbar ? this.brushToolbar.offsetHeight || 36 : 0);
+      (this.promptBar.offsetHeight || 36);
     const minimumHeight = editorWidgetHeight({
-      stageHeight,
+      stageHeight: effectiveStageHeight,
       toolbarHeight,
       layerGroupHeight: this.objectListGroup.offsetHeight || 52,
       chromeHeight: rootVerticalChrome,
-      gaps: (showBrushToolbar ? 4 : 3) * gap,
+      gaps: 3 * gap,
     });
     this.layoutMinHeight = minimumHeight;
 
     const requiredNode = this.baseComputeSize?.() || this.node.computeSize?.() || [requiredWidth, minimumHeight];
     const next = growNodeSize(this.manualNodeSize, [nodeWidth, requiredNode[1]]);
-    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${stageHeight}`;
+    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${effectiveStageHeight}:${panelWidth}`;
     if (signature === this.layoutSignature) return;
     this.layoutSignature = signature;
     if (next[0] !== this.node.size?.[0] || next[1] !== this.node.size?.[1]) {
