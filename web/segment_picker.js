@@ -1,6 +1,12 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { STAGED_INPUT_STYLE, createStagedAction, createStagedNumericControl } from "./staged_editor_controls.js";
+import {
+  STAGED_INPUT_STYLE,
+  bindHoldRepeat,
+  createStagedAction,
+  createStagedControlRow,
+  createStagedNumericControl,
+} from "./staged_editor_controls.js";
 import {
   editorWidgetHeight,
   flexContentWidth,
@@ -302,17 +308,18 @@ class SegmentPickerController {
     this.brushToolbar = element("div", {
       display: "none",
       flex: "0 0 auto",
-      flexDirection: "row",
-      flexWrap: "wrap",
-      alignItems: "center",
-      gap: "5px",
-      padding: "4px 6px",
+      flexDirection: "column",
+      gap: "3px",
+      padding: "4px",
       border: "1px solid rgba(255,255,255,.16)",
       borderRadius: "4px",
       background: "rgba(0,0,0,.18)",
     });
 
+    this.stopRepeat = [];
     const wireNumericControl = (control, key, min, max, step, decimals) => {
+      control.caption.style.flex = "1 1 auto";
+      control.root.style.width = "100%";
       const applyValue = (nextVal) => {
         const clamped = Number(clampNumber(nextVal, min, max, DEFAULT_BRUSH_SETTINGS[key]).toFixed(decimals));
         this.brushSettings[key] = clamped;
@@ -320,24 +327,55 @@ class SegmentPickerController {
         saveBrushSettings(this.brushSettings);
         this.requestDraw();
       };
-      control.decrement.addEventListener("click", () => applyValue(this.brushSettings[key] - step));
-      control.increment.addEventListener("click", () => applyValue(this.brushSettings[key] + step));
+      this.stopRepeat.push(
+        bindHoldRepeat(control.decrement, () => applyValue(this.brushSettings[key] - step)),
+        bindHoldRepeat(control.increment, () => applyValue(this.brushSettings[key] + step)),
+      );
       control.input.addEventListener("change", () => applyValue(control.input.value));
       control.input.addEventListener("keydown", (event) => {
+        event.stopPropagation();
         if (event.key === "Enter") {
           event.preventDefault();
           applyValue(control.input.value);
+          control.input.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          control.input.value = String(this.brushSettings[key]);
+          control.input.blur();
         }
       });
       return control;
     };
 
-    this.brushShapeButton = createStagedAction("Circle", "Toggle brush shape between circle and square.", () => {
-      this.brushSettings.shape = this.brushSettings.shape === "square" ? "circle" : "square";
+    this.brushActionsRow = element("div", {
+      display: "flex",
+      flex: "0 0 auto",
+      gap: "3px",
+      padding: "2px 3px",
+    });
+    this.undoButton = createStagedAction("Undo", "Undo last state change (Ctrl/Cmd+Z).", () => this.undoState());
+    this.redoButton = createStagedAction("Redo", "Redo last undone state change (Ctrl/Cmd+Shift+Z or Ctrl+Y).", () => this.redoState());
+    this.brushActionsRow.append(this.undoButton, this.redoButton);
+
+    const { root: shapeRow, caption: shapeCaption } = createStagedControlRow("Shape", "Brush shape");
+    shapeCaption.style.flex = "1 1 auto";
+    shapeRow.style.width = "100%";
+    this.brushShapeSelect = document.createElement("select");
+    for (const value of ["circle", "square"]) {
+      const option = document.createElement("option");
+      option.value = option.textContent = value;
+      this.brushShapeSelect.append(option);
+    }
+    Object.assign(this.brushShapeSelect.style, STAGED_INPUT_STYLE, { minWidth: "0", maxWidth: "136px", padding: "1px 3px" });
+    this.brushShapeSelect.setAttribute("aria-label", "Brush shape");
+    this.brushShapeSelect.value = this.brushSettings.shape;
+    this.brushShapeSelect.addEventListener("change", () => {
+      this.brushSettings.shape = this.brushShapeSelect.value === "square" ? "square" : "circle";
       saveBrushSettings(this.brushSettings);
-      this.syncControls();
       this.requestDraw();
     });
+    shapeRow.append(this.brushShapeSelect);
+
     this.brushRadiusControl = wireNumericControl(
       createStagedNumericControl("Radius", "Brush radius relative to image width", "Brush radius", 0.002),
       "radius",
@@ -362,23 +400,32 @@ class SegmentPickerController {
       0.05,
       2,
     );
-    this.brushEraserButton = createStagedAction("Eraser", "Toggle eraser stroke mode (Shift temporarily inverts).", () => {
-      this.brushSettings.erasing = !this.brushSettings.erasing;
+
+    const { root: eraserRow, caption: eraserCaption } = createStagedControlRow(
+      "Eraser",
+      "Toggle eraser stroke mode (Shift temporarily inverts).",
+    );
+    eraserCaption.style.flex = "1 1 auto";
+    eraserRow.style.width = "100%";
+    this.brushEraserCheckbox = document.createElement("input");
+    this.brushEraserCheckbox.type = "checkbox";
+    this.brushEraserCheckbox.checked = Boolean(this.brushSettings.erasing);
+    Object.assign(this.brushEraserCheckbox.style, STAGED_INPUT_STYLE, { width: "16px", accentColor: "#65c9ff" });
+    this.brushEraserCheckbox.setAttribute("aria-label", "Brush eraser");
+    this.brushEraserCheckbox.addEventListener("input", () => {
+      this.brushSettings.erasing = Boolean(this.brushEraserCheckbox.checked);
       saveBrushSettings(this.brushSettings);
-      this.syncControls();
       this.requestDraw();
     });
-    this.undoButton = createStagedAction("Undo", "Undo last state change (Ctrl/Cmd+Z).", () => this.undoState());
-    this.redoButton = createStagedAction("Redo", "Redo last undone state change (Ctrl/Cmd+Shift+Z or Ctrl+Y).", () => this.redoState());
+    eraserRow.append(this.brushEraserCheckbox);
 
     this.brushToolbar.append(
-      this.brushShapeButton,
+      this.brushActionsRow,
+      shapeRow,
       this.brushRadiusControl.root,
       this.brushOpacityControl.root,
       this.brushHardnessControl.root,
-      this.brushEraserButton,
-      this.undoButton,
-      this.redoButton,
+      eraserRow,
     );
 
     this.objectListGroup = element("div", {
@@ -523,6 +570,8 @@ class SegmentPickerController {
 
   dispose() {
     this.disposed = true;
+    for (const stop of this.stopRepeat || []) stop();
+    this.stopRepeat = [];
     if (this.drawFrame) cancelAnimationFrame(this.drawFrame);
     if (this.layoutFrame) cancelAnimationFrame(this.layoutFrame);
     this.resizeObserver?.disconnect();
@@ -869,12 +918,11 @@ class SegmentPickerController {
 
     const showBrush = this.isBrushMode();
     this.brushToolbar.style.display = showBrush ? "flex" : "none";
-    this.brushShapeButton.textContent = this.brushSettings.shape === "square" ? "Square" : "Circle";
+    this.brushShapeSelect.value = this.brushSettings.shape === "square" ? "square" : "circle";
     this.brushRadiusControl.input.value = String(this.brushSettings.radius);
     this.brushOpacityControl.input.value = String(this.brushSettings.opacity);
     this.brushHardnessControl.input.value = String(this.brushSettings.hardness);
-    this.brushEraserButton.setAttribute("aria-pressed", String(Boolean(this.brushSettings.erasing)));
-    this.brushEraserButton.style.background = this.brushSettings.erasing ? "rgba(255,165,64,.30)" : "rgba(0,0,0,.25)";
+    this.brushEraserCheckbox.checked = Boolean(this.brushSettings.erasing);
     this.undoButton.disabled = !this.history.undo.length;
     this.redoButton.disabled = !this.history.redo.length;
     this.clearButton.disabled = !this.state.selected.length;
