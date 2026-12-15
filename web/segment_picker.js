@@ -1349,16 +1349,25 @@ class SegmentPickerController {
     }
     this.panelData = payload;
     const nextUrl = api.apiURL(payload.image_url);
-    if (nextUrl !== this.frameImageSrc) {
-      this.frameImageSrc = nextUrl;
+    const nextKey = payload.image_key ? `${nextUrl}${nextUrl.includes("?") ? "&" : "?"}k=${encodeURIComponent(payload.image_key)}` : nextUrl;
+    if (nextKey !== this.frameImageSrc || !this.frameImage) {
+      this.frameImageSrc = nextKey;
       const img = new Image();
       img.onload = () => {
-        if (this.disposed || this.frameImageSrc !== nextUrl) return;
+        if (this.disposed || this.frameImageSrc !== nextKey) return;
         this.frameImage = img;
         this.scheduleLayout();
         this.requestDraw();
       };
-      img.src = nextUrl;
+      img.onerror = () => {
+        if (this.disposed || this.frameImageSrc !== nextKey) return;
+        this.frameImage = null;
+        this.frameImageSrc = "";
+        this.errorMessage = "Failed to load segmented frame.";
+        this.syncControls();
+        this.requestDraw();
+      };
+      img.src = nextKey;
     }
     this.ensureMaskAssets().then(() => {
       this.syncControls();
