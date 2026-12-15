@@ -86,13 +86,26 @@ export function resolveBrushTarget(firstStroke, objects, selectedIds, loadedMask
   return [...candidates].sort((a, b) => boxDistance(a) - boxDistance(b))[0].id;
 }
 
+export function findImageEraserEntry(state, imageKey) {
+  if (!Array.isArray(state?.added)) return null;
+  return state.added.find((entry) => entry && entry.remove && entry.image === imageKey && String(entry.id || "").startsWith("e")) || null;
+}
+
 export function partitionPaintStrokes(strokes, baseCutMode) {
   if (!strokes.length) return { keep: [], cut: [] };
   const isCut = (stroke) => Boolean(baseCutMode) !== Boolean(stroke.erase);
+  const copyStroke = (stroke, erase) => ({
+    r: stroke.r,
+    pts: stroke.pts,
+    ...(stroke.shape ? { shape: stroke.shape } : {}),
+    ...(stroke.opacity !== undefined ? { opacity: stroke.opacity } : {}),
+    ...(stroke.hardness !== undefined ? { hardness: stroke.hardness } : {}),
+    ...(erase ? { erase: true } : {}),
+  });
   const buildBranch = (targetCut) => {
     const startIdx = strokes.findIndex((stroke) => isCut(stroke) === targetCut);
     if (startIdx < 0) return [];
-    return strokes.slice(startIdx).map((stroke) => (isCut(stroke) === targetCut ? { r: stroke.r, pts: stroke.pts } : { r: stroke.r, pts: stroke.pts, erase: true }));
+    return strokes.slice(startIdx).map((stroke) => copyStroke(stroke, isCut(stroke) !== targetCut));
   };
   return { keep: buildBranch(false), cut: buildBranch(true) };
 }

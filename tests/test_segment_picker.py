@@ -168,3 +168,49 @@ def test_uc_sam3_segment_picker_contract(monkeypatch):
 
     dynprompt.nodes["1"]["inputs"]["ckpt_name"] = "sam3.1_alt.safetensors"
     assert UC_SAM3SegmentPicker.check_lazy_status(picker_state=touching_state, **run_kwargs) == ["model", "clip"]
+
+
+def test_segment_picker_eraser_and_brush_refinements():
+    square_soft = picker_helpers.rasterize_strokes(
+        [{
+            "r": 0.25,
+            "pts": [[0.5, 0.5]],
+            "shape": "square",
+            "opacity": 0.8,
+            "hardness": 0.2
+        }],
+        height=40,
+        width=40,
+    )
+    assert square_soft.dtype == torch.float32 and square_soft.shape == (40, 40)
+    assert abs(float(square_soft[20, 20]) - 0.8) < 1e-5
+    assert 0.0 < float(square_soft[20, 28]) < 0.8
+    assert float(square_soft[20, 32]) == 0.0
+
+    erased_partial = picker_helpers.rasterize_strokes(
+        [{
+            "r": 0.25,
+            "pts": [[0.5, 0.5]],
+            "shape": "square",
+            "opacity": 0.5,
+            "hardness": 1.0,
+            "erase": True
+        }],
+        height=40,
+        width=40,
+        base=torch.ones((40, 40), dtype=torch.float32),
+    )
+    assert abs(float(erased_partial[20, 20]) - 0.5) < 1e-5
+    assert float(erased_partial[0, 0]) == 1.0
+
+    kept = torch.zeros((40, 40), dtype=torch.bool)
+    kept[10:30, 10:30] = True
+    eraser = torch.zeros((40, 40), dtype=torch.float32)
+    eraser[15:25, 15:25] = 1.0
+    union_mask, stack, _ = picker_helpers.compose_selected_masks([kept], 40, 40, expand=3, feather=0, cutout_mask=eraser)
+    assert float(union_mask[0, 20, 20]) == 0.0 and float(stack[0, 20, 20]) == 0.0
+    assert float(union_mask[0, 8, 20]) == 1.0
+
+    frame = torch.zeros((1, 40, 40, 3), dtype=torch.float32)
+    overlay = picker_helpers.render_numbered_overlay(frame, [{"id": "b1", "mask": square_soft}], {"b1"})
+    assert overlay.shape == (1, 40, 40, 3) and float(overlay.max()) > 0.0

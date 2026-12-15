@@ -122,14 +122,26 @@ def refine_picker_mask(mask_2d: torch.Tensor, expand: int = 0, feather: int = 0)
     return out
 
 
-def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, width: int, expand: int = 0, feather: int = 0) -> tuple[torch.Tensor, torch.Tensor, list[dict]]:
+def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, width: int, expand: int = 0, feather: int = 0, cutout_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor, list[dict]]:
     """Build combined union mask [1, H, W], per-object stack [N, H, W], and pixel bounding boxes."""
     if not selected_masks:
         empty = torch.zeros(1, height, width, dtype=torch.float32)
         return empty, empty.clone(), []
-    union_bool = torch.stack([mask.bool() for mask in selected_masks]).any(dim=0)
-    union_mask = refine_picker_mask(union_bool, expand=expand, feather=feather).unsqueeze(0)
-    refined_list = [refine_picker_mask(mask, expand=expand, feather=feather) for mask in selected_masks]
+    expand_px = int(expand or 0)
+    feather_px = max(0, int(feather or 0))
+    cutout_inv = (1.0 - cutout_mask.detach().cpu().float().clamp(0.0, 1.0)) if cutout_mask is not None else None
+
+    def _apply_refinement(raw_mask: torch.Tensor) -> torch.Tensor:
+        out = refine_picker_mask(raw_mask, expand=expand_px, feather=0) if expand_px != 0 else raw_mask.detach().cpu().float().clamp(0.0, 1.0)
+        if cutout_inv is not None:
+            out = out * cutout_inv
+        if feather_px > 0:
+            out = refine_picker_mask(out, expand=0, feather=feather_px)
+        return out
+
+    union_raw = torch.stack([mask.detach().cpu().float().clamp(0.0, 1.0) for mask in selected_masks]).amax(dim=0)
+    union_mask = _apply_refinement(union_raw).unsqueeze(0)
+    refined_list = [_apply_refinement(mask) for mask in selected_masks]
     stack = torch.stack(refined_list)
     bboxes = []
     for refined in refined_list:
@@ -139,22 +151,68 @@ def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, widt
     return union_mask, stack, bboxes
 
 
+def _segment_chebyshev_distance(gx: torch.Tensor, gy: torch.Tensor, ax: float, ay: float, bx: float, by: float) -> torch.Tensor:
+    """Exact minimum L-infinity distance from grid points to segment (ax, ay)-(bx, by)."""
+    dx, dy = bx - ax, by - ay
+    ax_g, ay_g = gx - ax, gy - ay
+    candidates = [torch.maximum(ax_g.abs(), ay_g.abs()), torch.maximum((gx - bx).abs(), (gy - by).abs())]
+    for denom, numer in ((dx + dy, ax_g + ay_g), (dx - dy, ax_g - ay_g)):
+        if abs(denom) > 1e-8:
+            u = (numer / denom).clamp(0.0, 1.0)
+            candidates.append(torch.maximum((ax_g - u * dx).abs(), (ay_g - u * dy).abs()))
+    out = candidates[0]
+    for cand in candidates[1:]:
+        out = torch.minimum(out, cand)
+    return out
+
+
 def rasterize_strokes(strokes: list[dict], height: int, width: int, base: torch.Tensor | None = None) -> torch.Tensor:
-    """Rasterize normalized brush/eraser strokes into a boolean [H, W] mask."""
-    if base is None:
-        canvas = Image.new("L", (width, height), 0)
-    else:
-        canvas = Image.fromarray(base.cpu().numpy().astype(np.uint8) * 255)
-    draw = ImageDraw.Draw(canvas)
+    """Rasterize normalized brush/eraser strokes into a float32 [H, W] mask in [0, 1]."""
+    mask = torch.zeros((height, width), dtype=torch.float32) if base is None else base.detach().cpu().float().clamp(0.0, 1.0).clone()
     for stroke in strokes:
+        pts = [(float(x) * width, float(y) * height) for x, y in stroke.get("pts") or ()]
+        if not pts:
+            continue
         radius = max(1.0, float(stroke["r"]) * width)
-        pts = [(float(x) * width, float(y) * height) for x, y in stroke["pts"]]
-        fill = 0 if stroke.get("erase") else 255
-        if len(pts) > 1:
-            draw.line(pts, fill=fill, width=round(2.0 * radius), joint="curve")
-        for px, py in pts:
-            draw.ellipse([px - radius, py - radius, px + radius, py + radius], fill=fill)
-    return torch.from_numpy(np.array(canvas) > 127)
+        opacity = max(0.0, min(1.0, float(stroke.get("opacity", 1.0))))
+        hardness = max(0.0, min(1.0, float(stroke.get("hardness", 1.0))))
+        shape = str(stroke.get("shape") or "circle").lower()
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        x0 = max(0, int(math.floor(min(xs) - radius)) - 1)
+        x1 = min(width, int(math.ceil(max(xs) + radius)) + 2)
+        y0 = max(0, int(math.floor(min(ys) - radius)) - 1)
+        y1 = min(height, int(math.ceil(max(ys) + radius)) + 2)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        gy, gx = torch.meshgrid(torch.arange(y0, y1, dtype=torch.float32), torch.arange(x0, x1, dtype=torch.float32), indexing="ij")
+        if len(pts) == 1:
+            px, py = pts[0]
+            dist = torch.maximum((gx - px).abs(), (gy - py).abs()) if shape == "square" else torch.hypot(gx - px, gy - py)
+        else:
+            dist = torch.full_like(gx, float("inf"))
+            for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+                if shape == "square":
+                    seg_dist = _segment_chebyshev_distance(gx, gy, ax, ay, bx, by)
+                else:
+                    dx, dy = bx - ax, by - ay
+                    len_sq = dx * dx + dy * dy
+                    if len_sq <= 1e-8:
+                        seg_dist = torch.hypot(gx - ax, gy - ay)
+                    else:
+                        proj = ((gx - ax) * dx + (gy - ay) * dy).div(len_sq).clamp(0.0, 1.0)
+                        seg_dist = torch.hypot(gx - (ax + proj * dx), gy - (ay + proj * dy))
+                dist = torch.minimum(dist, seg_dist)
+        t = dist / radius
+        if hardness >= 1.0:
+            falloff = (t <= 1.0).to(torch.float32)
+        else:
+            edge = ((t - hardness) / (1.0 - hardness)).clamp(0.0, 1.0)
+            falloff = torch.where(t <= 1.0, (1.0 - edge)**2, torch.zeros_like(t))
+        stroke_alpha = (falloff * opacity).clamp(0.0, 1.0)
+        region = mask[y0:y1, x0:x1]
+        mask[y0:y1, x0:x1] = region * (1.0 - stroke_alpha) if stroke.get("erase") else region + stroke_alpha * (1.0 - region)
+    return mask.clamp(0.0, 1.0)
 
 
 def parse_hex_color(color_text: str | None) -> tuple[int, int, int]:
@@ -182,7 +240,7 @@ def render_numbered_overlay(frame: torch.Tensor, objects: list[dict], selected_i
     rgb = (frame[0, ..., :3].clamp(0.0, 1.0) * 255.0).byte().numpy().astype(np.float32)
     height, _ = rgb.shape[:2]
     for index, obj in enumerate(objects):
-        mask_np = obj["mask"].numpy()
+        mask_np = obj["mask"].detach().cpu().numpy() > 0.5
         alpha = 0.6 if obj["id"] in selected_ids else 0.3
         tint = np.array(PICKER_PALETTE[index % len(PICKER_PALETTE)], dtype=np.float32)
         rgb[mask_np] = rgb[mask_np] * (1.0 - alpha) + tint * alpha
@@ -196,7 +254,7 @@ def render_numbered_overlay(frame: torch.Tensor, objects: list[dict], selected_i
         font = ImageFont.load_default()
 
     for index, obj in enumerate(objects):
-        x, y, bw, bh = mask_bbox_xywh(obj["mask"])
+        x, y, bw, bh = mask_bbox_xywh(obj["mask"] > 0.5)
         color = PICKER_PALETTE[index % len(PICKER_PALETTE)]
         if obj["id"] in selected_ids:
             draw.rectangle([x, y, x + bw, y + bh], outline=color, width=max(2, height // 300))
@@ -588,11 +646,11 @@ def run_sam3_segment_picker(
     by_id = {obj["id"]: obj for obj in objects}
     chosen = [by_id[item_id] for item_id in state["selected"] if item_id in by_id]
 
-    cut_masks = [obj["mask"] for obj in chosen if obj.get("remove")]
-    cutout = torch.stack(cut_masks).any(dim=0) if cut_masks else torch.zeros(height, width, dtype=torch.bool)
-    kept_masks = [obj["mask"] & ~cutout for obj in chosen if not obj.get("remove")]
+    cut_masks = [obj["mask"].float().clamp(0.0, 1.0) for obj in chosen if obj.get("remove")]
+    cutout = torch.stack(cut_masks).amax(dim=0) if cut_masks else None
+    kept_masks = [obj["mask"] for obj in chosen if not obj.get("remove")]
 
-    mask, masks, bboxes = compose_selected_masks(kept_masks, height, width, expand=expand, feather=feather)
+    mask, masks, bboxes = compose_selected_masks(kept_masks, height, width, expand=expand, feather=feather, cutout_mask=cutout)
     tinted_image = render_tinted_image(frame, mask, parsed_tint, tint_opacity)
     selected_ids = {obj["id"] for obj in chosen}
     overlay_image = render_numbered_overlay(frame, objects, selected_ids)

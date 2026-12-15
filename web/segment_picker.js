@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { STAGED_INPUT_STYLE, createStagedAction } from "./staged_editor_controls.js";
+import { STAGED_INPUT_STYLE, createStagedAction, createStagedNumericControl } from "./staged_editor_controls.js";
 import {
   editorWidgetHeight,
   flexContentWidth,
@@ -13,6 +13,7 @@ import {
   CUTOUT_COLOR,
   PICKER_PALETTE,
   allocateEntryId,
+  findImageEraserEntry,
   hitTestObjects,
   objectDisplayColor,
   parsePickerState,
@@ -23,6 +24,37 @@ import {
 
 const NODE_TYPES = new Set(["UC_SAM3SegmentPicker"]);
 const ACTIVE_INSTANCES = new WeakMap();
+const BRUSH_SETTINGS_KEY = "uc_sam3_picker_brush_settings";
+const DEFAULT_BRUSH_SETTINGS = Object.freeze({ shape: "circle", radius: 0.025, opacity: 1, hardness: 1, erasing: false });
+const MAX_UNDO_STEPS = 20;
+
+const clampNumber = (value, min, max, fallback) => {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.min(max, Math.max(min, num)) : fallback;
+};
+
+const loadBrushSettings = () => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BRUSH_SETTINGS_KEY) || "{}");
+    return {
+      shape: raw?.shape === "square" ? "square" : "circle",
+      radius: clampNumber(raw?.radius, 0.005, 0.08, DEFAULT_BRUSH_SETTINGS.radius),
+      opacity: clampNumber(raw?.opacity, 0, 1, DEFAULT_BRUSH_SETTINGS.opacity),
+      hardness: clampNumber(raw?.hardness, 0, 1, DEFAULT_BRUSH_SETTINGS.hardness),
+      erasing: Boolean(raw?.erasing),
+    };
+  } catch {
+    return { ...DEFAULT_BRUSH_SETTINGS };
+  }
+};
+
+const saveBrushSettings = (settings) => {
+  try {
+    localStorage.setItem(BRUSH_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    /* ignore storage errors */
+  }
+};
 
 const element = (tag, style = {}, attrs = {}) => {
   const node = document.createElement(tag);
@@ -108,7 +140,8 @@ class SegmentPickerController {
     this.hoveredId = null;
     this.draftPoints = [];
     this.draftStrokes = [];
-    this.brushRadius = 0.02;
+    this.brushSettings = loadBrushSettings();
+    this.history = { undo: [], redo: [] };
     this.painting = false;
     this.pointerCursor = null;
     this.shiftHeld = false;
@@ -214,6 +247,7 @@ class SegmentPickerController {
       this.modeButtons.set(key, createStagedAction(label, title, () => this.setMode(key)));
     }
     this.clearButton = createStagedAction("Clear", "Clear active object selection.", () => {
+      this.pushUndoSnapshot();
       this.state.selected = [];
       this.saveState();
       this.syncControls();
@@ -263,25 +297,89 @@ class SegmentPickerController {
       this.requestDraw();
     });
 
-    this.brushLabel = element("span", { opacity: "0.78", fontSize: "11px" }, { textContent: "Radius" });
-    this.brushSlider = element(
-      "input",
-      { width: "86px", accentColor: "#38bdf8" },
-      {
-        type: "range",
-        min: "0.005",
-        max: "0.08",
-        step: "0.002",
-        value: String(this.brushRadius),
-        title: "Brush radius relative to image width",
-      },
-    );
-    this.brushSlider.addEventListener("input", () => {
-      this.brushRadius = Number(this.brushSlider.value);
-      this.requestDraw();
+    this.promptBar.append(this.textInput, this.findButton, this.applyPointsButton, this.undoPointButton);
+
+    this.brushToolbar = element("div", {
+      display: "none",
+      flex: "0 0 auto",
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: "5px",
+      padding: "4px 6px",
+      border: "1px solid rgba(255,255,255,.16)",
+      borderRadius: "4px",
+      background: "rgba(0,0,0,.18)",
     });
 
-    this.promptBar.append(this.textInput, this.findButton, this.applyPointsButton, this.undoPointButton, this.brushLabel, this.brushSlider);
+    const wireNumericControl = (control, key, min, max, step, decimals) => {
+      const applyValue = (nextVal) => {
+        const clamped = Number(clampNumber(nextVal, min, max, DEFAULT_BRUSH_SETTINGS[key]).toFixed(decimals));
+        this.brushSettings[key] = clamped;
+        control.input.value = String(clamped);
+        saveBrushSettings(this.brushSettings);
+        this.requestDraw();
+      };
+      control.decrement.addEventListener("click", () => applyValue(this.brushSettings[key] - step));
+      control.increment.addEventListener("click", () => applyValue(this.brushSettings[key] + step));
+      control.input.addEventListener("change", () => applyValue(control.input.value));
+      control.input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          applyValue(control.input.value);
+        }
+      });
+      return control;
+    };
+
+    this.brushShapeButton = createStagedAction("Circle", "Toggle brush shape between circle and square.", () => {
+      this.brushSettings.shape = this.brushSettings.shape === "square" ? "circle" : "square";
+      saveBrushSettings(this.brushSettings);
+      this.syncControls();
+      this.requestDraw();
+    });
+    this.brushRadiusControl = wireNumericControl(
+      createStagedNumericControl("Radius", "Brush radius relative to image width", "Brush radius", 0.002),
+      "radius",
+      0.005,
+      0.08,
+      0.002,
+      3,
+    );
+    this.brushOpacityControl = wireNumericControl(
+      createStagedNumericControl("Opacity", "Brush stroke opacity", "Brush opacity", 0.05),
+      "opacity",
+      0,
+      1,
+      0.05,
+      2,
+    );
+    this.brushHardnessControl = wireNumericControl(
+      createStagedNumericControl("Hardness", "Brush edge hardness", "Brush hardness", 0.05),
+      "hardness",
+      0,
+      1,
+      0.05,
+      2,
+    );
+    this.brushEraserButton = createStagedAction("Eraser", "Toggle eraser stroke mode (Shift temporarily inverts).", () => {
+      this.brushSettings.erasing = !this.brushSettings.erasing;
+      saveBrushSettings(this.brushSettings);
+      this.syncControls();
+      this.requestDraw();
+    });
+    this.undoButton = createStagedAction("Undo", "Undo last state change (Ctrl/Cmd+Z).", () => this.undoState());
+    this.redoButton = createStagedAction("Redo", "Redo last undone state change (Ctrl/Cmd+Shift+Z or Ctrl+Y).", () => this.redoState());
+
+    this.brushToolbar.append(
+      this.brushShapeButton,
+      this.brushRadiusControl.root,
+      this.brushOpacityControl.root,
+      this.brushHardnessControl.root,
+      this.brushEraserButton,
+      this.undoButton,
+      this.redoButton,
+    );
 
     this.objectListGroup = element("div", {
       display: "flex",
@@ -312,8 +410,9 @@ class SegmentPickerController {
     });
     this.objectListGroup.append(this.caption, this.objectList);
 
-    this.root.append(this.stage, this.toolbar, this.promptBar, this.objectListGroup);
+    this.root.append(this.stage, this.toolbar, this.promptBar, this.brushToolbar, this.objectListGroup);
 
+    this.root.addEventListener("keydown", (event) => this.onKeyDown(event));
     for (const eventName of ["pointerdown", "pointermove", "pointerup", "click", "dblclick"]) {
       this.root.addEventListener(eventName, (event) => event.stopPropagation());
     }
@@ -335,6 +434,7 @@ class SegmentPickerController {
     this.resizeObserver.observe(this.stage);
     this.resizeObserver.observe(this.toolbar);
     this.resizeObserver.observe(this.promptBar);
+    this.resizeObserver.observe(this.brushToolbar);
     this.resizeObserver.observe(this.objectListGroup);
   }
 
@@ -492,13 +592,17 @@ class SegmentPickerController {
     const rootStyle = getComputedStyle(this.root);
     const rootVerticalChrome = this.stylePixels(this.root, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
     const gap = Number.parseFloat(rootStyle.rowGap || rootStyle.gap) || 0;
-    const toolbarHeight = (this.toolbar.offsetHeight || 36) + (this.promptBar.offsetHeight || 36);
+    const showBrushToolbar = this.brushToolbar.style.display !== "none";
+    const toolbarHeight =
+      (this.toolbar.offsetHeight || 36) +
+      (this.promptBar.offsetHeight || 36) +
+      (showBrushToolbar ? this.brushToolbar.offsetHeight || 36 : 0);
     const minimumHeight = editorWidgetHeight({
       stageHeight,
       toolbarHeight,
       layerGroupHeight: this.objectListGroup.offsetHeight || 52,
       chromeHeight: rootVerticalChrome,
-      gaps: 3 * gap,
+      gaps: (showBrushToolbar ? 4 : 3) * gap,
     });
     this.layoutMinHeight = minimumHeight;
 
@@ -544,6 +648,46 @@ class SegmentPickerController {
       this.stateWidget.value = serializePickerState(this.state);
     }
     this.node.graph?.setDirtyCanvas?.(true);
+  }
+
+  pushUndoSnapshot() {
+    this.history.undo.push(parsePickerState(serializePickerState(this.state)));
+    if (this.history.undo.length > MAX_UNDO_STEPS) this.history.undo.shift();
+    this.history.redo = [];
+  }
+
+  undoState() {
+    if (!this.history.undo.length) return;
+    this.history.redo.push(parsePickerState(serializePickerState(this.state)));
+    if (this.history.redo.length > MAX_UNDO_STEPS) this.history.redo.shift();
+    this.state = this.history.undo.pop();
+    this.saveState();
+    this.syncControls();
+    this.requestDraw();
+  }
+
+  redoState() {
+    if (!this.history.redo.length) return;
+    this.history.undo.push(parsePickerState(serializePickerState(this.state)));
+    if (this.history.undo.length > MAX_UNDO_STEPS) this.history.undo.shift();
+    this.state = this.history.redo.pop();
+    this.saveState();
+    this.syncControls();
+    this.requestDraw();
+  }
+
+  onKeyDown(event) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "z" && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.undoState();
+    } else if ((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.redoState();
+    }
   }
 
   setMode(nextMode) {
@@ -663,30 +807,46 @@ class SegmentPickerController {
     }
 
     if (this.isBrushMode()) {
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
       for (const stroke of this.draftStrokes) {
         const erasing = this.isCutMode() !== Boolean(stroke.erase);
+        const isSquare = stroke.shape === "square";
+        ctx.lineCap = isSquare ? "butt" : "round";
+        ctx.lineJoin = isSquare ? "miter" : "round";
+        ctx.globalAlpha = stroke.opacity ?? 1;
         ctx.strokeStyle = erasing ? "rgba(20,20,20,0.65)" : "rgba(255,0,255,0.55)";
         ctx.fillStyle = ctx.strokeStyle;
         const [x0, y0] = stroke.pts[0];
-        ctx.beginPath();
-        ctx.arc(fit.x + x0 * fit.w, fit.y + y0 * fit.h, stroke.r * fit.w, 0, 2 * Math.PI);
-        ctx.fill();
+        const rPx = stroke.r * fit.w;
+        if (isSquare) {
+          ctx.fillRect(fit.x + x0 * fit.w - rPx, fit.y + y0 * fit.h - rPx, rPx * 2, rPx * 2);
+        } else {
+          ctx.beginPath();
+          ctx.arc(fit.x + x0 * fit.w, fit.y + y0 * fit.h, rPx, 0, 2 * Math.PI);
+          ctx.fill();
+        }
         if (stroke.pts.length > 1) {
-          ctx.lineWidth = 2 * stroke.r * fit.w;
+          ctx.lineWidth = 2 * rPx;
           ctx.beginPath();
           ctx.moveTo(fit.x + x0 * fit.w, fit.y + y0 * fit.h);
           for (const [px, py] of stroke.pts.slice(1)) ctx.lineTo(fit.x + px * fit.w, fit.y + py * fit.h);
           ctx.stroke();
         }
       }
+      ctx.globalAlpha = 1;
       if (this.pointerCursor) {
+        const effectiveErase = this.isCutMode() !== (Boolean(this.brushSettings.erasing) !== Boolean(this.shiftHeld));
+        const rPx = this.brushSettings.radius * fit.w;
+        const cx = fit.x + this.pointerCursor.x * fit.w;
+        const cy = fit.y + this.pointerCursor.y * fit.h;
         ctx.lineWidth = Math.max(1, fit.w / 500);
-        ctx.strokeStyle = this.isCutMode() !== this.shiftHeld ? "#f43f5e" : "#ffffff";
-        ctx.beginPath();
-        ctx.arc(fit.x + this.pointerCursor.x * fit.w, fit.y + this.pointerCursor.y * fit.h, this.brushRadius * fit.w, 0, 2 * Math.PI);
-        ctx.stroke();
+        ctx.strokeStyle = effectiveErase ? "#f43f5e" : "#ffffff";
+        if (this.brushSettings.shape === "square") {
+          ctx.strokeRect(cx - rPx, cy - rPx, rPx * 2, rPx * 2);
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx, cy, rPx, 0, 2 * Math.PI);
+          ctx.stroke();
+        }
       }
     }
   }
@@ -708,8 +868,15 @@ class SegmentPickerController {
     this.undoPointButton.disabled = !this.draftPoints.length;
 
     const showBrush = this.isBrushMode();
-    this.brushLabel.style.display = showBrush ? "" : "none";
-    this.brushSlider.style.display = showBrush ? "" : "none";
+    this.brushToolbar.style.display = showBrush ? "flex" : "none";
+    this.brushShapeButton.textContent = this.brushSettings.shape === "square" ? "Square" : "Circle";
+    this.brushRadiusControl.input.value = String(this.brushSettings.radius);
+    this.brushOpacityControl.input.value = String(this.brushSettings.opacity);
+    this.brushHardnessControl.input.value = String(this.brushSettings.hardness);
+    this.brushEraserButton.setAttribute("aria-pressed", String(Boolean(this.brushSettings.erasing)));
+    this.brushEraserButton.style.background = this.brushSettings.erasing ? "rgba(255,165,64,.30)" : "rgba(0,0,0,.25)";
+    this.undoButton.disabled = !this.history.undo.length;
+    this.redoButton.disabled = !this.history.redo.length;
     this.clearButton.disabled = !this.state.selected.length;
     this.canvas.style.cursor = showBrush ? "crosshair" : showPoints ? "crosshair" : "pointer";
 
@@ -789,6 +956,7 @@ class SegmentPickerController {
   }
 
   toggleSelection(id) {
+    this.pushUndoSnapshot();
     this.state.selected = this.isSelected(id) ? this.state.selected.filter((item) => item !== id) : [...this.state.selected, id];
     this.saveState();
     this.syncControls();
@@ -834,6 +1002,7 @@ class SegmentPickerController {
         this.errorMessage = entry.text ? `Nothing found for "${entry.text}".` : "Empty mask produced.";
         return;
       }
+      this.pushUndoSnapshot();
       this.state.added = [...this.state.added.filter((item) => item.id !== entry.id), entry];
       const numMatch = entry.id.match(/(\d+)$/);
       this.state.next = Math.max(this.state.next, Number(numMatch?.[1] || 0) + 1);
@@ -877,6 +1046,7 @@ class SegmentPickerController {
         target: targetId,
         edits: targetEdits,
       });
+      this.pushUndoSnapshot();
       this.state.added = nextAdded;
       this.state.next += 1;
       const updated = res.objects?.[0];
@@ -896,6 +1066,7 @@ class SegmentPickerController {
 
   async resetObjectEdits(targetId) {
     if (!this.panelData) return;
+    this.pushUndoSnapshot();
     const editIds = new Set(this.state.added.filter((item) => item.target === targetId).map((item) => item.id));
     this.state.added = this.state.added.filter((item) => !editIds.has(item.id));
     this.saveState();
@@ -919,6 +1090,7 @@ class SegmentPickerController {
   }
 
   removeAddedEntry(entryId) {
+    this.pushUndoSnapshot();
     this.state.added = this.state.added.filter((item) => item.id !== entryId);
     const removedIds = new Set(this.objects().filter((obj) => obj.entry === entryId).map((obj) => obj.id));
     this.state.selected = this.state.selected.filter((id) => !removedIds.has(id));
@@ -952,6 +1124,19 @@ class SegmentPickerController {
     if (!this.draftStrokes.length || !this.panelData) return;
     const allStrokes = this.draftStrokes;
     this.draftStrokes = [];
+    if (this.mode === "eraser") {
+      const existingEraser = findImageEraserEntry(this.state, this.panelData.image_key);
+      if (existingEraser) {
+        for (const obj of this.objects()) {
+          if (obj.entry === existingEraser.id) this.loadedMasks.delete(obj.id);
+        }
+        await this.addEntry({
+          ...existingEraser,
+          strokes: [...(existingEraser.strokes || []), ...allStrokes],
+        });
+        return;
+      }
+    }
     const targetId = this.mode === "brush" ? resolveBrushTarget(allStrokes[0], this.objects(), this.state.selected, this.loadedMasks) : null;
     if (targetId) {
       await this.applyTargetEdit(targetId, allStrokes);
@@ -994,7 +1179,15 @@ class SegmentPickerController {
       this.painting = true;
       this.shiftHeld = event.shiftKey;
       this.canvas.setPointerCapture?.(event.pointerId);
-      this.draftStrokes.push({ r: this.brushRadius, pts: [[pt.x, pt.y]], ...(event.shiftKey ? { erase: true } : {}) });
+      const isErasing = Boolean(this.brushSettings.erasing) !== Boolean(event.shiftKey);
+      this.draftStrokes.push({
+        r: this.brushSettings.radius,
+        shape: this.brushSettings.shape,
+        opacity: this.brushSettings.opacity,
+        hardness: this.brushSettings.hardness,
+        pts: [[pt.x, pt.y]],
+        ...(isErasing ? { erase: true } : {}),
+      });
       this.requestDraw();
     }
   }
