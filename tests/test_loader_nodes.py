@@ -1,20 +1,11 @@
-import pytest
+import json
+import logging
 import re
 
-from ..helpers.loader_helpers import (
-    apply_lora_stack_to_model,
-    build_lora_stack_dynamic_combo,
-    extract_lora_stack_entries,
-    extract_transformer_block_index,
-    filter_lora_patches,
-    parse_block_ranges,
-    parse_layer_patterns,
-)
-from ..nodes.loader_nodes import (
-    UC_LoraLoaderModelOnly,
-    UC_LoraStack,
-    UC_LoraStackLoaderModelOnly,
-)
+import pytest
+
+from ..helpers.loader_helpers import apply_lora_stack_to_model, extract_lora_stack_entries, extract_transformer_block_index, filter_lora_patches, parse_block_ranges, parse_layer_patterns, parse_lora_stack_config
+from ..nodes.loader_nodes import UC_LoraLoaderModelOnly, UC_LoraStack, UC_LoraStackLoaderModelOnly
 
 
 def test_parse_block_ranges_valid():
@@ -55,30 +46,14 @@ def test_parse_layer_patterns_invalid():
 
 
 def test_extract_transformer_block_index():
-    assert extract_transformer_block_index(
-        "diffusion_model.input_blocks.1.1.transformer_blocks.0.attn1.to_q.weight"
-    ) == 0
-    assert extract_transformer_block_index(
-        "diffusion_model.output_blocks.4.1.transformer_blocks.2.attn1.to_q.weight"
-    ) == 2
-    assert extract_transformer_block_index(
-        "diffusion_model.double_blocks.3.img_attn.qkv.weight"
-    ) == 3
-    assert extract_transformer_block_index(
-        "diffusion_model.single_blocks.15.linear1.weight"
-    ) == 15
-    assert extract_transformer_block_index(
-        "diffusion_model.joint_blocks.5.x_block.attn.qkv.weight"
-    ) == 5
-    assert extract_transformer_block_index(
-        "diffusion_model.blocks.4.self_attn.q.weight"
-    ) == 4
-    assert extract_transformer_block_index(
-        "diffusion_model.layers.7.attention.qkv.weight"
-    ) == 7
-    assert extract_transformer_block_index(
-        "diffusion_model.transformer_blocks.9.attn1.to_q.weight"
-    ) == 9
+    assert extract_transformer_block_index("diffusion_model.input_blocks.1.1.transformer_blocks.0.attn1.to_q.weight") == 0
+    assert extract_transformer_block_index("diffusion_model.output_blocks.4.1.transformer_blocks.2.attn1.to_q.weight") == 2
+    assert extract_transformer_block_index("diffusion_model.double_blocks.3.img_attn.qkv.weight") == 3
+    assert extract_transformer_block_index("diffusion_model.single_blocks.15.linear1.weight") == 15
+    assert extract_transformer_block_index("diffusion_model.joint_blocks.5.x_block.attn.qkv.weight") == 5
+    assert extract_transformer_block_index("diffusion_model.blocks.4.self_attn.q.weight") == 4
+    assert extract_transformer_block_index("diffusion_model.layers.7.attention.qkv.weight") == 7
+    assert extract_transformer_block_index("diffusion_model.transformer_blocks.9.attn1.to_q.weight") == 9
 
     assert extract_transformer_block_index("diffusion_model.time_in.in_layer.weight") is None
     assert extract_transformer_block_index("diffusion_model.final_layer.linear.weight") is None
@@ -144,18 +119,14 @@ def test_filter_lora_patches_combined_and():
     }
 
     # Whitelist: block 0 only AND img_attn; plus time_in explicitly specified in regex
-    whitelisted = filter_lora_patches(
-        patches, "img_attn\ntime_in", "0", whitelist=True
-    )
+    whitelisted = filter_lora_patches(patches, "img_attn\ntime_in", "0", whitelist=True)
     assert set(whitelisted.keys()) == {
         "diffusion_model.double_blocks.0.img_attn.qkv.weight",
         "diffusion_model.time_in.in_layer.weight",
     }
 
     # Blacklist: block 0 img_attn and time_in excluded; rest retained
-    blacklisted = filter_lora_patches(
-        patches, "img_attn\ntime_in", "0", whitelist=False
-    )
+    blacklisted = filter_lora_patches(patches, "img_attn\ntime_in", "0", whitelist=False)
     assert set(blacklisted.keys()) == {
         "diffusion_model.double_blocks.0.txt_attn.qkv.weight",
         "diffusion_model.double_blocks.1.img_attn.qkv.weight",
@@ -190,41 +161,66 @@ def test_uc_lora_stack_loader_model_only_schema():
     assert "lora stack" in schema.search_aliases
 
     input_names = [inp.id for inp in schema.inputs]
-    assert input_names == ["model", "add_lora"]
+    assert input_names == ["model", "lora_stack_state", "stack_config"]
     output_names = [out.id for out in schema.outputs]
-    assert output_names == ["model"]
+    assert output_names == ["model", "stack_config"]
 
-    # Verify DynamicCombo structure
-    combo = schema.inputs[1]
-    assert combo.id == "add_lora"
-    assert len(combo.options) == 2
-    assert combo.options[0].key == "False"
-    assert combo.options[0].inputs == []
-    assert combo.options[1].key == "True"
+    # Flat JSON state widget: hidden by the DOM table, serialized as a string.
+    # socketless keeps it widget-only so the frontend never creates a phantom
+    # input slot for it that would compete with stack_config in hit-testing.
+    state = schema.inputs[1]
+    assert state.default == "[]"
+    assert state.multiline is False
+    assert state.socketless is True
+    assert state.advanced is True
 
-    # Level 1 inputs inside option "True"
-    sub_inputs = combo.options[1].inputs
-    sub_ids = [inp.id for inp in sub_inputs]
-    assert sub_ids == ["lora_name", "strength_model", "enabled", "add_lora_2"]
+    # stack_config: optional advanced input plus a serialized output.
+    config_in = schema.inputs[2]
+    assert config_in.optional is True
+    assert config_in.advanced is True
+    assert schema.outputs[1].display_name == "stack_config"
 
-    # Verify depth 15 termination
-    curr = combo
-    for depth in range(1, 16):
-        true_opt = next(o for o in curr.options if o.key == "True")
-        ids = [inp.id for inp in true_opt.inputs]
-        assert "lora_name" in ids
-        assert "strength_model" in ids
-        assert "enabled" in ids
-        if depth < 15:
-            assert f"add_lora_{depth + 1}" in ids
-            curr = next(inp for inp in true_opt.inputs if inp.id == f"add_lora_{depth + 1}")
-        else:
-            assert len(ids) == 3  # Terminal level has no next add_lora combo
 
-    # Verify serialization without circular reference
-    dict_repr = combo.as_dict()
-    assert dict_repr is not None
-    assert "options" in dict_repr
+def test_parse_lora_stack_config():
+    from ..helpers.loader_helpers import LORA_STACK_CONFIG_TEMPLATE
+
+    # Empty and invalid input degrade to no entries with the fillable template.
+    entries, serialized = parse_lora_stack_config()
+    assert entries == []
+    assert serialized == LORA_STACK_CONFIG_TEMPLATE
+    entries, _ = parse_lora_stack_config(lora_stack_state="not json")
+    assert entries == []
+
+    # Flat JSON state parses; strength clamps; rows without a name drop.
+    state = json.dumps([
+        {
+            "lora_name": "a.safetensors",
+            "strength": 0.7,
+            "enabled": True
+        },
+        {
+            "lora_name": "b.safetensors",
+            "strength": 999,
+            "enabled": "false"
+        },
+        {
+            "lora_name": "   ",
+            "strength": 1.0
+        },
+    ])
+    entries, serialized = parse_lora_stack_config(lora_stack_state=state)
+    assert len(entries) == 2
+    assert entries[0] == {"lora_name": "a.safetensors", "strength": 0.7, "strength_model": 0.7, "enabled": True}
+    assert entries[1]["strength"] == 100.0
+    assert entries[1]["enabled"] is False
+    assert json.loads(serialized)[1]["lora_name"] == "b.safetensors"
+
+    # A non-empty stack_config overrides the table state; whitespace does not.
+    override = json.dumps([{"lora_name": "c.safetensors", "strength": 0.25}])
+    entries, _ = parse_lora_stack_config(lora_stack_state="[]", stack_config=override)
+    assert [e["lora_name"] for e in entries] == ["c.safetensors"]
+    entries, _ = parse_lora_stack_config(lora_stack_state=state, stack_config="   ")
+    assert len(entries) == 2
 
 
 def test_extract_lora_stack_entries():
@@ -290,9 +286,10 @@ def test_extract_lora_stack_entries():
     assert kw_entries[0]["strength_model"] == 0.75
 
 
-def test_apply_lora_stack_to_model(monkeypatch):
+def test_apply_lora_stack_to_model(monkeypatch, caplog):
     load_calls = []
     patch_calls = []
+    caplog.set_level(logging.INFO)
 
     def mock_get_full_path_or_raise(folder, name):
         return f"/mock/path/{name}"
@@ -305,19 +302,35 @@ def test_apply_lora_stack_to_model(monkeypatch):
         patch_calls.append((lora, strength_model, lora_metadata))
         return (f"patched({model}+{lora['weight']})", None)
 
-    import folder_paths
-    import comfy.utils
     import comfy.sd
+    import comfy.utils
+    import folder_paths
 
     monkeypatch.setattr(folder_paths, "get_full_path_or_raise", mock_get_full_path_or_raise)
     monkeypatch.setattr(comfy.utils, "load_torch_file", mock_load_torch_file)
     monkeypatch.setattr(comfy.sd, "load_lora_for_models", mock_load_lora_for_models)
 
     entries = [
-        {"lora_name": "lora_a.safetensors", "strength_model": 0.8, "enabled": True},
-        {"lora_name": "lora_b.safetensors", "strength_model": 0.5, "enabled": False},  # skipped
-        {"lora_name": "lora_c.safetensors", "strength_model": 0.0, "enabled": True},   # skipped
-        {"lora_name": "lora_d.safetensors", "strength_model": 0.4, "enabled": True},
+        {
+            "lora_name": "lora_a.safetensors",
+            "strength_model": 0.8,
+            "enabled": True
+        },
+        {
+            "lora_name": "lora_b.safetensors",
+            "strength_model": 0.5,
+            "enabled": False
+        },  # skipped
+        {
+            "lora_name": "lora_c.safetensors",
+            "strength_model": 0.0,
+            "enabled": True
+        },  # skipped
+        {
+            "lora_name": "lora_d.safetensors",
+            "strength_model": 0.4,
+            "enabled": True
+        },
     ]
 
     model = "base_model"
@@ -332,6 +345,12 @@ def test_apply_lora_stack_to_model(monkeypatch):
     assert patch_calls[1][1] == 0.4
     assert res_model == "patched(patched(base_model+/mock/path/lora_a.safetensors)+/mock/path/lora_d.safetensors)"
 
+    # Each applied LoRA is logged for run confirmation; skipped rows are not.
+    assert "[UtilsCollection LoraStack] Applying 'lora_a.safetensors' @ 0.80" in caplog.text
+    assert "[UtilsCollection LoraStack] Applying 'lora_d.safetensors' @ 0.40" in caplog.text
+    assert "lora_b.safetensors" not in caplog.text
+    assert "lora_c.safetensors" not in caplog.text
+
     # Second pass should reuse cache without reloading files
     load_calls.clear()
     res_model2, cache2 = apply_lora_stack_to_model(model, [entries[0]], cache=cache)
@@ -340,62 +359,75 @@ def test_apply_lora_stack_to_model(monkeypatch):
 
 
 def test_uc_lora_stack_loader_model_only_execution(monkeypatch):
-    import folder_paths
-    import comfy.utils
     import comfy.sd
+    import comfy.utils
+    import folder_paths
 
     monkeypatch.setattr(folder_paths, "get_full_path_or_raise", lambda f, n: f"/mock/{n}")
     monkeypatch.setattr(comfy.utils, "load_torch_file", lambda p, safe_load=True, return_metadata=True: ({"p": p}, None))
     monkeypatch.setattr(
         comfy.sd,
         "load_lora_for_models",
-        lambda m, c, l, sm, sc, lora_metadata=None: (f"{m}+lora({sm})", None),
+        lambda m, c, lora, sm, sc, lora_metadata=None: (f"{m}+lora({sm})", None),
     )
 
-    # 1. False add_lora returns base model untouched
-    out = UC_LoraStackLoaderModelOnly.execute("my_model", add_lora="False")
+    # 1. Default empty state: base model untouched, fillable template out.
+    out = UC_LoraStackLoaderModelOnly.execute("my_model")
     assert out.args[0] == "my_model"
+    assert json.loads(out.args[1]) == [{"lora_name": "", "strength": 1.0, "enabled": True}]
 
-    # 2. None add_lora returns base model untouched
-    out = UC_LoraStackLoaderModelOnly.execute("my_model", add_lora=None)
-    assert out.args[0] == "my_model"
-
-    # 3. Nested stack with 2 active LoRAs
-    stack_data = {
-        "add_lora": "True",
-        "lora_name": "lora_1.safetensors",
-        "strength_model": 1.0,
-        "enabled": True,
-        "add_lora_2": {
-            "add_lora_2": "True",
-            "lora_name": "lora_2.safetensors",
-            "strength_model": 0.5,
-            "enabled": True,
-            "add_lora_3": {
-                "add_lora_3": "False",
-            },
+    # 2. Flat JSON stack state applies each enabled LoRA.
+    state = json.dumps([
+        {
+            "lora_name": "lora_1.safetensors",
+            "strength": 1.0,
+            "enabled": True
         },
-    }
-    out = UC_LoraStackLoaderModelOnly.execute("my_model", add_lora=stack_data)
+        {
+            "lora_name": "lora_2.safetensors",
+            "strength": 0.5,
+            "enabled": True
+        },
+    ])
+    out = UC_LoraStackLoaderModelOnly.execute("my_model", lora_stack_state=state)
     assert out.args[0] == "my_model+lora(1.0)+lora(0.5)"
+    assert json.loads(out.args[1])[0]["lora_name"] == "lora_1.safetensors"
+
+    # 3. Disabled rows are skipped but kept in the serialized output.
+    state = json.dumps([
+        {
+            "lora_name": "lora_1.safetensors",
+            "strength": 1.0,
+            "enabled": True
+        },
+        {
+            "lora_name": "lora_2.safetensors",
+            "strength": 0.5,
+            "enabled": False
+        },
+    ])
+    out = UC_LoraStackLoaderModelOnly.execute("my_model", lora_stack_state=state)
+    assert out.args[0] == "my_model+lora(1.0)"
+    assert len(json.loads(out.args[1])) == 2
+
+    # 4. A non-empty stack_config overrides the table state.
+    override = json.dumps([{"lora_name": "override.safetensors", "strength": 0.25, "enabled": True}])
+    out = UC_LoraStackLoaderModelOnly.execute("my_model", lora_stack_state="[]", stack_config=override)
+    assert out.args[0] == "my_model+lora(0.25)"
 
 
 def test_uc_lora_stack_with_comfy_v3_pipeline(monkeypatch):
-    from comfy_api.latest._io import (
-        build_nested_inputs,
-        create_input_dict_v1,
-        get_finalized_class_inputs,
-    )
-    import folder_paths
-    import comfy.utils
     import comfy.sd
+    import comfy.utils
+    import folder_paths
+    from comfy_api.latest._io import build_nested_inputs, create_input_dict_v1, get_finalized_class_inputs
 
     monkeypatch.setattr(folder_paths, "get_full_path_or_raise", lambda f, n: f"/mock/{n}")
     monkeypatch.setattr(comfy.utils, "load_torch_file", lambda p, safe_load=True, return_metadata=True: ({"p": p}, None))
     monkeypatch.setattr(
         comfy.sd,
         "load_lora_for_models",
-        lambda m, c, l, sm, sc, lora_metadata=None: (f"{m}+{l['p']}({sm})", None),
+        lambda m, c, lora, sm, sc, lora_metadata=None: (f"{m}+{lora['p']}({sm})", None),
     )
 
     schema = UC_LoraStackLoaderModelOnly.define_schema()
@@ -404,15 +436,18 @@ def test_uc_lora_stack_with_comfy_v3_pipeline(monkeypatch):
     # Simulate live inputs from ComfyUI frontend
     live_inputs = {
         "model": "base_diffusion_model",
-        "add_lora": "True",
-        "add_lora.lora_name": "comic_style.safetensors",
-        "add_lora.strength_model": 0.8,
-        "add_lora.enabled": True,
-        "add_lora.add_lora_2": "True",
-        "add_lora.add_lora_2.lora_name": "detail_enhancer.safetensors",
-        "add_lora.add_lora_2.strength_model": 0.4,
-        "add_lora.add_lora_2.enabled": True,
-        "add_lora.add_lora_2.add_lora_3": "False",
+        "lora_stack_state": json.dumps([
+            {
+                "lora_name": "comic_style.safetensors",
+                "strength": 0.8,
+                "enabled": True
+            },
+            {
+                "lora_name": "detail_enhancer.safetensors",
+                "strength": 0.4,
+                "enabled": True
+            },
+        ]),
     }
 
     finalized, _, v3_data = get_finalized_class_inputs(schema_dict, live_inputs)
@@ -504,7 +539,7 @@ def test_uc_lora_stack_execution():
         nls.comfy.sd.load_lora_for_models = mock_apply
 
         res = LoadLoraModel.execute("base_model", loras)
-        assert res.result == ("base_model+patched(0.8)",)
+        assert res.result == ("base_model+patched(0.8)", )
         assert len(applied_calls) == 1  # second was disabled so not applied
     finally:
         nls._load_lora_file = orig_load
@@ -513,24 +548,33 @@ def test_uc_lora_stack_execution():
 
 def test_load_lora_model_link_validation_and_execution(monkeypatch):
     import asyncio
+
     import execution
     import folder_paths
-    import nodes
     from comfy_extras.nodes_lora_stack import LoadLoraModel
+
+    import nodes
+
     from ..helpers.loader_helpers import enable_dynamic_group_link_support
 
     enable_dynamic_group_link_support()
     monkeypatch.setattr(folder_paths, "get_filename_list", lambda _: ["test_lora.safetensors"])
 
     class DummyLoader:
+
         @classmethod
-        def INPUT_TYPES(s): return {"required": {}}
-        RETURN_TYPES = ("MODEL",)
+        def INPUT_TYPES(s):
+            return {"required": {}}
+
+        RETURN_TYPES = ("MODEL", )
         FUNCTION = "exec"
 
     class DummyOutput:
+
         @classmethod
-        def INPUT_TYPES(s): return {"required": {"model": ("MODEL",)}}
+        def INPUT_TYPES(s):
+            return {"required": {"model": ("MODEL", )}}
+
         RETURN_TYPES = ()
         OUTPUT_NODE = True
         FUNCTION = "exec"
@@ -550,18 +594,27 @@ def test_load_lora_model_link_validation_and_execution(monkeypatch):
                 "add_lora.enabled": True,
             },
         },
-        "2": {"class_type": "DummyLoader", "inputs": {}},
+        "2": {
+            "class_type": "DummyLoader",
+            "inputs": {}
+        },
         "3": {
             "class_type": "LoadLoraModel",
-            "inputs": {"model": ["2", 0], "loras": ["1", 0]},
+            "inputs": {
+                "model": ["2", 0],
+                "loras": ["1", 0]
+            },
         },
-        "4": {"class_type": "DummyOutput", "inputs": {"model": ["3", 0]}},
+        "4": {
+            "class_type": "DummyOutput",
+            "inputs": {
+                "model": ["3", 0]
+            }
+        },
     }
 
     # Verify that validate_prompt passes without DynamicGroup '0 rows' error
-    valid, errors, outputs, node_errors = asyncio.run(
-        execution.validate_prompt("test_prompt", prompt, None)
-    )
+    valid, errors, outputs, node_errors = asyncio.run(execution.validate_prompt("test_prompt", prompt, None))
     assert valid is True
     assert errors is None
     assert node_errors == {}

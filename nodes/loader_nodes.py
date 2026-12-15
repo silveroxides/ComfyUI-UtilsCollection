@@ -1,15 +1,16 @@
-import comfy
-from folder_paths import get_filename_list, get_folder_paths, get_full_path_or_raise
 from comfy.sd import load_lora_for_models
 from comfy.utils import load_torch_file
 from comfy_api.latest import io
-from ..helpers.loader_helpers import apply_lora_stack_to_model, build_lora_stack_dynamic_combo, extract_lora_stack_entries, load_filtered_lora_for_model, load_sam31_checkpoint
+from folder_paths import get_filename_list, get_folder_paths, get_full_path_or_raise
+
+from ..helpers.loader_helpers import apply_lora_stack_to_model, build_lora_stack_dynamic_combo, extract_lora_stack_entries, load_filtered_lora_for_model, load_sam31_checkpoint, parse_lora_stack_config
 
 _LORA_LOADER_CACHE = None
 _LORA_STACK_CACHE = {}
 
 
 class UC_LoraLoaderCLIPOnly(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -28,7 +29,7 @@ class UC_LoraLoaderCLIPOnly(io.ComfyNode):
     def execute(cls, clip, lora_name: str, strength_clip: float) -> io.NodeOutput:
         global _LORA_LOADER_CACHE
         if strength_clip == 0:
-            return (io.NodeOutput(clip),)
+            return (io.NodeOutput(clip), )
         # Placeholder for actual LoRA loading logic
         lora_path = get_full_path_or_raise("loras", lora_name)
         lora = None
@@ -48,6 +49,7 @@ class UC_LoraLoaderCLIPOnly(io.ComfyNode):
 
 
 class UC_LoraLoaderModelOnly(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -74,6 +76,7 @@ class UC_LoraLoaderModelOnly(io.ComfyNode):
 
 
 class UC_SAM31CheckpointLoader(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
@@ -93,27 +96,36 @@ class UC_SAM31CheckpointLoader(io.ComfyNode):
 
 
 class UC_LoraStackLoaderModelOnly(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
             node_id="UC_LoraStackLoaderModelOnly",
             display_name="Load LoRA Stack (Model Only)",
             category="advanced/model",
-            description="Applies a stack of LoRAs to a diffusion model using a recursive DynamicCombo template.",
+            description="Applies a stack of LoRAs to a diffusion model using a compact interactive table.",
             search_aliases=["lora", "lora stack", "load lora stack", "lora loader", "stack loader"],
-            inputs=[io.Model.Input("model", tooltip="The diffusion model the LoRA stack will be applied to."), build_lora_stack_dynamic_combo(depth=1, max_depth=15)],
-            outputs=[io.Model.Output("model", display_name="model", tooltip="The diffusion model with all enabled LoRAs applied.")],
+            inputs=[
+                io.Model.Input("model", tooltip="The diffusion model the LoRA stack will be applied to."),
+                io.String.Input("lora_stack_state", default="[]", multiline=False, socketless=True, advanced=True, tooltip="Serialized LoRA stack table state."),
+                io.String.Input("stack_config", optional=True, force_input=True, advanced=True, tooltip="Optional text or JSON LoRA stack specification. Overrides the table state when connected and non-empty. Use the stack_config output to get the exact formatting, then drive this input via API or MCP more easily than editing the table."),
+            ],
+            outputs=[
+                io.Model.Output("model", display_name="model", tooltip="The diffusion model with all enabled LoRAs applied."),
+                io.String.Output("stack_config", display_name="stack_config", tooltip="Serialized LoRA stack settings used by this node (or a fillable template when empty)."),
+            ],
         )
 
     @classmethod
-    def execute(cls, model, add_lora=None, **kwargs) -> io.NodeOutput:
+    def execute(cls, model, lora_stack_state="[]", stack_config=None, **kwargs) -> io.NodeOutput:
         global _LORA_STACK_CACHE
-        entries = extract_lora_stack_entries(add_lora, **kwargs)
+        entries, serialized_config = parse_lora_stack_config(lora_stack_state=lora_stack_state, stack_config=stack_config)
         new_model, _LORA_STACK_CACHE = apply_lora_stack_to_model(model=model, lora_entries=entries, cache=_LORA_STACK_CACHE)
-        return io.NodeOutput(new_model)
+        return io.NodeOutput(new_model, serialized_config)
 
 
 class UC_LoraStack(io.ComfyNode):
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         return io.Schema(
