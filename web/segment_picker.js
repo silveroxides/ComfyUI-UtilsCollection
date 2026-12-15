@@ -201,6 +201,7 @@ class SegmentPickerController {
       width: "100%",
       height: "100%",
       minHeight: "0",
+      overflow: "hidden",
       padding: "4px",
       color: "var(--input-text, #ddd)",
       font: "12px sans-serif",
@@ -213,6 +214,7 @@ class SegmentPickerController {
       flex: "1 1 auto",
       minHeight: "0",
       minWidth: "0",
+      overflow: "hidden",
     });
 
     this.stage = element("div", {
@@ -703,6 +705,7 @@ class SegmentPickerController {
       this.applyingLayoutSize = true;
       try {
         this.node.setSize?.(next);
+        this.node.setDirtyCanvas?.(true, true);
       } finally {
         this.applyingLayoutSize = false;
       }
