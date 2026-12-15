@@ -12,6 +12,7 @@ import {
   editorWidgetHeight,
   flexContentWidth,
   growNodeSize,
+  inlinePanelLayout,
   naturalEditorWidth,
   previewHeight,
   wrapConnectionRefresh,
@@ -697,33 +698,31 @@ class SegmentPickerController {
     const toolbarWidth = this.measuredFlexWidth(this.promptBar, promptOverrides);
     const rootStyle = getComputedStyle(this.root);
     const gap = Number.parseFloat(rootStyle.rowGap || rootStyle.gap) || 0;
-    const panelWidth = 196 + gap;
-    this.layoutPanelWidth = 0;
 
-    const requiredWidth =
-      naturalEditorWidth({
-        coreWidth: Math.max(computed[0], 540),
-        toolbarWidth,
-        overlayWidths: [340],
-        chromeWidth: rootHorizontalChrome + widgetMargins,
-      }) + panelWidth;
-    this.layoutMinWidth = requiredWidth;
-    const nodeWidth = Math.max(requiredWidth, this.manualNodeSize[0] || 0);
-    const stageWidth = Math.max(240, nodeWidth - rootHorizontalChrome - widgetMargins - panelWidth);
+    const requiredWidth = naturalEditorWidth({
+      coreWidth: Math.max(computed[0], 540),
+      toolbarWidth,
+      overlayWidths: [340],
+      chromeWidth: rootHorizontalChrome + widgetMargins,
+    });
+    const panelLayout = inlinePanelLayout(Math.max(requiredWidth, this.manualNodeSize[0] || 0), rootHorizontalChrome + widgetMargins, 196, gap);
+    this.layoutPanelWidth = panelLayout.extraWidth;
+    this.layoutMinWidth = requiredWidth + panelLayout.extraWidth;
+    const nodeWidth = panelLayout.nodeWidth;
+    const stageWidth = panelLayout.previewWidth;
     const dims = this.dimensions();
     const stageHeight = previewHeight(stageWidth, dims.width, dims.height);
-    const effectiveStageHeight = Math.max(stageHeight, this.sidePanel.offsetHeight || 220);
-    this.stageRow.style.minHeight = `${effectiveStageHeight}px`;
+    this.stageRow.style.minHeight = `${stageHeight}px`;
     this.stage.style.minHeight = "0";
     this.stage.style.height = "auto";
     this.stage.style.aspectRatio = "auto";
-    this.sidePanel.style.maxHeight = `${effectiveStageHeight}px`;
+    this.sidePanel.style.maxHeight = `${stageHeight}px`;
     this.sidePanel.style.overflowY = "auto";
 
     const rootVerticalChrome = this.stylePixels(this.root, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
     const toolbarHeight = this.promptBar.offsetHeight || 36;
     const minimumHeight = editorWidgetHeight({
-      stageHeight: effectiveStageHeight,
+      stageHeight,
       toolbarHeight,
       layerGroupHeight: this.objectListGroup.offsetHeight || 52,
       chromeHeight: rootVerticalChrome,
@@ -733,7 +732,7 @@ class SegmentPickerController {
 
     const requiredNode = this.baseComputeSize?.() || this.node.computeSize?.() || [requiredWidth, minimumHeight];
     const next = growNodeSize(this.manualNodeSize, [nodeWidth, requiredNode[1]]);
-    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${effectiveStageHeight}:${panelWidth}`;
+    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${stageHeight}`;
     if (signature === this.layoutSignature) return;
     this.layoutSignature = signature;
     if (next[0] !== this.node.size?.[0] || next[1] !== this.node.size?.[1]) {
@@ -880,13 +879,18 @@ class SegmentPickerController {
 
   draw() {
     const canvas = this.canvas;
-    const width = Math.max(1, Math.floor(this.stage.clientWidth));
-    const height = Math.max(1, Math.floor(this.stage.clientHeight));
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
+    const width = this.stage.clientWidth;
+    const height = this.stage.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
     const fit = this.fitRect(width, height);
