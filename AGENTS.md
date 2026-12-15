@@ -307,6 +307,11 @@ Any failed gate blocks commit until refactored cleanly.
 - After synchronization, syntax, or escaping failure, inspect the scoped state
   and utility contract, then validate a deterministic correction before mutation.
   Do not restore dirty runtime data from HEAD or discard uncertain changes.
+- In VLM preset authorities (`*_vars.py`) and schema prompt descriptions: forbid
+  em/en dashes (`—`, `–`), non-essential semicolons (`;`), metafluff (`cinematic`,
+  `visceral`, `seamless`, `Note that`, `Make sure to`), and weak hedges (`try to`,
+  `should avoid`, `when possible`). Write short, direct sentences using binary
+  imperative rules (`State ...`, `Do not ...`, `Forbidden: ...`).
 
 ## UnifiedEfficientLoader safetensors I/O and registry scanner rules
 
