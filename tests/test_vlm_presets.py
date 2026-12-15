@@ -1411,7 +1411,7 @@ def test_minimax_h3_attr_transfer_multi_subject_contracts():
             assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own `<Subject {N}>` under `subject_definitions:` using its visible traits from `<Video 1>`." in instruction or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>." in instruction)
             assert ("When other subjects in `<Video 1>` have dialogue, attribute their `[SPEECH]` lines to their own `<Subject {N}> (S{x})` tag and never set their dialogue to be spoken by the reference-replaced subject." in instruction or "When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{x}) tag and never set their dialogue to be spoken by the reference-replaced subject." in instruction)
             assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from `<Video 1>`." in instruction or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>." in instruction)
-            assert ("Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it; if other subjects in `<Video 1>` have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction or "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it; if other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction)
+            assert ("Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it. If other subjects in `<Video 1>` have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction or "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it. If other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction)
             assert "`<Subject {N}>` is a {visual description of the subject that will be used in the video}, referenced from `<Picture {N}>`." in instruction or "<Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}>." in instruction
             assert "where on-screen subject(s) are replaced by defined `<Subject {N}>` entities from `<Picture {N}>`" in instruction or "where on-screen subject(s) are replaced by defined <Subject {N}> entities from <Picture {N}>" in instruction
             assert "with source subjects replaced by defined `<Subject {N}>` entities" in instruction or "with source subjects replaced by defined <Subject {N}> entities" in instruction
@@ -1421,11 +1421,11 @@ def test_minimax_h3_attr_transfer_multi_subject_contracts():
     for collection in (vlm_presets.system_instructions_vlm, vlm_motion_presets.motion_system_instructions_vlm):
         attr_transfer = collection["video_timeline_minimax_h3_ref2va_attribute_transfer"]
         assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own `<Subject {N}>` under `subject_definitions:` using its visible traits from `<Video 1>`." in attr_transfer or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>." in attr_transfer)
-        assert "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it; if other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in attr_transfer
+        assert "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it. If other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in attr_transfer
 
         ref2va_general = collection["video_timeline_minimax_h3_ref2va_general"]
         assert "define every other non-replaced subject present in <Video N> as its own <Subject N> using its visible traits from <Video N>." in ref2va_general
-        assert "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it; if other subjects in the video have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in ref2va_general
+        assert "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it. If other subjects in the video have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in ref2va_general
 
     for query_key in ("h3_ref2va_attr_transfer_audio_timbre", "h3_ref2va_attr_transfer_audio_copy", "h3_ref2va_attr_transfer_no_audio"):
         pref = vlm_presets.system_query_additional_vlm[f"{query_key}_prefix"]
@@ -1560,7 +1560,7 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
             assert "opera, operatic arias" in inst, key
             assert "never misclassified as instrumental music" in inst, key
             assert "The segment introducing [Shot N] dictates the camera framing and shot scale" in inst, key
-            assert "intermediate segments inherit that framing automatically and must never" in inst, key
+            assert "Intermediate segments inherit that framing automatically and must never" in inst, key
 
 
 def test_minimax_h3_camera_motion_forbids_destination_and_arbitrary_examples():
@@ -1578,9 +1578,10 @@ def test_minimax_h3_camera_motion_forbids_destination_and_arbitrary_examples():
             inst = collection[key]
             for phrase in forbidden:
                 assert phrase not in inst, f"{key} still contains {phrase!r}"
+            assert ";" not in inst, f"{key} still contains non-essential semicolons"
             assert "without stating a destination angle, end framing, or reveal target" in inst, key
 
     schema_src = (CUSTOM_NODE_ROOT / "helpers" / "minimax_h3_response_schema_helpers.py").read_text(encoding="utf-8")
-    assert "never state a destination angle, end framing, or reveal target" in schema_src
+    assert "Never state a destination angle, end framing, or reveal target" in schema_src
     assert "without stating a destination angle, end framing, or reveal target" in schema_src
 
