@@ -290,6 +290,10 @@ Any failed gate blocks commit until refactored cleanly.
   `scripts/manage_vlm_preset_authorities.py`; never hand-edit runtime literals.
 - Whitespace inside preset strings is content. Do not trim or normalize it without
   explicit authorization.
+- All VLM preset authorities (`*_vars.py`) and generated runtime preset files
+  must remain strictly CRLF (`\r\n`) on disk and never be converted to LF or CR;
+  keep `text eol=crlf` in `.gitattributes` for every managed preset pair so
+  Linux/CI checkouts preserve CRLF bytes.
 - Run the tracked manager without `--apply`. After validation succeeds, synchronize only with the tracked
   manager's `--apply`. Rerun validation until synchronized before test changes
   or execution.
