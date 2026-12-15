@@ -1,3 +1,5 @@
+import json
+import logging
 import re
 from typing import Any, Sequence
 
@@ -427,6 +429,88 @@ def extract_lora_stack_entries(add_lora_data: Any = None, **kwargs: Any) -> list
     return entries
 
 
+# Strength bounds shared by the flat JSON stack state and the DOM table UI.
+LORA_STACK_STRENGTH_MIN = -100.0
+LORA_STACK_STRENGTH_MAX = 100.0
+LORA_STACK_STRENGTH_DEFAULT = 1.0
+LORA_STACK_MAX_ROWS = 15
+
+# Fillable template emitted on the stack_config output when no stack is set,
+# so a user can copy it, fill in LoRA names, and paste it back into the input.
+LORA_STACK_CONFIG_TEMPLATE = json.dumps(
+    [
+        {
+            "lora_name": "",
+            "strength": LORA_STACK_STRENGTH_DEFAULT,
+            "enabled": True
+        },
+    ],
+    indent=2,
+)
+
+
+def _coerce_lora_stack_row(raw: Any) -> dict[str, Any] | None:
+    """Normalize one raw stack entry to {lora_name, strength, enabled}, or None."""
+    if not isinstance(raw, dict):
+        return None
+    lora_name = raw.get("lora_name")
+    if not lora_name or not str(lora_name).strip():
+        return None
+    strength = raw.get("strength", raw.get("strength_model", LORA_STACK_STRENGTH_DEFAULT))
+    try:
+        strength = float(strength)
+    except (ValueError, TypeError):
+        strength = LORA_STACK_STRENGTH_DEFAULT
+    strength = min(LORA_STACK_STRENGTH_MAX, max(LORA_STACK_STRENGTH_MIN, strength))
+    enabled = raw.get("enabled", True)
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() in ("true", "1", "yes")
+    return {
+        "lora_name": str(lora_name).strip(),
+        "strength": strength,
+        "strength_model": strength,
+        "enabled": bool(enabled),
+    }
+
+
+def parse_lora_stack_config(lora_stack_state: Any = "[]", stack_config: Any = None) -> tuple[list[dict[str, Any]], str]:
+    """Parse the flat JSON stack state (and optional stack_config override) into entries.
+
+    ``stack_config`` (an optional connected input) wins when non-empty, so a
+    workflow can drive the stack from a string or JSON link instead of the
+    table. ``lora_stack_state`` is the serialized table state owned by the DOM
+    UI. Returns ``(entries, serialized_config)`` where ``serialized_config`` is
+    the canonical JSON written to the stack_config output (a fillable template
+    when the stack is empty).
+    """
+    source = lora_stack_state
+    if isinstance(stack_config, str) and stack_config.strip():
+        source = stack_config
+
+    rows: Any = None
+    if isinstance(source, str):
+        text = source.strip()
+        if text:
+            try:
+                rows = json.loads(text)
+            except json.JSONDecodeError:
+                rows = None
+    elif isinstance(source, (list, dict)):
+        rows = source
+
+    entries: list[dict[str, Any]] = []
+    if isinstance(rows, dict):
+        rows = [rows]
+    if isinstance(rows, list):
+        for raw in rows[:LORA_STACK_MAX_ROWS]:
+            entry = _coerce_lora_stack_row(raw)
+            if entry is not None:
+                entries.append(entry)
+
+    serialized = json.dumps(entries, indent=2) if entries else LORA_STACK_CONFIG_TEMPLATE
+    return entries, serialized
+
+
 def apply_lora_stack_to_model(
     model: Any,
     lora_entries: Sequence[dict[str, Any]],
@@ -443,6 +527,7 @@ def apply_lora_stack_to_model(
         if not lora_name or not enabled or strength == 0:
             continue
 
+        logging.info("[UtilsCollection LoraStack] Applying '%s' @ %.2f", lora_name, strength)
         lora_path = folder_paths.get_full_path_or_raise("loras", lora_name)
         ref_row_patched = _maybe_apply_minimax_h3_ref_row_lora(model, lora_path, strength)
         if ref_row_patched is not None:
