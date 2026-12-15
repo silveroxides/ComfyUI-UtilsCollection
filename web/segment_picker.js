@@ -258,14 +258,23 @@ class SegmentPickerController {
     });
     this.stage.append(this.canvas, this.status);
 
-    this.toolbar = element("div", {
+    this.sidePanel = element("div", {
       display: "flex",
+      flexDirection: "column",
+      gap: "6px",
+      width: "196px",
+      flex: "0 0 196px",
+      alignSelf: "flex-start",
+    });
+
+    this.toolbar = element("div", {
+      display: "grid",
+      gridTemplateColumns: "1fr 1fr",
+      gap: "4px",
+      padding: "4px",
+      boxSizing: "border-box",
+      width: "100%",
       flex: "0 0 auto",
-      flexDirection: "row",
-      flexWrap: "nowrap",
-      alignItems: "center",
-      gap: "5px",
-      padding: "4px 6px",
       border: "1px solid rgba(255,255,255,.16)",
       borderRadius: "4px",
       background: "rgba(0,0,0,.18)",
@@ -290,8 +299,17 @@ class SegmentPickerController {
       this.syncControls();
       this.requestDraw();
     });
+    this.clearButton.style.gridColumn = "1 / -1";
 
-    this.toolbar.append(this.segmentButton, ...this.modeButtons.values(), this.clearButton);
+    this.toolbar.append(
+      this.segmentButton,
+      this.modeButtons.get("points"),
+      this.modeButtons.get("select"),
+      this.modeButtons.get("cutout_points"),
+      this.modeButtons.get("brush"),
+      this.modeButtons.get("eraser"),
+      this.clearButton,
+    );
 
     this.promptBar = element("div", {
       display: "flex",
@@ -339,9 +357,8 @@ class SegmentPickerController {
     this.brushToolbar = element("div", {
       display: "none",
       boxSizing: "border-box",
-      width: "196px",
-      flex: "0 0 196px",
-      alignSelf: "flex-start",
+      width: "100%",
+      flex: "0 0 auto",
       flexDirection: "column",
       gap: "3px",
       padding: "4px",
@@ -492,8 +509,9 @@ class SegmentPickerController {
     });
     this.objectListGroup.append(this.caption, this.objectList);
 
-    this.stageRow.append(this.stage, this.brushToolbar);
-    this.root.append(this.stageRow, this.toolbar, this.promptBar, this.objectListGroup);
+    this.sidePanel.append(this.brushToolbar, this.toolbar);
+    this.stageRow.append(this.stage, this.sidePanel);
+    this.root.append(this.stageRow, this.promptBar, this.objectListGroup);
 
     this.root.addEventListener("keydown", (event) => this.onKeyDown(event));
     for (const eventName of ["pointerdown", "pointermove", "pointerup", "click", "dblclick"]) {
@@ -515,6 +533,7 @@ class SegmentPickerController {
       this.scheduleLayout();
     });
     this.resizeObserver.observe(this.stage);
+    this.resizeObserver.observe(this.sidePanel);
     this.resizeObserver.observe(this.toolbar);
     this.resizeObserver.observe(this.promptBar);
     this.resizeObserver.observe(this.brushToolbar);
@@ -658,12 +677,11 @@ class SegmentPickerController {
     const widgetMargins = (this.editorWidget?.margin || 0) * 2;
     const computed = this.baseComputeSize?.() || this.node.computeSize?.() || this.node.size || [0, 0];
     const promptOverrides = new Map([[this.textInput, 140]]);
-    const toolbarWidth = Math.max(this.measuredFlexWidth(this.toolbar), this.measuredFlexWidth(this.promptBar, promptOverrides));
+    const toolbarWidth = this.measuredFlexWidth(this.promptBar, promptOverrides);
     const rootStyle = getComputedStyle(this.root);
     const gap = Number.parseFloat(rootStyle.rowGap || rootStyle.gap) || 0;
-    const showBrushToolbar = this.brushToolbar.style.display !== "none";
-    const panelWidth = showBrushToolbar ? 196 + gap : 0;
-    this.layoutPanelWidth = panelWidth;
+    const panelWidth = 196 + gap;
+    this.layoutPanelWidth = 0;
 
     const requiredWidth =
       naturalEditorWidth({
@@ -673,25 +691,23 @@ class SegmentPickerController {
         chromeWidth: rootHorizontalChrome + widgetMargins,
       }) + panelWidth;
     this.layoutMinWidth = requiredWidth;
-    const nodeWidth = Math.max(requiredWidth, (this.manualNodeSize[0] || 0) + panelWidth);
+    const nodeWidth = Math.max(requiredWidth, this.manualNodeSize[0] || 0);
     const stageWidth = Math.max(240, nodeWidth - rootHorizontalChrome - widgetMargins - panelWidth);
     const dims = this.dimensions();
     const stageHeight = previewHeight(stageWidth, dims.width, dims.height);
-    const effectiveStageHeight = showBrushToolbar ? Math.max(stageHeight, this.brushToolbar.offsetHeight || 190) : stageHeight;
+    const effectiveStageHeight = Math.max(stageHeight, this.sidePanel.offsetHeight || 220);
     this.stage.style.minHeight = `${stageHeight}px`;
     this.stage.style.height = "auto";
     this.stage.style.aspectRatio = "auto";
 
     const rootVerticalChrome = this.stylePixels(this.root, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
-    const toolbarHeight =
-      (this.toolbar.offsetHeight || 36) +
-      (this.promptBar.offsetHeight || 36);
+    const toolbarHeight = this.promptBar.offsetHeight || 36;
     const minimumHeight = editorWidgetHeight({
       stageHeight: effectiveStageHeight,
       toolbarHeight,
       layerGroupHeight: this.objectListGroup.offsetHeight || 52,
       chromeHeight: rootVerticalChrome,
-      gaps: 3 * gap,
+      gaps: 2 * gap,
     });
     this.layoutMinHeight = minimumHeight;
 
