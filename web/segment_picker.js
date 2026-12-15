@@ -28,29 +28,45 @@ import {
   serializePickerState,
 } from "./segment_picker_model.js";
 
+import {
+  DEFAULT_BRUSH_SETTINGS,
+  PaintLayerCanvas,
+  interpolatedPoints,
+  normalizeBrushSettings,
+} from "./paint_brush.js";
+
 const NODE_TYPES = new Set(["UC_SAM3SegmentPicker"]);
 const ACTIVE_INSTANCES = new WeakMap();
 const BRUSH_SETTINGS_KEY = "uc_sam3_picker_brush_settings";
-const DEFAULT_BRUSH_SETTINGS = Object.freeze({ shape: "circle", radius: 0.025, opacity: 1, hardness: 1, erasing: false });
+const DEFAULT_BRUSH_RADIUS = 0.025;
 const MAX_UNDO_STEPS = 20;
 
-const clampNumber = (value, min, max, fallback) => {
-  const num = Number(value);
-  return Number.isFinite(num) ? Math.min(max, Math.max(min, num)) : fallback;
+const normalizePickerBrushSettings = (raw = {}) => {
+  const base = normalizeBrushSettings({
+    shape: raw?.shape,
+    opacity: raw?.opacity,
+    hardness: raw?.hardness,
+    erasing: Boolean(raw?.erasing),
+  });
+  const radiusNum = Number(raw?.radius);
+  const radius = Number.isFinite(radiusNum)
+    ? Math.min(0.08, Math.max(0.005, radiusNum))
+    : DEFAULT_BRUSH_RADIUS;
+  return {
+    shape: base.shape,
+    radius,
+    opacity: base.opacity,
+    hardness: base.hardness,
+    erasing: base.erasing,
+  };
 };
 
 const loadBrushSettings = () => {
   try {
     const raw = JSON.parse(localStorage.getItem(BRUSH_SETTINGS_KEY) || "{}");
-    return {
-      shape: raw?.shape === "square" ? "square" : "circle",
-      radius: clampNumber(raw?.radius, 0.005, 0.08, DEFAULT_BRUSH_SETTINGS.radius),
-      opacity: clampNumber(raw?.opacity, 0, 1, DEFAULT_BRUSH_SETTINGS.opacity),
-      hardness: clampNumber(raw?.hardness, 0, 1, DEFAULT_BRUSH_SETTINGS.hardness),
-      erasing: Boolean(raw?.erasing),
-    };
+    return normalizePickerBrushSettings(raw);
   } catch {
-    return { ...DEFAULT_BRUSH_SETTINGS };
+    return normalizePickerBrushSettings();
   }
 };
 
@@ -147,6 +163,7 @@ class SegmentPickerController {
     this.draftPoints = [];
     this.draftStrokes = [];
     this.brushSettings = loadBrushSettings();
+    this.brushPreview = new PaintLayerCanvas();
     this.history = { undo: [], redo: [] };
     this.painting = false;
     this.pointerCursor = null;
@@ -321,7 +338,8 @@ class SegmentPickerController {
       control.caption.style.flex = "1 1 auto";
       control.root.style.width = "100%";
       const applyValue = (nextVal) => {
-        const clamped = Number(clampNumber(nextVal, min, max, DEFAULT_BRUSH_SETTINGS[key]).toFixed(decimals));
+        const normalized = normalizePickerBrushSettings({ ...this.brushSettings, [key]: nextVal });
+        const clamped = Number(Math.min(max, Math.max(min, normalized[key])).toFixed(decimals));
         this.brushSettings[key] = clamped;
         control.input.value = String(clamped);
         saveBrushSettings(this.brushSettings);
@@ -856,32 +874,42 @@ class SegmentPickerController {
     }
 
     if (this.isBrushMode()) {
-      for (const stroke of this.draftStrokes) {
-        const erasing = this.isCutMode() !== Boolean(stroke.erase);
-        const isSquare = stroke.shape === "square";
-        ctx.lineCap = isSquare ? "butt" : "round";
-        ctx.lineJoin = isSquare ? "miter" : "round";
-        ctx.globalAlpha = stroke.opacity ?? 1;
-        ctx.strokeStyle = erasing ? "rgba(20,20,20,0.65)" : "rgba(255,0,255,0.55)";
-        ctx.fillStyle = ctx.strokeStyle;
-        const [x0, y0] = stroke.pts[0];
-        const rPx = stroke.r * fit.w;
-        if (isSquare) {
-          ctx.fillRect(fit.x + x0 * fit.w - rPx, fit.y + y0 * fit.h - rPx, rPx * 2, rPx * 2);
-        } else {
-          ctx.beginPath();
-          ctx.arc(fit.x + x0 * fit.w, fit.y + y0 * fit.h, rPx, 0, 2 * Math.PI);
-          ctx.fill();
-        }
-        if (stroke.pts.length > 1) {
-          ctx.lineWidth = 2 * rPx;
-          ctx.beginPath();
-          ctx.moveTo(fit.x + x0 * fit.w, fit.y + y0 * fit.h);
-          for (const [px, py] of stroke.pts.slice(1)) ctx.lineTo(fit.x + px * fit.w, fit.y + py * fit.h);
-          ctx.stroke();
+      if (this.draftStrokes.length) {
+        this.brushPreview.resize(this.canvas.width, this.canvas.height);
+        const strokeCtx = this.brushPreview.strokeContext;
+        for (const stroke of this.draftStrokes) {
+          if (!stroke.pts?.length) continue;
+          const erasing = this.isCutMode() !== Boolean(stroke.erase);
+          const rPx = Math.max(1, stroke.r * fit.w);
+          const texRadius = Math.min(250, Math.max(1, Math.round(rPx)));
+          const texture = this.brushPreview.texture({
+            shape: stroke.shape ?? DEFAULT_BRUSH_SETTINGS.shape,
+            color: erasing ? "#141414" : "#ff00ff",
+            size: texRadius,
+            opacity: 1,
+            hardness: stroke.hardness ?? DEFAULT_BRUSH_SETTINGS.hardness,
+          });
+          const drawSide = texture.width * (rPx / texRadius);
+          const spacing = Math.max(1, rPx * 0.2);
+          const toCanvasPt = ([nx, ny]) => ({ x: fit.x + nx * fit.w, y: fit.y + ny * fit.h });
+          const stampAt = (pt) => strokeCtx.drawImage(texture, pt.x - drawSide / 2, pt.y - drawSide / 2, drawSide, drawSide);
+
+          strokeCtx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+          let prev = toCanvasPt(stroke.pts[0]);
+          stampAt(prev);
+          for (let i = 1; i < stroke.pts.length; i++) {
+            const next = toCanvasPt(stroke.pts[i]);
+            for (const pt of interpolatedPoints(prev, next, spacing)) {
+              stampAt(pt);
+            }
+            prev = next;
+          }
+          ctx.save();
+          ctx.globalAlpha = (stroke.opacity ?? DEFAULT_BRUSH_SETTINGS.opacity) * (erasing ? 0.65 : 0.55);
+          ctx.drawImage(this.brushPreview.strokeCanvas, 0, 0);
+          ctx.restore();
         }
       }
-      ctx.globalAlpha = 1;
       if (this.pointerCursor) {
         const effectiveErase = this.isCutMode() !== (Boolean(this.brushSettings.erasing) !== Boolean(this.shiftHeld));
         const rPx = this.brushSettings.radius * fit.w;
