@@ -224,7 +224,7 @@ def test_last_frame_preset_uses_one_final_picture_and_l2va_alignment():
         "<Picture 1> (from [Shot N]) aligns with the S.SS-second mark of the "
         "target video."
     ) in instruction
-    assert "describe the operations that produce it" in instruction
+    assert "Describe the operations that produce it" in instruction
 
 
 def test_full_reference_preset_requires_explicit_asset_roles():

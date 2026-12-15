@@ -793,7 +793,7 @@ def build_minimax_h3_response_schema(
                 }
         root_props["subjects"] = {
             "type": "array",
-            "description": "Static reusable '<Subject N>' definitions (characters, creatures, objects, props, or environments/scenes; any entity assigned a <Subject N> label, including user-requested scene/environment subjects).",
+            "description": "Static reusable '<Subject N>' definitions (characters, creatures, objects, props, or environments/scenes, covering any entity assigned a <Subject N> label including user-requested scene/environment subjects).",
             "items": {
                 "type": "object",
                 "properties": subj_props,
@@ -968,7 +968,7 @@ def build_minimax_h3_response_schema(
         },
         "spoken_content": {
             "type": "string",
-            "description": "Exact verbatim intelligible human-language spoken words or character-sung lyrics only (never put animal vocalizations or phonetic animal onomatopoeia like 'chirp', 'meow', 'squeak', 'bark', 'purr', or 'roar', music descriptions, non-verbal sounds, or silence placeholders here). Total syllable count in this interval MUST fit `(end - prev_end) * SPS` (`4.0-4.5` SPS default baseline including pauses, `<= 5.5` SPS unless high-arousal or rapid delivery is explicitly required; never cram 8+ syllables into 1 second)."
+            "description": "Exact verbatim intelligible human-language spoken words or character-sung lyrics only (never put animal vocalizations or phonetic animal onomatopoeia like 'chirp', 'meow', 'squeak', 'bark', 'purr', or 'roar', music descriptions, non-verbal sounds, or silence placeholders here). Total syllable count in this interval MUST fit `(end - prev_end) * SPS` (`4.0-4.5` SPS default baseline including pauses, `<= 5.5` SPS unless high-arousal or rapid delivery is explicitly required. Never cram 8+ syllables into 1 second)."
         },
         "post_dialogue_note": {
             "type": "string",
@@ -994,7 +994,7 @@ def build_minimax_h3_response_schema(
     if resolved["visual_sentence_array_mode"]:
         visual_schema: dict[str, Any] = {
             "type": "array",
-            "description": "Ordered list of chronological visual sentences for this segment (one complete descriptive sentence per entry) following the active preset's density, aliasing, and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves, using the matching directional motion term anchored to scene content without writing the words 'camera' or 'shot' in continuous non-cut segments, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor each <Subject N>'s distinctive visual traits, hair, garment structure, materials, and colors from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', and strictly positive phrasing).",
+            "description": "Ordered list of chronological visual sentences for this segment (one complete descriptive sentence per entry) following the active preset's density, aliasing, and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor each <Subject N>'s distinctive visual traits, hair, garment structure, materials, and colors from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', and strictly positive phrasing).",
             "items": {
                 "type": "string",
                 "description": "One complete chronological visual sentence for this segment ending with punctuation (no '[VISUAL]:' or '[Shot N]' wrappers)."
@@ -1005,14 +1005,14 @@ def build_minimax_h3_response_schema(
         if resolved["max_sentences_per_segment"] > 0:
             visual_schema["maxItems"] = int(resolved["max_sentences_per_segment"])
     else:
-        visual_schema = {"type": "string", "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves, using the matching directional motion term anchored to scene content without writing the words 'camera' or 'shot' in continuous non-cut segments, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor each <Subject N>'s distinctive visual traits, hair, garment structure, materials, and colors from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', and strictly positive phrasing)."}
+        visual_schema = {"type": "string", "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor each <Subject N>'s distinctive visual traits, hair, garment structure, materials, and colors from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', and strictly positive phrasing)."}
 
     seg_music_desc = ("Omit in no-audio transfer mode unless in-frame music is explicitly requested." if resolved["music_na_required"] else "Audible music cue in this interval (compiles to '[MUSIC]: ...' in the timeline). Populate on every segment where music, a song, or musical accompaniment is audible or requested. audio_channels.non_diegetic_music at the end of the prompt never replaces timeline[*].music, and speech_lines for singing never replaces it either. State the music directly without 'diegetic'/'non-diegetic' labels, and name '<Subject N>' only when physically playing. Omit when no music plays.")
     seg_props.update({
         "visual": visual_schema,
         "speech_lines": {
             "type": "array",
-            "description": "Optional intelligible human-language spoken dialogue or character-sung verbatim lyric lines in this interval (never put animal sounds or animal onomatopoeia like 'chirp', 'meow', 'squeak', or 'bark' here; route all non-speaking animal vocalizations to sounds). Total syllable count in this interval MUST fit `(end - prev_end) * SPS` (`4.0-4.5` SPS default baseline including pauses, `<= 5.5` SPS unless high-arousal or rapid delivery is explicitly required; never cram 8+ syllables into 1 second). Keep a short line intact in one segment; when speech spans multiple segments, put only the words spoken in this interval without artificial '...' ellipses and never repeat lines across segments. Omit or leave empty when silent.",
+            "description": "Optional intelligible human-language spoken dialogue or character-sung verbatim lyric lines in this interval (never put animal sounds or animal onomatopoeia like 'chirp', 'meow', 'squeak', or 'bark' here. Route all non-speaking animal vocalizations to sounds). Total syllable count in this interval MUST fit `(end - prev_end) * SPS` (`4.0-4.5` SPS default baseline including pauses, `<= 5.5` SPS unless high-arousal or rapid delivery is explicitly required. Never cram 8+ syllables into 1 second). Keep a short line intact in one segment. When speech spans multiple segments, put only the words spoken in this interval without artificial '...' ellipses and never repeat lines across segments. Omit or leave empty when silent.",
             "items": {
                 "type": "object",
                 "properties": speech_item_props,
@@ -1226,15 +1226,15 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     if "summary" in active_keys:
         if "task_types" in props["summary"]["properties"]:
             tt_enum = props["summary"]["properties"]["task_types"]["items"]["enum"]
-            mapping_lines.append(f"  - `summary:` -> `summary.task_types` (subset of {json.dumps(tt_enum)}; put `'video editing'` first when present) + `summary.caption` (prose only, without repeating `[...]` brackets).")
+            mapping_lines.append(f"  - `summary:` -> `summary.task_types` (subset of {json.dumps(tt_enum)}, putting `'video editing'` first when present) + `summary.caption` (prose only, without repeating `[...]` brackets).")
         else:
-            mapping_lines.append("  - `summary:` -> `summary.caption` (prose only; no task-type brackets).")
+            mapping_lines.append("  - `summary:` -> `summary.caption` (prose only, no task-type brackets).")
     if "retention_analysis" in active_keys:
         ret_props = props["retention_analysis"]["items"]["properties"]
         rt_enum = ret_props["target_type"]["enum"]
         rm_enum = ret_props["marker"]["enum"]
         if resolved_config["retention_schema_mode"] == "optional":
-            mapping_lines.append(f"  - `retention_analysis:` (CONDITIONAL) -> leave `retention_analysis` and `standalone_media` empty (`[]`) unless the user request explicitly names downstream media tags or Variants; when active, each item uses `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
+            mapping_lines.append(f"  - `retention_analysis:` (CONDITIONAL) -> leave `retention_analysis` and `standalone_media` empty (`[]`) unless the user request explicitly names downstream media tags or Variants. When active, each item uses `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
         else:
             mapping_lines.append(f"  - `retention_analysis:` -> `retention_analysis` items: `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
         if "attribute_transfer" in rm_enum:
@@ -1265,12 +1265,12 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
         mapping_lines.append(seg_count_note)
     detected_cuts = resolved_config.get("detected_scene_cuts")
     if detected_cuts == []:
-        mapping_lines.append("- Continuous single-shot clip: zero scene cuts were detected in this clip (`[Shot 1]` only across all segments; do not invent hard cuts or `[Shot 2+]` tags). When the view moves, describe the actual observed directional movement anchored to scene content directly in `timeline[*].visual` without writing the words 'camera' or 'shot' (do not invent movement when the view is static).")
+        mapping_lines.append("- Continuous single-shot clip: zero scene cuts were detected in this clip (`[Shot 1]` only across all segments. Do not invent hard cuts or `[Shot 2+]` tags). When the view moves, describe only the actual observed directional motion using the matching allowed motion term directly in `timeline[*].visual` without writing the words 'camera' or 'shot' and without stating a destination angle, end framing, or reveal target (do not invent movement when the view is static).")
     elif isinstance(detected_cuts, list) and detected_cuts:
         cut_labels = ", ".join(f"{float(c):.2f}s" for c in detected_cuts)
-        mapping_lines.append(f"- Detected scene-cut timestamps: align segment boundaries and hard-cut transitions (`is_hard_cut: true` + incremented `shot_number`) near [{cut_labels}], and keep all other segment transitions continuous (`is_hard_cut: false`). In continuous non-cut segments, describe actual observed view movement using the matching directional motion term anchored to scene content without writing the words 'camera' or 'shot' (do not invent movement when the view is static).")
+        mapping_lines.append(f"- Detected scene-cut timestamps: align segment boundaries and hard-cut transitions (`is_hard_cut: true` + incremented `shot_number`) near [{cut_labels}], and keep all other segment transitions continuous (`is_hard_cut: false`). In continuous non-cut segments, describe actual observed view movement using only the matching allowed directional motion term without writing the words 'camera' or 'shot' and without stating a destination angle, end framing, or reveal target (do not invent movement when the view is static).")
     else:
-        mapping_lines.append("- Shot-cut discipline: segment count is unrelated to shot count; leave `is_hard_cut` false/omitted and do not increment `shot_number` unless an instantaneous hard camera cut is completely certain. In continuous non-cut segments, describe actual observed view movement using the matching directional motion term anchored to scene content without writing the words 'camera' or 'shot' (do not invent movement when the view is static).")
+        mapping_lines.append("- Shot-cut discipline: segment count is unrelated to shot count. Leave `is_hard_cut` false/omitted and do not increment `shot_number` unless an instantaneous hard camera cut is completely certain. In continuous non-cut segments, describe actual observed view movement using only the matching allowed directional motion term without writing the words 'camera' or 'shot' and without stating a destination angle, end framing, or reveal target (do not invent movement when the view is static).")
 
     bounds_notes: list[str] = []
     pics = resolved_config["declared_downstream_pictures"]
@@ -1284,25 +1284,25 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
         bounds_notes.append("NO <Video N> tags allowed")
     elif vids is not None:
         if int(resolved_config.get("required_standalone_videos") or 0) > 0:
-            bounds_notes.append(f"at least 1 and at most {vids} videos (IDs 1..{vids}; <Video 1> MUST be declared in standalone_media and retention_analysis)" if vids > 1 else "1 required video (<Video 1>, MUST be declared in standalone_media and retention_analysis)")
+            bounds_notes.append(f"at least 1 and at most {vids} videos (IDs 1..{vids}, <Video 1> MUST be declared in standalone_media and retention_analysis)" if vids > 1 else "1 required video (<Video 1>, MUST be declared in standalone_media and retention_analysis)")
         else:
             bounds_notes.append(f"at most {vids} videos (IDs 1..{vids})" if vids > 1 else "at most 1 video (<Video 1>)")
     if auds == 0:
         bounds_notes.append("NO <Audio N> tags allowed")
     elif auds is not None:
         if int(resolved_config.get("required_standalone_audios") or 0) > 0:
-            bounds_notes.append(f"at least 1 and at most {auds} audios (IDs 1..{auds}; <Audio 1> MUST be declared in standalone_media and retention_analysis)" if auds > 1 else "1 required audio (<Audio 1>, MUST be declared in standalone_media and retention_analysis)")
+            bounds_notes.append(f"at least 1 and at most {auds} audios (IDs 1..{auds}, <Audio 1> MUST be declared in standalone_media and retention_analysis)" if auds > 1 else "1 required audio (<Audio 1>, MUST be declared in standalone_media and retention_analysis)")
         else:
             bounds_notes.append(f"at most {auds} audios (IDs 1..{auds})" if auds > 1 else "at most 1 audio (<Audio 1>)")
     if bounds_notes:
-        mapping_lines.append(f"- Declared media tag limits: {'; '.join(bounds_notes)}.")
+        mapping_lines.append(f"- Declared media tag limits: {', '.join(bounds_notes)}.")
     mapping_lines.extend(media_availability_lines)
     if resolved_config["video_scope"] == "retention_only":
         mapping_lines.append("- `<Video N>` visibility: allowed ONLY inside `retention_analysis` (never in `subjects`, `standalone_media`, `summary`, or `timeline`).")
     elif resolved_config["video_scope"] == "no_timeline":
         mapping_lines.append("- `<Video N>` visibility: never cite `<Video N>` inside `timeline`.")
     if resolved_config["fl2va"] and pics == 1:
-        mapping_lines.append("- FL2VA 1-image mode: `<Picture 1>` only; never invent `<Picture 2>`.")
+        mapping_lines.append("- FL2VA 1-image mode: `<Picture 1>` only. Never invent `<Picture 2>`.")
     if resolved_config["separate_audio1_override"]:
         mapping_lines.append("- Supplied-audio override: when the user request states reference audio is supplied separately, omit `speech_lines` and `sounds` unless explicitly added/changed, set `audio_channels.overall_soundscape` to `'Supplied by <Audio 1>.'` and `audio_channels.non_diegetic_music` to `'No additional music requested.'`.")
     if resolved_config.get("in_place_replacement") and resolved_config.get("has_vids"):
