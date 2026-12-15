@@ -214,6 +214,7 @@ class SegmentPickerController {
       gap: "6px",
       width: "100%",
       height: "100%",
+      maxHeight: "100%",
       minHeight: "0",
       overflow: "hidden",
       padding: "4px",
@@ -245,6 +246,8 @@ class SegmentPickerController {
     });
 
     this.canvas = element("canvas", {
+      position: "absolute",
+      inset: "0",
       display: "block",
       width: "100%",
       height: "100%",
@@ -710,9 +713,12 @@ class SegmentPickerController {
     const dims = this.dimensions();
     const stageHeight = previewHeight(stageWidth, dims.width, dims.height);
     const effectiveStageHeight = Math.max(stageHeight, this.sidePanel.offsetHeight || 220);
-    this.stage.style.minHeight = `${stageHeight}px`;
+    this.stageRow.style.minHeight = `${effectiveStageHeight}px`;
+    this.stage.style.minHeight = "0";
     this.stage.style.height = "auto";
     this.stage.style.aspectRatio = "auto";
+    this.sidePanel.style.maxHeight = `${effectiveStageHeight}px`;
+    this.sidePanel.style.overflowY = "auto";
 
     const rootVerticalChrome = this.stylePixels(this.root, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
     const toolbarHeight = this.promptBar.offsetHeight || 36;
