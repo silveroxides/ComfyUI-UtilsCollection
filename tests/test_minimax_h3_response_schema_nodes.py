@@ -209,10 +209,10 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert "populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (never emit unrequested dialogue merely because the preset or `system_query` defines `[SPEECH]` formatting rules, and omit `speech_lines` completely when silent)" in sb_edit_instr
     assert "Isolate non-replaced `<Video 1>` subjects as their own `<Subject N>` (`provenance_videos: [1]`) (if any actually speak or sing in `<Video 1>` or by explicit user request, attribute their `speech_lines` strictly to their own `<Subject N> (Sx)`; otherwise omit `speech_lines`)" in sb_edit_instr
     assert "<Subject M>" not in sb_edit_instr and "(Sm)" not in sb_edit_instr
-    assert "~4 syllables per second" in sb_edit_instr and "never spilling into adjacent segments" in sb_edit_instr and "4.0-4.5" not in sb_edit_instr and "<Subject 2> (S1)" in sb_edit_instr
+    assert "syllables per second" not in sb_edit_instr and "Only emit speech in segments where that speaker actually speaks." in sb_edit_instr and "4.0-4.5" not in sb_edit_instr and "<Subject 2> (S1)" in sb_edit_instr
     sb_speech_schema = sb_dyn_schema["properties"]["timeline"]["items"]["properties"]["speech_lines"]
-    assert "~4 syllables per second" in sb_speech_schema["description"] and "never spilling into adjacent segments" in sb_speech_schema["description"] and "4.0-4.5" not in sb_speech_schema["description"]
-    assert "~4 syllables per second" in sb_speech_schema["items"]["properties"]["spoken_content"]["description"] and "never spilling into adjacent segments" in sb_speech_schema["items"]["properties"]["spoken_content"]["description"] and "4.0-4.5" not in sb_speech_schema["items"]["properties"]["spoken_content"]["description"]
+    assert "syllables per second" not in sb_speech_schema["description"] and "Only emit speech in segments where that speaker actually speaks." in sb_speech_schema["description"] and "4.0-4.5" not in sb_speech_schema["description"]
+    assert "syllables per second" not in sb_speech_schema["items"]["properties"]["spoken_content"]["description"] and "Only emit speech in segments where that speaker actually speaks." in sb_speech_schema["items"]["properties"]["spoken_content"]["description"] and "4.0-4.5" not in sb_speech_schema["items"]["properties"]["spoken_content"]["description"]
     assert "<Subject 2> (S1)" in sb_speech_schema["items"]["properties"]["speaker_alias"]["description"]
     assert "<Subject 2> (S1)" in sb_dyn_schema["properties"]["standalone_media"]["items"]["properties"]["declaration"]["description"]
 
