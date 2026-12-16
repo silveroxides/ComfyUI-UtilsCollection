@@ -4422,7 +4422,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
                 vlm_keeps.append(vid_vlm_keep)
         export_prune_kwargs = {"vlm_specs": vlm_specs, "vlm_keeps": vlm_keeps} if any(k is not None for k in vlm_keeps) else {}
         if active_encode_cb is None and export_prune_kwargs:
-            from .minimax_h3_reference_media_helpers import qwen3vl_vision_token_prune_scope
+            from .minimax_h3_reference_media_helpers import qwen3vl_vision_token_prune_scope, slice_pruned_minimax_token_tags
 
             prune_section_inputs = {
                 "uc_vlm_prune_keeps": [None if k is None else k.bool().cpu() for k in vlm_keeps],
@@ -4441,6 +4441,7 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
                         if prune_state.get("vlm_stats") is not None:
                             cond_vals["uc_ref_prune_vlm_stats"] = prune_state["vlm_stats"]
                         out_cond = node_helpers.conditioning_set_values(out_cond, cond_vals)
+                        slice_pruned_minimax_token_tags(out_cond, text_rows)
                     return out_cond
 
                 if cache is not None:
@@ -4470,6 +4471,11 @@ def _minimax_h3_stage3_clip_single(item: dict, stage1_res: dict, cache):
     layout_conditioning = []
     for tensor, metadata in conditioning:
         tags = metadata.get("minimax_token_tags")
+        text_rows = metadata.get("uc_ref_prune_text_rows")
+        if torch.is_tensor(tags) and tags.ndim == 1 and tags.numel() != tensor.shape[1] and torch.is_tensor(text_rows) and text_rows.numel() == tags.numel() and int(text_rows.sum().item()) == tensor.shape[1]:
+            tags = tags[text_rows.to(device=tags.device, dtype=torch.bool)]
+            metadata = metadata.copy()
+            metadata["minimax_token_tags"] = tags
         if not torch.is_tensor(tags) or tags.numel() != tensor.shape[1]:
             raise ValueError(f"MiniMax H3 modality tags do not match the conditioning sequence length: conditioning={tuple(tensor.shape)}, tags={tuple(tags.shape) if torch.is_tensor(tags) else type(tags).__name__}, metadata_keys={sorted(metadata)}.")
         metadata = metadata.copy()
