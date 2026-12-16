@@ -209,10 +209,10 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert "populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (never emit unrequested dialogue merely because the preset or `system_query` defines `[SPEECH]` formatting rules, and omit `speech_lines` completely when silent)" in sb_edit_instr
     assert "Isolate non-replaced `<Video 1>` subjects as their own `<Subject N>` (`provenance_videos: [1]`) (if any actually speak or sing in `<Video 1>` or by explicit user request, attribute their `speech_lines` strictly to their own `<Subject N> (Sx)`; otherwise omit `speech_lines`)" in sb_edit_instr
     assert "<Subject M>" not in sb_edit_instr and "(Sm)" not in sb_edit_instr
-    assert "4.0-4.5" in sb_edit_instr and "<Subject 2> (S1)" in sb_edit_instr
+    assert "syllables per second" not in sb_edit_instr and "Only emit speech in segments where that speaker actually speaks." in sb_edit_instr and "4.0-4.5" not in sb_edit_instr and "<Subject 2> (S1)" in sb_edit_instr
     sb_speech_schema = sb_dyn_schema["properties"]["timeline"]["items"]["properties"]["speech_lines"]
-    assert "4.0-4.5" in sb_speech_schema["description"]
-    assert "4.0-4.5" in sb_speech_schema["items"]["properties"]["spoken_content"]["description"]
+    assert "syllables per second" not in sb_speech_schema["description"] and "Only emit speech in segments where that speaker actually speaks." in sb_speech_schema["description"] and "4.0-4.5" not in sb_speech_schema["description"]
+    assert "syllables per second" not in sb_speech_schema["items"]["properties"]["spoken_content"]["description"] and "Only emit speech in segments where that speaker actually speaks." in sb_speech_schema["items"]["properties"]["spoken_content"]["description"] and "4.0-4.5" not in sb_speech_schema["items"]["properties"]["spoken_content"]["description"]
     assert "<Subject 2> (S1)" in sb_speech_schema["items"]["properties"]["speaker_alias"]["description"]
     assert "<Subject 2> (S1)" in sb_dyn_schema["properties"]["standalone_media"]["items"]["properties"]["declaration"]["description"]
 
@@ -612,6 +612,13 @@ def test_minimax_h3_json_to_prompt_contract():
     assert "(No dialogue)" not in vd_prompt and "(sighs)" not in vd_prompt
     assert "chirp, chirp!" not in vd_prompt and "<d>[English] Meow</d>" not in vd_prompt and "<d>[English] squeak</d>" not in vd_prompt
     assert "[SOUNDS]: Crisp bow rosin friction. <Subject 1> produces a chirp sound. Distinct meow animal vocalization. Distinct squeak animal vocalization." in vd_prompt
+
+    for filler in ("says with casual amusement", "asks in an upset voice", "asks in confusion"):
+        norm_filler = h3_helpers._normalize_h3_speech_entry({"speaker_alias": "<Subject 1> (S1)", "delivery_before": filler, "language": "English", "spoken_content": "Hold on."}, "English")
+        assert norm_filler is not None and norm_filler["delivery"] == ""
+    for cue in ("whispers softly", "off-screen voiceover"):
+        norm_cue = h3_helpers._normalize_h3_speech_entry({"speaker_alias": "<Subject 1> (S1)", "delivery_before": cue, "language": "English", "spoken_content": "Hold on."}, "English")
+        assert norm_cue is not None and norm_cue["delivery"] == cue
 
     # E. ANY2VA Variant B (<Audio 1>: reference with (S1)) + Variant E (weakly_referenced) + missing retention check.
     any_var_be = {
