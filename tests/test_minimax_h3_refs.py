@@ -1257,3 +1257,12 @@ def test_clip_continuation_audio_alignment_zero_drift_and_overlap_validation(mon
     # Mismatched multi-item guider_list vs latent_list fails fast instead of clamping
     with pytest.raises(ValueError, match="expected 1 or 3"):
         sampling_nodes.UC_MiniMaxH3ClipContinuationSampler.execute(noise=[types.SimpleNamespace(seed=1)], guider=[guiders[:2]], sampler=[object()], sigmas=[torch.tensor([1.0, 0.0])], latent_image=[lats[:3]], tail_frames=["22"], audio_tail_frames=[0])
+
+
+def test_slice_pruned_minimax_token_tags_matches_pruned_sequence_length():
+    from utils_collection_minimax_h3_refs_test.helpers import minimax_h3_reference_media_helpers as ref_media_helpers
+
+    text_rows = torch.tensor([True, False, True, False, True], dtype=torch.bool)
+    cond = [[torch.zeros((1, int(text_rows.sum().item()), 4)), {"minimax_token_tags": torch.tensor([0, 1, 1, 0, 1], dtype=torch.long)}]]
+    ref_media_helpers.slice_pruned_minimax_token_tags(cond, text_rows)
+    assert cond[0][1]["minimax_token_tags"].tolist() == [0, 1, 1]

@@ -1210,6 +1210,17 @@ def _minimax_h3_ref_media_stage3_audio_vae(item: dict, stage1_res: dict, cache) 
     stage1_res["references"] = references
 
 
+def slice_pruned_minimax_token_tags(cond_list, text_rows) -> None:
+    """Slice unpruned minimax_token_tags to match pruned conditioning sequence length."""
+    if not torch.is_tensor(text_rows):
+        return
+    expected_len = int(text_rows.sum().item())
+    for tensor, metadata in cond_list:
+        tags = metadata.get("minimax_token_tags")
+        if torch.is_tensor(tags) and tags.ndim == 1 and tags.numel() == text_rows.numel() and expected_len == tensor.shape[1] and tags.numel() != tensor.shape[1]:
+            metadata["minimax_token_tags"] = tags[text_rows.to(device=tags.device, dtype=torch.bool)]
+
+
 def _minimax_h3_ref_media_stage3_clip(item: dict, stage1_res: dict, cache):
     clip = cache.prepare_clip(stage1_res["clip"])
     prompt = stage1_res["prompt"]
@@ -1340,6 +1351,7 @@ def _minimax_h3_ref_media_stage3_clip(item: dict, stage1_res: dict, cache):
                     if prune_state.get("vlm_stats") is not None:
                         cond_vals["uc_ref_prune_vlm_stats"] = prune_state["vlm_stats"]
                     out_cond = node_helpers.conditioning_set_values(out_cond, cond_vals)
+                    slice_pruned_minimax_token_tags(out_cond, text_rows)
                 return out_cond
 
             if cache is not None:
