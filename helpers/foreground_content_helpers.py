@@ -9,6 +9,7 @@ import torch
 from PIL import Image
 
 from .composite_helpers import _COMPOSITE_RESIZE_METHODS
+from .helper_functions import is_path_within_roots
 
 
 def parse_foreground_content(placement_data):
@@ -32,13 +33,7 @@ def parse_foreground_content(placement_data):
                 if kind == "text" and part.get("value") and part.get("visible", True):
                     raise ValueError(f"Foreground {key} text has not been saved. Open the editor and save before queueing.")
                 continue
-            if (
-                not isinstance(asset, dict)
-                or asset.get("type") != "input"
-                or not isinstance(asset.get("filename"), str)
-                or not asset["filename"]
-                or not isinstance(asset.get("subfolder", ""), str)
-            ):
+            if (not isinstance(asset, dict) or asset.get("type") != "input" or not isinstance(asset.get("filename"), str) or not asset["filename"] or not isinstance(asset.get("subfolder", ""), str)):
                 raise ValueError(f"Foreground {key} {kind} requires a PNG asset in input storage.")
     return content
 
@@ -46,7 +41,7 @@ def parse_foreground_content(placement_data):
 def load_foreground_rgba(asset, reference):
     root = os.path.realpath(folder_paths.get_input_directory())
     path = os.path.realpath(os.path.join(root, asset.get("subfolder", ""), asset["filename"]))
-    if os.path.commonpath((root, path)) != root:
+    if not is_path_within_roots(path, (root, )):
         raise ValueError("Foreground content asset must stay inside ComfyUI input storage.")
     if not os.path.isfile(path):
         raise ValueError(f"Foreground content PNG is missing: {asset['filename']}")
@@ -61,10 +56,7 @@ def composite_foreground_content(image, alpha, overlay):
     """Straight-alpha source-over, including previously transparent cutout pixels."""
     added_alpha = overlay[0, ..., 3].clamp(0, 1)
     combined_alpha = added_alpha + alpha * (1 - added_alpha)
-    premultiplied = (
-        overlay[..., :3] * added_alpha[None, ..., None]
-        + image * (alpha * (1 - added_alpha))[None, ..., None]
-    )
+    premultiplied = (overlay[..., :3] * added_alpha[None, ..., None] + image * (alpha * (1 - added_alpha))[None, ..., None])
     combined_image = torch.where(
         combined_alpha[None, ..., None] > 1e-8,
         premultiplied / combined_alpha[None, ..., None].clamp_min(1e-8),

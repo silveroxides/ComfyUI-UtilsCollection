@@ -33,33 +33,33 @@ def test_text_concatenate_autogrow_schema_uses_wildcard_links():
 def test_text_concatenate_autogrow_joins_in_numeric_socket_order():
     output = text_nodes.UC_TextConcatenateAutogrow.execute(delimiter=" | ", text_inputs={"text_10": "ten", "text_2": "two", "text_1": "one"})
 
-    assert output.args == ("one | two | ten",)
+    assert output.args == ("one | two | ten", )
 
 
 def test_text_concatenate_autogrow_converts_arbitrary_values_to_strings():
     output = text_nodes.UC_TextConcatenateAutogrow.execute(delimiter=0, text_inputs={"text_1": 12, "text_2": True, "text_3": None})
 
-    assert output.args == ("120True0None",)
+    assert output.args == ("120True0None", )
 
 
 def test_text_concatenate_autogrow_supports_empty_and_newline_delimiters():
     compact = text_nodes.UC_TextConcatenateAutogrow.execute(delimiter="", text_inputs={"text_1": "alpha", "text_2": "beta"})
     multiline = text_nodes.UC_TextConcatenateAutogrow.execute(delimiter="\n", text_inputs={"text_1": "alpha", "text_2": "beta"})
 
-    assert compact.args == ("alphabeta",)
-    assert multiline.args == ("alpha\nbeta",)
+    assert compact.args == ("alphabeta", )
+    assert multiline.args == ("alpha\nbeta", )
 
 
 def test_text_concatenate_autogrow_uses_empty_delimiter_when_disconnected():
     output = text_nodes.UC_TextConcatenateAutogrow.execute(text_inputs={"text_1": "alpha", "text_2": "beta"})
 
-    assert output.args == ("alphabeta",)
+    assert output.args == ("alphabeta", )
 
 
 def test_text_concatenate_autogrow_accepts_no_inputs():
     output = text_nodes.UC_TextConcatenateAutogrow.execute()
 
-    assert output.args == ("",)
+    assert output.args == ("", )
 
 
 def test_text_concatenate_lists_schema_receives_and_returns_complete_lists():
@@ -78,19 +78,19 @@ def test_text_concatenate_lists_schema_receives_and_returns_complete_lists():
 def test_text_concatenate_lists_broadcasts_scalars_and_aligns_lists():
     output = text_nodes.UC_TextConcatenateListsAutogrow.execute(delimiter=[" "], text_inputs={"text_1": ["prefix"], "text_2": ["one", "two", "three"], "text_3": ["suffix"]})
 
-    assert output.args == (["prefix one suffix", "prefix two suffix", "prefix three suffix"],)
+    assert output.args == (["prefix one suffix", "prefix two suffix", "prefix three suffix"], )
 
 
 def test_text_concatenate_lists_aligns_delimiters_and_repeats_final_values():
     output = text_nodes.UC_TextConcatenateListsAutogrow.execute(delimiter=["/", " | "], text_inputs={"text_2": ["A", "B"], "text_1": [1, 2, 3]})
 
-    assert output.args == (["1/A", "2 | B", "3 | B"],)
+    assert output.args == (["1/A", "2 | B", "3 | B"], )
 
 
 def test_text_concatenate_lists_accepts_no_inputs():
     output = text_nodes.UC_TextConcatenateListsAutogrow.execute()
 
-    assert output.args == ([""],)
+    assert output.args == ([""], )
 
 
 def test_newline_node_has_no_inputs_and_outputs_one_newline():
@@ -101,7 +101,7 @@ def test_newline_node_has_no_inputs_and_outputs_one_newline():
     assert schema.inputs == []
     assert schema.outputs[0].get_io_type() == "STRING"
     assert schema.outputs[0].display_name == r"\n"
-    assert text_nodes.UC_Newline.execute().args == ("\n",)
+    assert text_nodes.UC_Newline.execute().args == ("\n", )
 
 
 def test_load_text_file_path_schema():
@@ -165,32 +165,35 @@ def test_load_text_helpers_splitting():
     assert split_text_content("a<=>b<=>c", "Custom", custom_delimiter="<=>") == ["a", "b", "c"]
 
 
-def test_load_text_file_path_execute_and_validation(tmp_path):
-    from utils_collection_text_nodes_test.helpers.text_helpers import read_arbitrary_text_file
+def test_load_text_file_path_execute_and_validation(tmp_path, monkeypatch):
+    import folder_paths
+    from utils_collection_text_nodes_test.helpers.text_helpers import read_text_file
+
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
 
     # 1. UTF-8 file
     utf8_file = tmp_path / "test_utf8.txt"
     utf8_file.write_text("prompt 1\nprompt 2\nprompt 3\n", encoding="utf-8")
 
     out = text_nodes.UC_LoadTextFilePath.execute(str(utf8_file), "Newline [\n] or [\r\n]")
-    assert out.args == (["prompt 1", "prompt 2", "prompt 3"],)
+    assert out.args == (["prompt 1", "prompt 2", "prompt 3"], )
 
     # 2. UTF-8 with BOM
     bom_file = tmp_path / "test_bom.txt"
     bom_file.write_bytes(b"\xef\xbb\xbfalpha, beta, gamma")
     out = text_nodes.UC_LoadTextFilePath.execute(str(bom_file), "Comma [,]")
-    assert out.args == (["alpha", "beta", "gamma"],)
+    assert out.args == (["alpha", "beta", "gamma"], )
 
     # 3. UTF-16 file with BOM
     utf16_file = tmp_path / "test_utf16.txt"
     utf16_file.write_text("entry1; entry2; entry3", encoding="utf-16")
     out = text_nodes.UC_LoadTextFilePath.execute(str(utf16_file), "Semicolon [;]")
-    assert out.args == (["entry1", "entry2", "entry3"],)
+    assert out.args == (["entry1", "entry2", "entry3"], )
 
     # 4. Arbitrary binary content loaded as text without crashing
     bin_file = tmp_path / "arbitrary.bin"
     bin_file.write_bytes(b"\x00\x01\x02hello\xffworld\x00\nsecond line\n")
-    text_content = read_arbitrary_text_file(str(bin_file))
+    text_content = read_text_file(str(bin_file))
     assert "hello" in text_content
     assert "world" in text_content
 
@@ -210,8 +213,11 @@ def test_load_text_file_path_execute_and_validation(tmp_path):
     assert "Invalid file path" in text_nodes.UC_LoadTextFilePath.validate_inputs(str(tmp_path / "missing.txt"))
 
 
-def test_load_text_directory_schema_and_execution(tmp_path):
+def test_load_text_directory_schema_and_execution(tmp_path, monkeypatch):
+    import folder_paths
     import pytest
+
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
 
     schema = text_nodes.UC_LoadTextDirectory.define_schema()
     assert schema.node_id == "UC_LoadTextDirectory"
@@ -228,10 +234,10 @@ def test_load_text_directory_schema_and_execution(tmp_path):
     (tmp_path / "subdir.txt").mkdir()
 
     out = text_nodes.UC_LoadTextDirectory.execute(str(tmp_path), start_index=0, load_count=2)
-    assert out.args == (["alpha", "line 1\nline 2"],)
+    assert out.args == (["alpha", "line 1\nline 2"], )
 
     sliced = text_nodes.UC_LoadTextDirectory.execute(str(tmp_path), start_index=1, load_count=5)
-    assert sliced.args == (["line 1\nline 2", "gamma"],)
+    assert sliced.args == (["line 1\nline 2", "gamma"], )
 
     fp_before = text_nodes.UC_LoadTextDirectory.fingerprint_inputs(str(tmp_path), start_index=0, load_count=2)
     assert fp_before != ""

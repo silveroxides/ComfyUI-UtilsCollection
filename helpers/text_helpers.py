@@ -3,6 +3,8 @@ import os
 import re
 from typing import Any, Union
 
+from .helper_functions import resolve_contained_path
+
 H3_PROMPT_CHANNELS = ("visual", "speech", "sounds", "music")
 _H3_TIME = re.compile(r"(?:(\d+):)?(\d+)(?:\.(\d{1,3}))?")
 
@@ -461,16 +463,11 @@ TEXT_FILE_DELIMITER_MAP = {
 
 def normalize_text_file_path(path: str) -> str:
     if not path:
-        return ""
-    path = path.strip().strip('"').strip("'")
-    path = path.replace("\\", "/")
-    path = os.path.normpath(path)
-    if not os.path.isabs(path):
-        path = os.path.abspath(path)
-    return path
+        return path
+    return resolve_contained_path(path, label="text_path")
 
 
-def read_arbitrary_text_file(file_path: str) -> str:
+def read_text_file(file_path: str) -> str:
     with open(file_path, "rb") as f:
         raw_bytes = f.read()
 
@@ -516,7 +513,7 @@ def load_text_file_as_list(file_path: str, delimiter: str = "Newline [\n] or [\r
     normalized = normalize_text_file_path(file_path)
     if not normalized or not os.path.isfile(normalized):
         raise ValueError(f"Invalid file path: {file_path} (resolved to: {normalized})")
-    content = read_arbitrary_text_file(normalized)
+    content = read_text_file(normalized)
     return split_text_content(content, delimiter=delimiter, custom_delimiter=custom_delimiter, trim_entries=trim_entries, skip_empty=skip_empty)
 
 
@@ -524,6 +521,7 @@ TEXT_FILE_EXTENSIONS = {".txt"}
 
 
 def list_text_files(directory: str, extensions: set[str] | None = None) -> list[str]:
+    directory = resolve_contained_path(directory, label="directory")
     allowed = extensions if extensions is not None else TEXT_FILE_EXTENSIONS
     return sorted(os.path.join(directory, name) for name in os.listdir(directory) if os.path.isfile(os.path.join(directory, name)) and os.path.splitext(name)[1].lower() in allowed)
 
@@ -540,7 +538,7 @@ def load_text_files_from_directory(directory_path: str, start_index: int = 0, lo
     selected = list_text_files(normalized)[start:end]
     if not selected:
         raise ValueError(f"No .txt files found in range [{start}:{end}] in directory: {directory_path}")
-    return [read_arbitrary_text_file(path) for path in selected]
+    return [read_text_file(path) for path in selected]
 
 
 def fingerprint_text_directory(directory_path: str, start_index: int = 0, load_count: int = 1) -> str:
@@ -564,7 +562,10 @@ def fingerprint_text_directory(directory_path: str, start_index: int = 0, load_c
 
 
 def validate_text_directory(directory_path: str, start_index: int = 0, load_count: int = 1):
-    normalized = normalize_text_file_path(directory_path)
+    try:
+        normalized = normalize_text_file_path(directory_path)
+    except ValueError as exc:
+        return str(exc)
     if not normalized:
         return "Directory path cannot be empty"
     if not os.path.isdir(normalized):

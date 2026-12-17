@@ -1,12 +1,12 @@
-import os
 import json
-from pathlib import Path
+import os
 import shutil
 import tempfile
+from pathlib import Path
 from urllib.parse import quote
+
 import folder_paths
 from huggingface_hub import hf_hub_download
-
 
 MODEL_MIGRATIONS = json.loads((Path(__file__).parent / "models" / "migrations.json").read_text(encoding="utf-8"))
 
@@ -28,7 +28,7 @@ def download_huggingface_model(category, filename, repo_id, repo_path):
     directories = folder_paths.get_folder_paths(category)
     if not directories:
         raise ValueError(f"No model directory registered for {category}")
-    if os.path.basename(filename) != filename:
+    if os.path.basename(filename) != filename or "/" in filename or "\\" in filename or filename in {".", ".."}:
         raise ValueError("Downloaded model filename must be a plain filename")
     source = hf_hub_download(repo_id=repo_id, filename=repo_path)
     directory = directories[0]
@@ -59,14 +59,10 @@ def require_huggingface_model(category, filename, repo_id, repo_path):
     directories = list(folder_paths.get_folder_paths(category))
     url = f"https://huggingface.co/{repo_id}/blob/main/{quote(repo_path, safe='/')}"
     if not directories:
-        raise ValueError(
-            f"Required model {filename} was not found, and ComfyUI has no registered "
-            f"model directory for {category!r}. Download it from {url}."
-        )
+        raise ValueError(f"Required model {filename} was not found, and ComfyUI has no registered "
+                         f"model directory for {category!r}. Download it from {url}.")
     expected = [os.path.abspath(os.path.join(directory, filename)) for directory in directories]
     locations = "\n".join(f"  - {path}" for path in expected)
-    raise ValueError(
-        f"Required model {filename} was not found. Download it from:\n"
-        f"  {url}\n"
-        f"Place it in one of ComfyUI's registered {category} directories:\n{locations}"
-    )
+    raise ValueError(f"Required model {filename} was not found. Download it from:\n"
+                     f"  {url}\n"
+                     f"Place it in one of ComfyUI's registered {category} directories:\n{locations}")

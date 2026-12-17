@@ -8,6 +8,7 @@ import torch
 from comfy_api.latest import InputImpl, Types, io, ui
 from tqdm import tqdm
 
+from ..helpers.helper_functions import get_allowed_io_roots, resolve_contained_path
 from ..helpers.model_helpers import concatenate_audio_list
 from ..helpers.sampling_helpers import H3_OVERLAP_SECONDS_OPTIONS, parse_h3_seconds_option
 from ..helpers.video_helpers import H3_SCENE_CUT_SNAP_OPTIONS, generate_video_preview, is_video_file, list_video_files, normalize_video_path, save_keyframe_optimized_video, split_h3_video_components_into_segments
@@ -40,7 +41,9 @@ class UC_LoadVideo(io.ComfyNode):
 
     @classmethod
     def execute(cls, file: str, preview_mode: str = "none") -> io.NodeOutput:
-        video_path = folder_paths.get_annotated_filepath(file)
+        if not folder_paths.exists_annotated_filepath(file):
+            raise ValueError(f"Invalid video file: {file}")
+        video_path = resolve_contained_path(folder_paths.get_annotated_filepath(file), get_allowed_io_roots(), label="file")
         if not video_path or not os.path.isfile(video_path):
             raise ValueError(f"Invalid video file: {file}")
         source = InputImpl.VideoFromFile(video_path)
@@ -49,7 +52,12 @@ class UC_LoadVideo(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, file: str, preview_mode: str = "none"):
-        video_path = folder_paths.get_annotated_filepath(file)
+        if not folder_paths.exists_annotated_filepath(file):
+            return ""
+        try:
+            video_path = resolve_contained_path(folder_paths.get_annotated_filepath(file), get_allowed_io_roots(), label="file")
+        except ValueError:
+            return ""
         if not video_path or not os.path.isfile(video_path):
             return ""
         return f"{os.path.getmtime(video_path)}_{preview_mode}"
@@ -70,7 +78,7 @@ class UC_LoadVideoPath(io.ComfyNode):
             display_name="Load Video (Path)",
             category="advanced/video",
             search_aliases=["import video path", "open video path", "video file path"],
-            inputs=[io.String.Input("video_path", multiline=False, placeholder="path/to/video.mp4 or X:/path/to/video.mp4", tooltip="Video file path. Supports absolute or relative paths and either slash style.")],
+            inputs=[io.String.Input("video_path", multiline=False, placeholder="path/to/video.mp4 or X:/path/to/video.mp4", tooltip="Video file path. Must stay inside ComfyUI's input, output, or temp directory. Supports absolute or relative paths and either slash style.")],
             outputs=[io.Video.Output(display_name="VIDEO")],
         )
 
@@ -93,7 +101,10 @@ class UC_LoadVideoPath(io.ComfyNode):
 
     @classmethod
     def validate_inputs(cls, video_path: str):
-        normalized_path = normalize_video_path(video_path)
+        try:
+            normalized_path = normalize_video_path(video_path)
+        except ValueError as exc:
+            return str(exc)
         if not normalized_path:
             return "Video path cannot be empty"
         if not os.path.isfile(normalized_path):
@@ -113,7 +124,7 @@ class UC_LoadVideoDirectory(io.ComfyNode):
             category="advanced/video",
             search_aliases=["import videos directory", "open videos folder", "video folder"],
             inputs=[
-                io.String.Input("directory_path", multiline=False, placeholder="path/to/video-directory", tooltip="Directory containing video files. Files are sorted alphabetically."),
+                io.String.Input("directory_path", multiline=False, placeholder="path/to/video-directory", tooltip="Directory containing video files. Must stay inside ComfyUI's input, output, or temp directory. Files are sorted alphabetically."),
                 io.Int.Input("start_index", default=0, min=0, step=1, tooltip="Index of the first video to load in sorted order."),
                 io.Int.Input("load_count", default=1, min=1, max=1024, step=1, tooltip="Number of videos to load."),
             ],
@@ -148,7 +159,10 @@ class UC_LoadVideoDirectory(io.ComfyNode):
 
     @classmethod
     def VALIDATE_INPUTS(cls, directory_path: str, start_index: int, load_count: int):
-        normalized_path = normalize_video_path(directory_path)
+        try:
+            normalized_path = normalize_video_path(directory_path)
+        except ValueError as exc:
+            return str(exc)
         if not normalized_path or not os.path.isdir(normalized_path):
             return f"Invalid video directory: {directory_path}"
         if int(start_index) < 0 or int(load_count) < 1:

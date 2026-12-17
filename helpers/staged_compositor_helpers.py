@@ -31,6 +31,7 @@ from .composite_helpers import (
     encode_background_removal_mask,
 )
 from .foreground_content_helpers import composite_foreground_content, load_foreground_rgba, parse_foreground_content
+from .helper_functions import resolve_contained_path
 
 _PAINT_LAYER_ENABLED = False
 
@@ -121,11 +122,17 @@ def resize_paint_rgba(rgba, width, height):
 
 def load_staged_paint_rgba(paint, width, height, device, dtype):
     asset = paint["asset"]
-    relative = os.path.join(asset["subfolder"], asset["filename"]).replace("\\", "/")
+    filename = asset["filename"]
+    subfolder = asset["subfolder"]
+    if os.path.isabs(filename) or "/" in filename or "\\" in filename:
+        raise ValueError("The staged paint filename must not contain path separators or be absolute.")
+    if os.path.isabs(subfolder) or ".." in subfolder.replace("\\", "/").split("/"):
+        raise ValueError("The staged paint subfolder must stay inside ComfyUI input storage.")
+    relative = os.path.join(subfolder, filename).replace("\\", "/")
     annotated = f"{relative} [input]"
     if not folder_paths.exists_annotated_filepath(annotated):
         raise ValueError("The staged paint PNG is missing from ComfyUI input storage.")
-    path = folder_paths.get_annotated_filepath(annotated)
+    path = resolve_contained_path(folder_paths.get_annotated_filepath(annotated), (folder_paths.get_input_directory(), ), label="staged_paint")
     try:
         with Image.open(path) as image:
             if image.format != "PNG" or int(getattr(image, "n_frames", 1)) != 1:

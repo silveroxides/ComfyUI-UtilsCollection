@@ -132,8 +132,6 @@ DESCRIPTIONS = {
     "UC_AdjustBoundingBox": "Expands and aligns a selected bounding box around its center.",
     "UC_ExtractMask": "Selects one mask by index from a mask batch.",
     "UC_Ideogram4BoundingBoxCrop": "Crops an image to a selected box and returns the clamped box plus Ideogram-normalized coordinates.",
-    "UC_Krea2LayerProbe": "Measures and optionally saves Krea2 conditioning-layer activation statistics.",
-    "UC_Krea2LayerAblator": "Removes selected refusal-direction components from Krea2 conditioning layers.",
     "UC_EncoderNodesGuide": "Returns documentation for the node pack's advanced encoder workflows.",
     "UC_CompositeNodesGuide": "Returns documentation for background replacement, staged compositing, and MediaPipe face workflows.",
     "UC_HighResolutionTilingGuide": "Returns workflow documentation for high-resolution image tiling and MiniMax H3 latent video upscaling.",

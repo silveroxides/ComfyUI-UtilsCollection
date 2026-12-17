@@ -214,8 +214,6 @@ class SamplingUtils(ComfyExtension):
             UC_ExtractImage,
             UC_Ideogram4BoundingBoxCrop,
             UC_AdjustBoundingBox,
-            UC_Krea2LayerProbe,
-            UC_Krea2LayerAblator,
             UC_Krea2InputEmbeds,
             UC_Qwen3VLInputEmbeds,
             UC_EncoderNodesGuide,

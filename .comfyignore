@@ -7,3 +7,4 @@ tests/
 /AGENTS.md
 /AGENTS-LOCAL.md
 /skills-lock.json
+/workflows/**/*.py

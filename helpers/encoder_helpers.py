@@ -30,7 +30,7 @@ from comfy.text_encoders.minimax import token_tags_from_embeds_info
 from einops import rearrange
 from PIL import Image, ImageOps, ImageSequence
 
-from .helper_functions import atomic_uel_writer, resize_nchw
+from .helper_functions import atomic_uel_writer, resize_nchw, resolve_contained_path
 from .image_helpers import VIDEO_FRAME_TIMESTAMP_FORMATS, format_video_timestamp, parse_video_timestamps
 from .minimax_h3_cache_helpers import H3EncoderCache, temporal_cache_settings
 from .minimax_h3_guide_helpers import LAYOUT_KEY, build_layout, splice_conditioning
@@ -3227,10 +3227,7 @@ def _contextual_token_weights(text: str):
 def load_vlm_image_tensor(path_str):
     if not path_str:
         return None
-    normalized_path = path_str.strip().replace("\\", "/")
-    normalized_path = os.path.normpath(normalized_path)
-    if not os.path.isabs(normalized_path):
-        normalized_path = os.path.abspath(normalized_path)
+    normalized_path = resolve_contained_path(path_str, label="image_path")
 
     if not os.path.isfile(normalized_path):
         raise FileNotFoundError(f"Invalid image path: {path_str} (resolved to: {normalized_path})")

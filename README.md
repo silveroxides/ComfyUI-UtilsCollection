@@ -61,8 +61,6 @@ Native inference uses ComfyUI model management and attention, UEL safetensors lo
 - `UC_TextConsensusBlendConfig`
 - `UC_VisualFusionConfig`
 - `UC_ConditioningConsensusBlend`
-- `UC_Krea2LayerProbe`
-- `UC_Krea2LayerAblator`
 - `UC_MiniMaxH3ClipProjectionPatcher`
 - `UC_EncoderNodesGuide`
 

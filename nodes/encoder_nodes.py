@@ -2243,9 +2243,9 @@ class UC_Krea2InputEmbeds(io.ComfyNode):
             if embed_paths:
                 embeddings_dir = embed_paths[0]
             else:
-                embeddings_dir = os.path.join(os.path.dirname(folder_paths.__file__), "models", "embeddings")
+                embeddings_dir = os.path.join(folder_paths.models_dir, "embeddings")
         except Exception:
-            embeddings_dir = "models/embeddings"
+            embeddings_dir = os.path.join(folder_paths.models_dir, "embeddings")
 
         os.makedirs(embeddings_dir, exist_ok=True)
 
@@ -2389,9 +2389,9 @@ class UC_Qwen3VLInputEmbeds(io.ComfyNode):
             if embed_paths:
                 embeddings_dir = embed_paths[0]
             else:
-                embeddings_dir = os.path.join(os.path.dirname(folder_paths.__file__), "models", "embeddings")
+                embeddings_dir = os.path.join(folder_paths.models_dir, "embeddings")
         except Exception:
-            embeddings_dir = "models/embeddings"
+            embeddings_dir = os.path.join(folder_paths.models_dir, "embeddings")
 
         os.makedirs(embeddings_dir, exist_ok=True)
 

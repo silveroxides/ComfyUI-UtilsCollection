@@ -138,7 +138,7 @@ class UC_LoadTextFilePath(io.ComfyNode):
             category="advanced/text",
             description="Loads any file as text from a path and outputs entries split by the chosen delimiter as a list.",
             inputs=[
-                io.String.Input("file_path", multiline=False, placeholder="path/to/file.txt or X:/path/to/file.txt", tooltip="Path to the file. Supports absolute or relative paths with any OS slash format."),
+                io.String.Input("file_path", multiline=False, placeholder="path/to/file.txt or X:/path/to/file.txt", tooltip="Path to the file. Must stay inside ComfyUI's input, output, or temp directory. Supports absolute or relative paths with any OS slash format."),
                 io.Combo.Input("delimiter", options=TEXT_FILE_DELIMITER_OPTIONS, default="Newline [\n] or [\r\n]", tooltip="Delimiter used to split the file content into list entries."),
                 io.String.Input("custom_delimiter", multiline=False, default="", optional=True, tooltip="Custom delimiter string used when 'Custom' is selected."),
                 io.Boolean.Input("trim_entries", default=True, tooltip="Strip leading and trailing whitespace from each split entry."),
@@ -162,7 +162,10 @@ class UC_LoadTextFilePath(io.ComfyNode):
 
     @classmethod
     def validate_inputs(cls, file_path: str, **kwargs):
-        normalized = normalize_text_file_path(file_path)
+        try:
+            normalized = normalize_text_file_path(file_path)
+        except ValueError as exc:
+            return str(exc)
         if not normalized:
             return "File path cannot be empty"
         if not os.path.isfile(normalized):
@@ -181,7 +184,7 @@ class UC_LoadTextDirectory(io.ComfyNode):
             description="Loads .txt files from a directory in alphabetical order as a list of full file strings.",
             search_aliases=["load texts directory", "text folder", "import text directory", "batch text loader"],
             inputs=[
-                io.String.Input("directory_path", multiline=False, placeholder="path/to/text-directory", tooltip="Directory containing .txt files. Files are sorted alphabetically."),
+                io.String.Input("directory_path", multiline=False, placeholder="path/to/text-directory", tooltip="Directory containing .txt files. Must stay inside ComfyUI's input, output, or temp directory. Files are sorted alphabetically."),
                 io.Int.Input("start_index", default=0, min=0, step=1, tooltip="Zero-based index of the first .txt file to load in sorted order."),
                 io.Int.Input("load_count", default=1, min=1, max=1024, step=1, tooltip="Maximum number of .txt files to load starting from start_index."),
             ],

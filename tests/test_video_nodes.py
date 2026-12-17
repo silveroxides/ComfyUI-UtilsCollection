@@ -3,9 +3,8 @@ import sys
 import types
 
 import av
-from PIL import Image
 import pytest
-
+from PIL import Image
 
 CUSTOM_NODE_ROOT = pathlib.Path(__file__).parents[1]
 PACKAGE_NAME = "utils_collection_video_nodes_test"
@@ -16,8 +15,16 @@ sys.modules.setdefault(PACKAGE_NAME, package)
 from utils_collection_video_nodes_test.nodes import video_nodes
 
 
+@pytest.fixture(autouse=True)
+def allow_tmp_input_dir(tmp_path, monkeypatch):
+    import folder_paths
+
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
+
+
 @pytest.fixture
 def write_video():
+
     def write(path):
         with av.open(str(path), mode="w", format="mp4") as container:
             stream = container.add_stream("mpeg4", rate=24)
@@ -31,6 +38,7 @@ def write_video():
             for packet in stream.encode():
                 container.mux(packet)
         return path
+
     return write
 
 
@@ -43,7 +51,7 @@ def test_load_video_path_schema_and_execution(monkeypatch, tmp_path, write_video
     assert schema.node_id == "UC_LoadVideoPath"
     assert schema.outputs[0].display_name == "VIDEO"
     output = video_nodes.UC_LoadVideoPath.execute(str(source))
-    assert output.args == (("VIDEO", str(source.resolve())),)
+    assert output.args == (("VIDEO", str(source.resolve())), )
     assert video_nodes.UC_LoadVideoPath.validate_inputs(str(source)) is True
 
 
@@ -63,7 +71,7 @@ def test_load_video_directory_returns_sorted_video_list(monkeypatch, tmp_path, w
     schema = video_nodes.UC_LoadVideoDirectory.define_schema()
     assert schema.outputs[0].is_output_list is True
     output = video_nodes.UC_LoadVideoDirectory.execute(str(tmp_path), 0, 2)
-    assert output.args == ([str((tmp_path / "10.mp4").resolve()), str((tmp_path / "2.webm").resolve())],)
+    assert output.args == ([str((tmp_path / "10.mp4").resolve()), str((tmp_path / "2.webm").resolve())], )
 
 
 def test_load_video_directory_validates_empty_selection(tmp_path):
@@ -97,8 +105,8 @@ def test_video_extension_does_not_make_invalid_content_readable(tmp_path):
 
 
 def test_save_video_schema_and_execution(tmp_path, monkeypatch):
-    import torch
     import folder_paths
+    import torch
 
     monkeypatch.setattr(folder_paths, "get_output_directory", lambda: str(tmp_path))
 
@@ -129,11 +137,7 @@ def test_save_video_schema_and_execution(tmp_path, monkeypatch):
     # Verify keyframes placed at frame 0 and frame 20
     with av.open(output_path) as container:
         stream = container.streams.video[0]
-        key_frames = [
-            round(float(packet.pts * packet.time_base * 24.0))
-            for packet in container.demux(stream)
-            if packet.is_keyframe
-        ]
+        key_frames = [round(float(packet.pts * packet.time_base * 24.0)) for packet in container.demux(stream) if packet.is_keyframe]
     assert 0 in key_frames
     assert 20 in key_frames
 
@@ -177,8 +181,15 @@ def test_save_video_schema_and_execution(tmp_path, monkeypatch):
         video_nodes.UC_SaveVideo,
         "hidden",
         types.SimpleNamespace(
-            prompt={"1": {"class_type": "UC_SaveVideo"}},
-            extra_pnginfo={"workflow": {"nodes": [{"id": 1, "type": "UC_SaveVideo"}]}},
+            prompt={"1": {
+                "class_type": "UC_SaveVideo"
+            }},
+            extra_pnginfo={"workflow": {
+                "nodes": [{
+                    "id": 1,
+                    "type": "UC_SaveVideo"
+                }]
+            }},
         ),
         raising=False,
     )
@@ -272,7 +283,6 @@ def test_uc_load_video_schema():
 
 def test_uc_load_video_preview_modes(tmp_path, write_video, monkeypatch):
     import folder_paths
-    from utils_collection_video_nodes_test.helpers import video_helpers
 
     clip = tmp_path / "test_clip.mp4"
     write_video(clip)
@@ -280,6 +290,7 @@ def test_uc_load_video_preview_modes(tmp_path, write_video, monkeypatch):
     temp_dir = tmp_path / "temp"
     temp_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(folder_paths, "get_temp_directory", lambda: str(temp_dir))
+    monkeypatch.setattr(folder_paths, "exists_annotated_filepath", lambda f: True)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda f: str(clip))
     monkeypatch.setattr(video_nodes.InputImpl, "VideoFromFile", lambda path: ("VIDEO", path))
 
@@ -313,6 +324,7 @@ def test_uc_load_video_preview_modes(tmp_path, write_video, monkeypatch):
 
 def test_uc_video_upload_streaming_and_traversal_guard(tmp_path, monkeypatch):
     import asyncio
+
     import folder_paths
     from utils_collection_video_nodes_test.helpers import video_helpers
 
@@ -322,6 +334,7 @@ def test_uc_video_upload_streaming_and_traversal_guard(tmp_path, monkeypatch):
 
     # Mock multipart parts
     class MockPart:
+
         def __init__(self, name, filename=None, text_val="", chunks=None):
             self.name = name
             self.filename = filename
@@ -337,6 +350,7 @@ def test_uc_video_upload_streaming_and_traversal_guard(tmp_path, monkeypatch):
             return b""
 
     class MockReader:
+
         def __init__(self, parts):
             self._parts = list(parts)
 
@@ -346,6 +360,7 @@ def test_uc_video_upload_streaming_and_traversal_guard(tmp_path, monkeypatch):
             return None
 
     class MockRequest:
+
         def __init__(self, parts):
             self._reader = MockReader(parts)
 
@@ -373,5 +388,3 @@ def test_uc_video_upload_streaming_and_traversal_guard(tmp_path, monkeypatch):
         assert resp_bad.status == 400
 
     asyncio.run(run_scenario())
-
-
