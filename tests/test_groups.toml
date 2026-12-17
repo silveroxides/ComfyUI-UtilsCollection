@@ -285,3 +285,11 @@ paths = [
 ]
 python_tests = ["tests/test_segment_picker.py"]
 frontend_tests = ["tests/test_segment_picker.mjs"]
+
+[groups.lora_stack_frontend]
+paths = [
+  "web/lora_stack_table.js",
+  "web/lora_stack_table_model.js",
+]
+python_tests = []
+frontend_tests = ["tests/test_lora_stack_table_model.mjs"]
