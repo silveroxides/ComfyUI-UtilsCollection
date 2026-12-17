@@ -98,8 +98,11 @@ let loraOptionsPromise = null;
 /**
  * Fetch the available LoRA file list from ComfyUI core's /models/loras
  * endpoint (the same folder listing the old DynamicCombo options came
- * from). Cached for the session; a failed fetch degrades to an empty list
- * and is not cached, so a later focus retries.
+ * from). The backend rescans the loras folder on every request, so the
+ * list is never cached across picker opens: every focus re-fetches, and
+ * LoRAs added or removed since the last fetch appear without a page
+ * reload. Concurrent callers share one in-flight request; a failed fetch
+ * degrades to an empty list and is not cached, so a later focus retries.
  * @returns {Promise<string[]>}
  */
 function loadLoraOptions() {
@@ -107,9 +110,11 @@ function loadLoraOptions() {
     loraOptionsPromise = fetch("/models/loras")
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error("loras list unavailable"))))
       .then((data) => (Array.isArray(data) ? data.filter((opt) => typeof opt === "string") : []))
-      .catch((error) => {
+      .catch(() => [])
+      .finally(() => {
+        // Settle-and-clear: the next picker open re-fetches the current
+        // backend list instead of reusing a stale session cache.
         loraOptionsPromise = null;
-        return [];
       });
   }
   return loraOptionsPromise;
@@ -553,13 +558,16 @@ class LoraStackTableController {
     input.addEventListener("focus", () => {
       input.select();
       renderList("");
-      // Options load asynchronously from /models/loras; if they have not
-      // arrived yet, refresh and re-render the open dropdown when they do.
-      if (!this.loraOptions.length) {
-        this.refreshLoraOptions().then(() => {
-          if (dropdown) renderList(input.value);
-        });
-      }
+      // Re-fetch /models/loras on every open: the backend list changes as
+      // LoRA files are added or removed, and a cached list would hide them
+      // until a page reload. The cached list renders instantly; when the
+      // fresh list arrives, re-render the open dropdown — the full list,
+      // unless the user has already typed a filter.
+      const valueAtFocus = input.value;
+      this.refreshLoraOptions().then(() => {
+        if (!dropdown) return;
+        renderList(input.value === valueAtFocus ? "" : input.value);
+      });
     });
     input.addEventListener("input", () => renderList(input.value));
     input.addEventListener("keydown", (e) => {
