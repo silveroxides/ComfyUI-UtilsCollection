@@ -12,6 +12,7 @@ import queue
 import re
 import tempfile
 import threading
+import time
 from collections import namedtuple
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -45,6 +46,53 @@ BODY_LIMBS = ((1, 2), (1, 5), (2, 3), (3, 4), (5, 6), (6, 7), (1, 8), (8, 9), (9
 PAF_CHANNELS = ((12, 13), (20, 21), (14, 15), (16, 17), (22, 23), (24, 25), (0, 1), (2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (28, 29), (30, 31), (34, 35), (32, 33), (36, 37), (18, 19), (26, 27))
 BODY_COLORS = ((255, 0, 0), (255, 85, 0), (255, 170, 0), (255, 255, 0), (170, 255, 0), (85, 255, 0), (0, 255, 0), (0, 255, 85), (0, 255, 170), (0, 255, 255), (0, 170, 255), (0, 85, 255), (0, 0, 255), (85, 0, 255), (170, 0, 255), (255, 0, 255), (255, 0, 170), (255, 0, 85))
 HAND_LIMBS = tuple(edge for start in (1, 5, 9, 13, 17) for edge in ((0, start), (start, start + 1), (start + 1, start + 2), (start + 2, start + 3)))
+
+INPUT_IMAGE_LIST_LIMIT = 5000
+"""Default maximum number of entries returned by list_input_images_recursive."""
+
+INPUT_IMAGE_LIST_CACHE_TTL_SECONDS = 10.0
+"""How long a recursive input-folder listing is reused before re-walking."""
+
+_INPUT_IMAGE_LIST_CACHE: dict[str, tuple[float, list[str]]] = {}
+
+
+def list_input_images_recursive(input_directory: str | None = None, limit: int = INPUT_IMAGE_LIST_LIMIT) -> list[str]:
+    """List image files under the ComfyUI input folder, recursively.
+
+    Returns paths relative to the input folder (for example ``"subdir/file.png"``),
+    newest first by file modification time, truncated to ``limit`` entries so
+    unruly folders cannot bloat the node dropdown or the /object_info payload.
+    Hidden files and directories are skipped. The full sorted listing is cached
+    per input folder for INPUT_IMAGE_LIST_CACHE_TTL_SECONDS and truncated per
+    call, so repeated schema fetches share one walk at any limit.
+    """
+    if input_directory is None:
+        input_directory = folder_paths.get_input_directory()
+    cached = _INPUT_IMAGE_LIST_CACHE.get(input_directory)
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < INPUT_IMAGE_LIST_CACHE_TTL_SECONDS:
+        return cached[1][:limit]
+
+    candidates: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(input_directory):
+        dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
+        for filename in filenames:
+            if filename.startswith("."):
+                continue
+            candidates.append(os.path.relpath(os.path.join(dirpath, filename), input_directory))
+
+    image_files = folder_paths.filter_files_content_types(candidates, ["image"])
+    staged: list[tuple[float, str]] = []
+    for relative in image_files:
+        try:
+            staged.append((os.path.getmtime(os.path.join(input_directory, relative)), relative))
+        except OSError:
+            continue
+    staged.sort(key=lambda item: (-item[0], item[1]))
+
+    full = [relative for _mtime, relative in staged]
+    _INPUT_IMAGE_LIST_CACHE[input_directory] = (now, full)
+    return full[:limit]
 
 
 def resize_pose_map(image, width, height):

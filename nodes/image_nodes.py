@@ -3,7 +3,6 @@ import json
 import os
 
 import cv2
-import folder_paths
 import kornia.morphology as morph
 import node_helpers
 import numpy as np
@@ -30,6 +29,7 @@ from ..helpers.image_helpers import (
     VIDEO_TIMELINE_TEXT_STRUCTURE,
     downscale_nohalo_lohalo,
     images_to_video_timeline,
+    list_input_images_recursive,
     mask_to_bounding_box,
     match_image_properties,
     overlay_pose_keypoints,
@@ -447,17 +447,16 @@ class UC_Image_Color_Noise(io.ComfyNode):
 
 
 class UC_LoadImageWithAlpha(io.ComfyNode):
-    """Core Load Image compatibility with an additional RGBA IMAGE output."""
+    """Core Load Image compatibility with recursive input-folder listing and an additional RGBA IMAGE output."""
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        input_directory = folder_paths.get_input_directory()
-        image_files = folder_paths.filter_files_content_types([name for name in os.listdir(input_directory) if os.path.isfile(os.path.join(input_directory, name))], ["image"])
+        image_files = list_input_images_recursive()
         return io.Schema(
             node_id="UC_LoadImageWithAlpha",
             display_name="Load Image (Preserve Alpha)",
             category="image/loaders",
-            inputs=[io.Combo.Input("image", options=sorted(image_files), upload=io.UploadType.image, image_folder=io.FolderType.input, tooltip="Image file to load. Matches Core Load Image while also exposing its alpha as a fourth IMAGE channel.")],
+            inputs=[io.Combo.Input("image", options=image_files, upload=io.UploadType.image, image_folder=io.FolderType.input, tooltip="Image file to load. Lists images from the input folder and its subfolders, newest first, limited to the 5000 most recent entries. Also exposes the image's alpha as a fourth IMAGE channel.")],
             outputs=[io.Image.Output("image", display_name="IMAGE"), io.Mask.Output("mask", display_name="MASK"), io.Image.Output("image_rgba", display_name="IMAGE_RGBA")],
         )
 
