@@ -1241,6 +1241,11 @@ def test_paint_loader_requires_a_single_rgba_png(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         staged_compositor_helpers.folder_paths,
+        "get_input_directory",
+        lambda: str(tmp_path),
+    )
+    monkeypatch.setattr(
+        staged_compositor_helpers.folder_paths,
         "get_annotated_filepath",
         lambda annotated: str(path),
     )

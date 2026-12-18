@@ -1,18 +1,20 @@
-from contextlib import closing, contextmanager
-from pathlib import Path
-from typing import List, Sequence, Union
-from PIL import Image
-from enum import Enum
-import numpy as np
+import codecs
+import json
+import math
 import os
 import re
+import uuid
+from contextlib import closing, contextmanager
+from enum import Enum
+from pathlib import Path
+from typing import List, Sequence, Union
+
+import cv2
+import folder_paths
+import numpy as np
 import torch
 import torch.nn.functional as F
-import cv2
-import math
-import json
-import codecs
-import uuid
+from PIL import Image
 from unifiedefficientloader import IncrementalSafetensorsWriter, MemoryEfficientSafeOpen
 
 
@@ -38,10 +40,7 @@ def resize_nchw(samples: torch.Tensor, width: int, height: int, method: str, cro
         cpu = samples.detach().to(device="cpu", dtype=torch.float32)
         batches = []
         for batch in cpu:
-            channels = [
-                torch.from_numpy(np.asarray(Image.fromarray(channel.numpy()).resize((width, height), Image.Resampling.LANCZOS)).copy())
-                for channel in batch
-            ]
+            channels = [torch.from_numpy(np.asarray(Image.fromarray(channel.numpy()).resize((width, height), Image.Resampling.LANCZOS)).copy()) for channel in batch]
             batches.append(torch.stack(channels))
         return torch.stack(batches).to(device=original_device, dtype=original_dtype)
     if method not in ("nearest-exact", "bilinear", "area", "bicubic"):
@@ -52,15 +51,14 @@ def resize_nchw(samples: torch.Tensor, width: int, height: int, method: str, cro
         options["antialias"] = width < source_width or height < source_height
     return F.interpolate(samples, size=(height, width), mode=method, **options)
 
+
 def round_to_nearest(n, m):
     return int((n + (m / 2)) // m) * m
 
 
 # Tensor to PIL
 def simpletensor2pil(image):
-    return Image.fromarray(
-        np.clip(255.0 * image.cpu().numpy().squeeze(), 0, 255).astype(np.uint8)
-    )
+    return Image.fromarray(np.clip(255.0 * image.cpu().numpy().squeeze(), 0, 255).astype(np.uint8))
 
 
 # PIL to Tensor
@@ -81,49 +79,51 @@ def tensor2pil(image: torch.Tensor) -> List[Image.Image]:
         for i in range(batch_count):
             out.extend(tensor2pil(image[i]))
         return out
-    return [
-        Image.fromarray(
-            np.clip(255.0 * image.cpu().numpy().squeeze(), 0, 255).astype(np.uint8)
-        )
-    ]
+    return [Image.fromarray(np.clip(255.0 * image.cpu().numpy().squeeze(), 0, 255).astype(np.uint8))]
+
 
 def hex_to_rgb(hex_str: str, default=(255, 255, 255)):
     hex_str = hex_str.lstrip('#')
     try:
         if len(hex_str) == 6:
-            return tuple(int(hex_str[i:i+2], 16) for i in (0, 2, 4))
+            return tuple(int(hex_str[i:i + 2], 16) for i in (0, 2, 4))
         elif len(hex_str) == 8:
-            return tuple(int(hex_str[i:i+2], 16) for i in (0, 2, 4, 6))
+            return tuple(int(hex_str[i:i + 2], 16) for i in (0, 2, 4, 6))
     except ValueError:
         pass
     return default
 
+
 def math_diag(H: int, W: int) -> float:
     return math.sqrt(H * H + W * W)
+
 
 def pct_to_px(pct: float, diag: float) -> int:
     return max(0, round(abs(pct) * diag / 100.0))
 
+
 def blur_kernel_for_diag(diag: float) -> tuple:
     k = max(3, int(round(diag / 724.0 * 3)))
-    if k % 2 == 0: k += 1
+    if k % 2 == 0:
+        k += 1
     return (k, k)
 
+
 def rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
-    lin = np.where(rgb <= 0.04045,
-                   rgb / 12.92,
-                   ((rgb + 0.055) / 1.055) ** 2.4)
-    M = np.array([[0.4124564, 0.3575761, 0.1804375],[0.2126729, 0.7151522, 0.0721750],[0.0193339, 0.1191920, 0.9503041],
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055)**2.4)
+    M = np.array([
+        [0.4124564, 0.3575761, 0.1804375],
+        [0.2126729, 0.7151522, 0.0721750],
+        [0.0193339, 0.1191920, 0.9503041],
     ], dtype=np.float32)
     xyz = lin @ M.T / np.array([0.95047, 1.00000, 1.08883], dtype=np.float32)
 
     def f(t):
-        return np.where(t > (6/29)**3,
-                        t ** (1/3),
-                        t / (3 * (6/29)**2) + 4/29)
+        return np.where(t > (6 / 29)**3, t**(1 / 3), t / (3 * (6 / 29)**2) + 4 / 29)
 
     fx, fy, fz = f(xyz[..., 0]), f(xyz[..., 1]), f(xyz[..., 2])
-    return np.stack([116*fy - 16, 500*(fx - fy), 200*(fy - fz)], axis=-1).astype(np.float32)
+    return np.stack([116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)], axis=-1).astype(np.float32)
+
 
 def string_to_color(color_string: str) -> List[int]:
     color_list = [0, 0, 0]  # Default fallback (black)
@@ -145,9 +145,9 @@ def string_to_color(color_string: str) -> List[int]:
         # Try hex first
         if len(color_string_stripped) in [6, 8] and all(c in '0123456789ABCDEFabcdef' for c in color_string_stripped):
             if len(color_string_stripped) == 6:  # #RRGGBB
-                color_list = [int(color_string_stripped[i:i+2], 16) for i in (0, 2, 4)]
+                color_list = [int(color_string_stripped[i:i + 2], 16) for i in (0, 2, 4)]
             elif len(color_string_stripped) == 8:  # #RRGGBBAA
-                color_list = [int(color_string_stripped[i:i+2], 16) for i in (0, 2, 4, 6)]
+                color_list = [int(color_string_stripped[i:i + 2], 16) for i in (0, 2, 4, 6)]
         else:
             # Try color name (e.g., "red", "blue", "cyan")
             try:
@@ -173,8 +173,10 @@ def string_to_color(color_string: str) -> List[int]:
 
     return color_list
 
+
 def dis_flow(gray_a: np.ndarray, gray_b: np.ndarray, preset: int) -> np.ndarray:
     return cv2.DISOpticalFlow_create(preset).calc(gray_a, gray_b, None)
+
 
 def warp(image: np.ndarray, flow: np.ndarray) -> np.ndarray:
     H, W = flow.shape[:2]
@@ -183,22 +185,24 @@ def warp(image: np.ndarray, flow: np.ndarray) -> np.ndarray:
     map_y = (yy + flow[..., 1]).astype(np.float32)
     return cv2.remap(image, map_x, map_y, cv2.INTER_LINEAR, cv2.BORDER_REFLECT)
 
+
 def occlusion_mask(flow_fwd: np.ndarray, flow_bwd: np.ndarray, threshold: float) -> np.ndarray:
     H, W = flow_fwd.shape[:2]
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    bwd_x = cv2.remap(flow_bwd[..., 0], xx + flow_fwd[..., 0], yy + flow_fwd[..., 1],
-                      cv2.INTER_LINEAR, cv2.BORDER_CONSTANT, 0)
-    bwd_y = cv2.remap(flow_bwd[..., 1], xx + flow_fwd[..., 0], yy + flow_fwd[..., 1],
-                      cv2.INTER_LINEAR, cv2.BORDER_CONSTANT, 0)
+    bwd_x = cv2.remap(flow_bwd[..., 0], xx + flow_fwd[..., 0], yy + flow_fwd[..., 1], cv2.INTER_LINEAR, cv2.BORDER_CONSTANT, 0)
+    bwd_y = cv2.remap(flow_bwd[..., 1], xx + flow_fwd[..., 0], yy + flow_fwd[..., 1], cv2.INTER_LINEAR, cv2.BORDER_CONSTANT, 0)
     err = np.sqrt((flow_fwd[..., 0] + bwd_x)**2 + (flow_fwd[..., 1] + bwd_y)**2)
     return (err > threshold).astype(np.float32)
 
+
 def grow_mask(mask: np.ndarray, grow_px: int) -> np.ndarray:
-    if grow_px == 0: return mask
+    if grow_px == 0:
+        return mask
     radius = abs(grow_px)
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (radius * 2 + 1, radius * 2 + 1))
     op = cv2.MORPH_DILATE if grow_px > 0 else cv2.MORPH_ERODE
     return cv2.morphologyEx(mask.astype(np.uint8), op, k).astype(np.float32)
+
 
 def auto_delta_e_threshold(delta_e: np.ndarray) -> float:
     p75 = float(np.percentile(delta_e, 75))
@@ -207,36 +211,28 @@ def auto_delta_e_threshold(delta_e: np.ndarray) -> float:
     threshold = p75 + max(spread * 0.4, 3.0) if spread > 5.0 else p75 + max(spread * 0.6, 4.0)
     return float(np.clip(threshold, 4.0, 60.0))
 
+
 def auto_occlusion_threshold(flow_fwd: np.ndarray, flow_bwd: np.ndarray) -> float:
     H, W = flow_fwd.shape[:2]
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    bwd_x = cv2.remap(flow_bwd[..., 0], xx + flow_fwd[..., 0], yy + flow_fwd[..., 1],
-                      cv2.INTER_LINEAR, cv2.BORDER_CONSTANT, 0)
-    bwd_y = cv2.remap(flow_bwd[..., 1], xx + flow_fwd[..., 0], yy + flow_fwd[..., 1],
-                      cv2.INTER_LINEAR, cv2.BORDER_CONSTANT, 0)
+    bwd_x = cv2.remap(flow_bwd[..., 0], xx + flow_fwd[..., 0], yy + flow_fwd[..., 1], cv2.INTER_LINEAR, cv2.BORDER_CONSTANT, 0)
+    bwd_y = cv2.remap(flow_bwd[..., 1], xx + flow_fwd[..., 0], yy + flow_fwd[..., 1], cv2.INTER_LINEAR, cv2.BORDER_CONSTANT, 0)
     err = np.sqrt((flow_fwd[..., 0] + bwd_x)**2 + (flow_fwd[..., 1] + bwd_y)**2)
     p85 = float(np.percentile(err, 85))
     p95 = float(np.percentile(err, 95))
     threshold = p95 + max((p95 - p85) * 0.5, 0.5)
     return float(np.clip(threshold, 1.0, 15.0))
 
-def composite(original_np: np.ndarray,
-               generated_np: np.ndarray,
-               delta_e_threshold: float,
-               flow_preset: int,
-               occlusion_threshold: float,
-               grow_px: int,
-               close_radius: int,
-               min_region_px: int,
-               feather_px: float) -> tuple:
+
+def composite(original_np: np.ndarray, generated_np: np.ndarray, delta_e_threshold: float, flow_preset: int, occlusion_threshold: float, grow_px: int, close_radius: int, min_region_px: int, feather_px: float) -> tuple:
 
     H, W = original_np.shape[:2]
     diag = math_diag(H, W)
 
     orig_u8 = (np.clip(original_np, 0, 1) * 255).astype(np.uint8)
-    gen_u8  = (np.clip(generated_np, 0, 1) * 255).astype(np.uint8)
+    gen_u8 = (np.clip(generated_np, 0, 1) * 255).astype(np.uint8)
     gray_orig = cv2.cvtColor(orig_u8, cv2.COLOR_RGB2GRAY)
-    gray_gen  = cv2.cvtColor(gen_u8,  cv2.COLOR_RGB2GRAY)
+    gray_gen = cv2.cvtColor(gen_u8, cv2.COLOR_RGB2GRAY)
 
     flow_fwd = dis_flow(gray_orig, gray_gen, flow_preset)
     flow_bwd = dis_flow(gray_gen, gray_orig, flow_preset)
@@ -255,7 +251,8 @@ def composite(original_np: np.ndarray,
     delta_e = np.sqrt((lab_diff**2).sum(axis=2))
 
     sk = max(blur_kernel_for_diag(diag)[0], 5)
-    if sk % 2 == 0: sk += 1
+    if sk % 2 == 0:
+        sk += 1
     delta_e_smooth = cv2.GaussianBlur(delta_e, (sk, sk), 0)
 
     auto_report = {}
@@ -312,13 +309,7 @@ def composite(original_np: np.ndarray,
 
     identity = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
     if M is not None and not np.allclose(M, identity, atol=1e-6, rtol=0.0):
-        final_aligned_gen = cv2.warpAffine(
-            generated_np.astype(np.float32),
-            M.astype(np.float64),
-            (W, H),
-            flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP,
-            borderMode=cv2.BORDER_REFLECT
-        )
+        final_aligned_gen = cv2.warpAffine(generated_np.astype(np.float32), M.astype(np.float64), (W, H), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
     else:
         final_aligned_gen = generated_np
 
@@ -328,13 +319,13 @@ def composite(original_np: np.ndarray,
     flow_mag = np.sqrt((flow_fwd**2).sum(axis=2))
     n_changed = int((sharp_mask > 0.5).sum())
     stats = {
-        "changed_pct":    100 * n_changed / (H * W),
-        "occluded_px":    int(occluded.sum()),
-        "flow_mean_px":   float(flow_mag.mean()),
-        "flow_p99_px":    float(np.percentile(flow_mag, 99)),
-        "median_de":      float(np.median(delta_e)),
-        "resolution":     f"{W}x{H}",
-        "diagonal_px":    round(diag),
+        "changed_pct": 100 * n_changed / (H * W),
+        "occluded_px": int(occluded.sum()),
+        "flow_mean_px": float(flow_mag.mean()),
+        "flow_p99_px": float(np.percentile(flow_mag, 99)),
+        "median_de": float(np.median(delta_e)),
+        "resolution": f"{W}x{H}",
+        "diagonal_px": round(diag),
     }
     stats.update(auto_report)
 
@@ -423,7 +414,8 @@ def create_stretched_patch(img: np.ndarray, mask_binary: np.ndarray, axis: str, 
     if axis == 'horizontal':
         for y in range(H):
             row_mask = m_bool[y]
-            if not np.any(row_mask): continue
+            if not np.any(row_mask):
+                continue
 
             padded = np.pad(row_mask, (1, 1), mode='constant', constant_values=0)
             diff = np.diff(padded)
@@ -442,27 +434,28 @@ def create_stretched_patch(img: np.ndarray, mask_binary: np.ndarray, axis: str, 
 
                 if L_width > 0:
                     L_strip = img[y, L_start:start].reshape(1, L_width, C)
-                    L_strip = L_strip[:, ::-1, :] # Mirror horizontally
+                    L_strip = L_strip[:, ::-1, :]  # Mirror horizontally
                     L_stretch = cv2.resize(L_strip, (w, 1)).reshape(w, C).astype(np.float32)
 
                 if R_width > 0:
-                    R_strip = img[y, end+1:R_end].reshape(1, R_width, C)
-                    R_strip = R_strip[:, ::-1, :] # Mirror horizontally
+                    R_strip = img[y, end + 1:R_end].reshape(1, R_width, C)
+                    R_strip = R_strip[:, ::-1, :]  # Mirror horizontally
                     R_stretch = cv2.resize(R_strip, (w, 1)).reshape(w, C).astype(np.float32)
 
                 weights = np.linspace(1.0, 0.0, w).reshape(w, 1)
 
                 if L_stretch is not None and R_stretch is not None:
-                    out[y, start:end+1] = L_stretch * weights + R_stretch * (1.0 - weights)
+                    out[y, start:end + 1] = L_stretch * weights + R_stretch * (1.0 - weights)
                 elif L_stretch is not None:
-                    out[y, start:end+1] = L_stretch
+                    out[y, start:end + 1] = L_stretch
                 elif R_stretch is not None:
-                    out[y, start:end+1] = R_stretch
+                    out[y, start:end + 1] = R_stretch
 
     elif axis == 'vertical':
         for x in range(W_img):
             col_mask = m_bool[:, x]
-            if not np.any(col_mask): continue
+            if not np.any(col_mask):
+                continue
 
             padded = np.pad(col_mask, (1, 1), mode='constant', constant_values=0)
             diff = np.diff(padded)
@@ -481,22 +474,22 @@ def create_stretched_patch(img: np.ndarray, mask_binary: np.ndarray, axis: str, 
 
                 if T_height > 0:
                     T_strip = img[T_start:start, x].reshape(T_height, 1, C)
-                    T_strip = T_strip[::-1, :, :] # Mirror vertically
+                    T_strip = T_strip[::-1, :, :]  # Mirror vertically
                     T_stretch = cv2.resize(T_strip, (1, h_seg)).reshape(h_seg, C).astype(np.float32)
 
                 if B_height > 0:
-                    B_strip = img[end+1:B_end, x].reshape(B_height, 1, C)
-                    B_strip = B_strip[::-1, :, :] # Mirror vertically
+                    B_strip = img[end + 1:B_end, x].reshape(B_height, 1, C)
+                    B_strip = B_strip[::-1, :, :]  # Mirror vertically
                     B_stretch = cv2.resize(B_strip, (1, h_seg)).reshape(h_seg, C).astype(np.float32)
 
                 weights = np.linspace(1.0, 0.0, h_seg).reshape(h_seg, 1)
 
                 if T_stretch is not None and B_stretch is not None:
-                    out[start:end+1, x] = T_stretch * weights + B_stretch * (1.0 - weights)
+                    out[start:end + 1, x] = T_stretch * weights + B_stretch * (1.0 - weights)
                 elif T_stretch is not None:
-                    out[start:end+1, x] = T_stretch
+                    out[start:end + 1, x] = T_stretch
                 elif B_stretch is not None:
-                    out[start:end+1, x] = B_stretch
+                    out[start:end + 1, x] = B_stretch
 
     return out
 
@@ -573,6 +566,7 @@ def iterative_directional_stretch_fill(
 
     return torch.cat(out_tensors, dim=0).to(image_tensor)
 
+
 def gaussian_blur_nchw(img_nchw, sigma_px):
     if sigma_px <= 0:
         return img_nchw
@@ -591,26 +585,24 @@ def gaussian_blur_nchw(img_nchw, sigma_px):
     return img_nchw
 
 
-
-
 def get_token_count(clip, text):
-        """
+    """
         Robustly tokenizes a text segment and returns the number of its content tokens.
         """
-        if not text:
-            return 0
+    if not text:
+        return 0
 
-        tokens = clip.tokenize(text)
+    tokens = clip.tokenize(text)
 
-        max_content_len = 0
-        for key in tokens:
-            if len(tokens[key]) > 0 and len(tokens[key][0]) > 0:
+    max_content_len = 0
+    for key in tokens:
+        if len(tokens[key]) > 0 and len(tokens[key][0]) > 0:
 
-                content_len = len(tokens[key][0]) - 2
-                if content_len > max_content_len:
-                    max_content_len = content_len
+            content_len = len(tokens[key][0]) - 2
+            if content_len > max_content_len:
+                max_content_len = content_len
 
-        return max(0, max_content_len)
+    return max(0, max_content_len)
 
 
 def get_token_count_scaled(clip, text, **kwargs):
@@ -656,17 +648,18 @@ def get_token_count_scaled(clip, text, **kwargs):
                 # (which is usually the padding token)
                 pad_id = ids[-1]
                 actual_count = 0
-                for i in range(1, len(ids) - 1): # Skip start token at 0 and end token
+                for i in range(1, len(ids) - 1):  # Skip start token at 0 and end token
                     if ids[i] != pad_id:
                         actual_count += 1
                     else:
-                        break # Hit padding
+                        break  # Hit padding
                 content_len = actual_count
 
             if content_len > max_content_len:
                 max_content_len = content_len
 
     return max(0, max_content_len)
+
 
 VIDEO_PROMPT_ROLES = ("general", "system", "instruction", "bonus")
 
@@ -862,12 +855,10 @@ _VIDEO_PROMPT_ROLE_REPLACEMENTS = {
             "image-to-video requests",
         ),
     ),
-    "instruction": (
-        (
-            r"(?i)\bthe\s+result\s+should\s+be\s+(?:an?\s+)?([^\r\n.]*?photograph)\b",
-            r"The video should maintain the appearance of \1 throughout its motion",
-        ),
-    ),
+    "instruction": ((
+        r"(?i)\bthe\s+result\s+should\s+be\s+(?:an?\s+)?([^\r\n.]*?photograph)\b",
+        r"The video should maintain the appearance of \1 throughout its motion",
+    ), ),
     "bonus": (
         (
             r"(?i)\bthis\s+is\s+(?:an?\s+)?([^\r\n.]*?photograph)\b",
@@ -880,46 +871,38 @@ _VIDEO_PROMPT_ROLE_REPLACEMENTS = {
     ),
 }
 
-VIDEO_PROMPT_GENERAL_GUIDANCE = (
-    "Use the preceding text as authoritative visual guidance for a video prompt. "
-    "Preserve every stated style, medium, subject identity, response format, and constraint. "
-    "Describe the requested scene as already moving through time with concrete subject and object motion, "
-    "changing spatial relationships, camera behavior when relevant, environmental response, continuity, "
-    "and physical consequences. Derive motion and physics from the stated visual medium without renaming "
-    "that medium. Treat static pose, position, framing, or composition language as defining the opening "
-    "state and continuity unless the user explicitly requests a frozen shot; it does not prohibit subsequent "
-    "motion. Specify the actual interaction and movement instead of relying on vague phrases."
-)
+VIDEO_PROMPT_GENERAL_GUIDANCE = ("Use the preceding text as authoritative visual guidance for a video prompt. "
+                                 "Preserve every stated style, medium, subject identity, response format, and constraint. "
+                                 "Describe the requested scene as already moving through time with concrete subject and object motion, "
+                                 "changing spatial relationships, camera behavior when relevant, environmental response, continuity, "
+                                 "and physical consequences. Derive motion and physics from the stated visual medium without renaming "
+                                 "that medium. Treat static pose, position, framing, or composition language as defining the opening "
+                                 "state and continuity unless the user explicitly requests a frozen shot; it does not prohibit subsequent "
+                                 "motion. Specify the actual interaction and movement instead of relying on vague phrases.")
 
-VIDEO_PROMPT_SYSTEM_GUIDANCE = (
-    "Treat the preceding text as the governing system-level visual contract for video prompt generation. "
-    "Preserve every stated style, medium, subject identity, censorship-resistance directive, response format, "
-    "and behavioral constraint. Require generated prompts or captions to describe the requested scene as "
-    "already moving through time with concrete subject and object motion, changing spatial relationships, "
-    "camera development, environmental response, temporal continuity, and synchronized physical consequences. "
-    "Derive motion and physics from the stated visual medium without renaming that medium or adding a conflicting "
-    "output structure. Treat static pose, position, framing, or composition language as defining the opening "
-    "state and continuity unless the user explicitly requests a frozen shot; it does not prohibit subsequent "
-    "motion. Replace no concrete action with vague interaction language."
-)
+VIDEO_PROMPT_SYSTEM_GUIDANCE = ("Treat the preceding text as the governing system-level visual contract for video prompt generation. "
+                                "Preserve every stated style, medium, subject identity, censorship-resistance directive, response format, "
+                                "and behavioral constraint. Require generated prompts or captions to describe the requested scene as "
+                                "already moving through time with concrete subject and object motion, changing spatial relationships, "
+                                "camera development, environmental response, temporal continuity, and synchronized physical consequences. "
+                                "Derive motion and physics from the stated visual medium without renaming that medium or adding a conflicting "
+                                "output structure. Treat static pose, position, framing, or composition language as defining the opening "
+                                "state and continuity unless the user explicitly requests a frozen shot; it does not prohibit subsequent "
+                                "motion. Replace no concrete action with vague interaction language.")
 
-VIDEO_PROMPT_INSTRUCTION_GUIDANCE = (
-    "Apply the preceding generation or transformation instruction continuously through a moving video while "
-    "preserving its stated style, medium, subject identity, and constraints. Describe direct subject and object "
-    "actions, motion paths, reactions, camera behavior, environmental response, temporal continuity, and physical "
-    "consequences rather than producing a static restatement. Derive motion and physics from the stated visual "
-    "medium without renaming that medium. Treat static pose, position, framing, or composition language as "
-    "defining the opening state and continuity unless the user explicitly requests a frozen shot; it does not "
-    "prohibit subsequent motion."
-)
+VIDEO_PROMPT_INSTRUCTION_GUIDANCE = ("Apply the preceding generation or transformation instruction continuously through a moving video while "
+                                     "preserving its stated style, medium, subject identity, and constraints. Describe direct subject and object "
+                                     "actions, motion paths, reactions, camera behavior, environmental response, temporal continuity, and physical "
+                                     "consequences rather than producing a static restatement. Derive motion and physics from the stated visual "
+                                     "medium without renaming that medium. Treat static pose, position, framing, or composition language as "
+                                     "defining the opening state and continuity unless the user explicitly requests a frozen shot; it does not "
+                                     "prohibit subsequent motion.")
 
-VIDEO_PROMPT_BONUS_GUIDANCE = (
-    "Preserve the preceding supplemental style, medium, identity, and formatting guidance throughout concrete "
-    "subject, object, camera, and environmental motion without overriding the primary request or system "
-    "instruction. Derive motion and physics from the stated visual medium without renaming it. Treat static pose, "
-    "position, framing, or composition language as defining the opening state and continuity unless a frozen "
-    "shot is explicitly requested; it does not prohibit subsequent motion."
-)
+VIDEO_PROMPT_BONUS_GUIDANCE = ("Preserve the preceding supplemental style, medium, identity, and formatting guidance throughout concrete "
+                               "subject, object, camera, and environmental motion without overriding the primary request or system "
+                               "instruction. Derive motion and physics from the stated visual medium without renaming it. Treat static pose, "
+                               "position, framing, or composition language as defining the opening state and continuity unless a frozen "
+                               "shot is explicitly requested; it does not prohibit subsequent motion.")
 
 _VIDEO_PROMPT_GUIDANCE_BY_ROLE = {
     "general": VIDEO_PROMPT_GENERAL_GUIDANCE,
@@ -947,6 +930,7 @@ def to_video_prompt(text: str, role: str = "general") -> str:
         return result
     return result + "\n\n" + guidance
 
+
 def join_words_in_text(text: str) -> str:
     if not text:
         return ""
@@ -960,7 +944,6 @@ def join_words_in_text(text: str) -> str:
     joined_text = re.sub(pattern, replacement, text)
 
     return joiner_char + joined_text + joiner_char
-
 
 
 def to_bold_fraktur_style(text: str) -> str:
@@ -1049,9 +1032,10 @@ ASPECT_RATIOS: dict[AspectRatio, tuple[int, int]] = {
 
 FLOW_PRESETS = {
     "ultrafast": cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST,
-    "fast":      cv2.DISOPTICAL_FLOW_PRESET_FAST,
-    "medium":    cv2.DISOPTICAL_FLOW_PRESET_MEDIUM,
+    "fast": cv2.DISOPTICAL_FLOW_PRESET_FAST,
+    "medium": cv2.DISOPTICAL_FLOW_PRESET_MEDIUM,
 }
+
 
 def unescape_string(text: str) -> str:
     if not text:
@@ -1063,6 +1047,7 @@ def unescape_string(text: str) -> str:
             return codecs.decode(text, 'unicode_escape')
         except Exception:
             return text
+
 
 def repair_and_minify_json(text: str) -> str:
     if not text:
@@ -1085,11 +1070,11 @@ def repair_and_minify_json(text: str) -> str:
         return "{}"
 
     output = []
-    stack = [] # Tracks '{' or '['
+    stack = []  # Tracks '{' or '['
 
     i = 0
     n = len(text)
-    last_was_value = False # To detect missing commas
+    last_was_value = False  # To detect missing commas
 
     while i < n:
         c = text[i]
@@ -1116,7 +1101,7 @@ def repair_and_minify_json(text: str) -> str:
                     break
                 else:
                     if sc == '"':
-                        str_val.append('\\"') # Escape double quotes if we had single quotes delim
+                        str_val.append('\\"')  # Escape double quotes if we had single quotes delim
                     elif sc == '\n':
                         str_val.append('\\n')
                     elif sc == '\t':
@@ -1292,4 +1277,61 @@ def read_uel_safetensors_dict(
     return tensors, metadata
 
 
+def get_allowed_io_roots() -> tuple[str, ...]:
+    """Return resolved ComfyUI input, output, and temp directories from folder_paths."""
+    roots = []
+    for getter in (folder_paths.get_input_directory, folder_paths.get_output_directory, folder_paths.get_temp_directory):
+        try:
+            root = getter()
+        except Exception:
+            continue
+        if root:
+            roots.append(os.path.realpath(root))
+    return tuple(dict.fromkeys(roots))
 
+
+def is_path_within_roots(resolved_path: str, allowed_roots: tuple[str, ...] | list[str]) -> bool:
+    """Return True when resolved_path lies inside at least one root, handling cross-drive ValueError."""
+    for root in allowed_roots:
+        try:
+            if os.path.commonpath((root, resolved_path)) == root:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def resolve_contained_path(raw_path: str, allowed_roots: tuple[str, ...] | list[str] | None = None, *, default_root: str | None = None, label: str = "path", must_exist: bool = False) -> str:
+    """Resolve raw_path through symlinks and verify it stays within one of allowed_roots.
+
+    For relative paths, checks CWD-relative resolution first only when it already lands inside
+    allowed_roots (preserving legacy values like './input/values.json'), otherwise resolves
+    relative to default_root (first allowed root). Raises ValueError on empty input, null bytes,
+    or any path escaping allowed_roots (including cross-drive Windows paths).
+    """
+    if not raw_path or not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError(f"Invalid {label}: path is empty.")
+    if "\x00" in raw_path:
+        raise ValueError(f"Invalid {label}: null byte is not allowed.")
+    cleaned = os.path.normpath(raw_path.strip().replace("\\", "/"))
+    roots_in = get_allowed_io_roots() if allowed_roots is None else allowed_roots
+    resolved_roots = [os.path.realpath(r) for r in roots_in if r]
+    if not resolved_roots:
+        raise ValueError(f"No allowed root directories configured for {label}.")
+    base = os.path.realpath(default_root) if default_root else resolved_roots[0]
+
+    candidates = []
+    if os.path.isabs(cleaned):
+        candidates.append(os.path.realpath(cleaned))
+    else:
+        cwd_resolved = os.path.realpath(cleaned)
+        if is_path_within_roots(cwd_resolved, resolved_roots):
+            candidates.append(cwd_resolved)
+        candidates.append(os.path.realpath(os.path.join(base, cleaned)))
+
+    for resolved in candidates:
+        if is_path_within_roots(resolved, resolved_roots):
+            if must_exist and not os.path.exists(resolved):
+                continue
+            return resolved
+    raise ValueError(f"Invalid {label}: path must stay inside ComfyUI's allowed directories.")

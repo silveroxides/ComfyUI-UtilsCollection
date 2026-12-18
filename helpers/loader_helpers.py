@@ -259,7 +259,7 @@ def load_sam31_checkpoint(
     embedding_directory=None,
     disable_dynamic=False,
 ):
-    state_dict, metadata = comfy.utils.load_torch_file(checkpoint_path, return_metadata=True)
+    state_dict, metadata = comfy.utils.load_torch_file(checkpoint_path, safe_load=True, return_metadata=True)
     state_dict.pop(_TEXT_PROJECTION_KEY, None)
     dtype_options = {"dtype": torch.float32} if precision == "fp32" else {}
     output = comfy.sd.load_state_dict_guess_config(

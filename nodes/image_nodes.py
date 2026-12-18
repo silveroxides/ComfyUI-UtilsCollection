@@ -19,7 +19,7 @@ import nodes
 from nodes import MAX_RESOLUTION
 
 from ..helpers.color_palette_helpers import extract_prevalent_color_outputs
-from ..helpers.helper_functions import FLOW_PRESETS, composite, fill_mask_from_edges, gaussian_blur_nchw, hex_to_rgb, iterative_directional_stretch_fill, math_diag, pct_to_px, pil2tensor, resize_nchw, string_to_color
+from ..helpers.helper_functions import FLOW_PRESETS, composite, fill_mask_from_edges, gaussian_blur_nchw, hex_to_rgb, iterative_directional_stretch_fill, math_diag, pct_to_px, pil2tensor, resize_nchw, resolve_contained_path, string_to_color
 from ..helpers.image_helpers import (
     VIDEO_FRAME_SAMPLING_STRATEGIES,
     VIDEO_FRAME_TIMELINE_STYLES,
@@ -489,31 +489,10 @@ class UC_LoadImagePath(io.ComfyNode):
 
     @staticmethod
     def _normalize_path(path: str) -> str:
-        """
-        Normalize a file path to handle:
-        - Backslashes (Windows) and forward slashes (Unix)
-        - Relative paths (starting with '.', '..', or lowercase letter)
-        - Whitespaces in paths and filenames
-
-        Returns an absolute, normalized path.
-        """
+        """Normalize a file path and ensure it stays within allowed ComfyUI IO roots."""
         if not path:
             return path
-
-        # Strip leading/trailing whitespace but preserve internal whitespace
-        path = path.strip()
-
-        # Normalize path separators: replace backslashes with forward slashes
-        # Then use os.path.normpath to get the OS-appropriate format
-        path = path.replace("\\", "/")
-        path = os.path.normpath(path)
-
-        # Convert to absolute path if relative
-        # os.path.abspath handles: '.', '..', and paths without drive letter
-        if not os.path.isabs(path):
-            path = os.path.abspath(path)
-
-        return path
+        return resolve_contained_path(path, label="image_path")
 
     @classmethod
     def define_schema(cls) -> io.Schema:
@@ -521,7 +500,7 @@ class UC_LoadImagePath(io.ComfyNode):
             node_id="UC_LoadImagePath",
             display_name="Load Image (Path)",
             category="advanced/image",
-            inputs=[io.String.Input("image_path", multiline=False, placeholder="path/to/image.png or X:/path/to/image.png", tooltip="Path to the image file. Supports absolute or relative paths with any OS format (backslashes or forward slashes). Whitespaces in paths are supported.")],
+            inputs=[io.String.Input("image_path", multiline=False, placeholder="path/to/image.png or X:/path/to/image.png", tooltip="Path to the image file. Must stay inside ComfyUI's input, output, or temp directory. Supports absolute or relative paths with any OS format (backslashes or forward slashes). Whitespaces in paths are supported.")],
             outputs=[io.Image.Output(display_name="IMAGE"), io.Mask.Output(display_name="MASK"), io.Mask.Output(display_name="MASK_INVERTED")],
         )
 
@@ -615,7 +594,10 @@ class UC_LoadImagePath(io.ComfyNode):
     def VALIDATE_INPUTS(cls, image_path: str):
         if not image_path:
             return "Image path cannot be empty"
-        normalized_path = cls._normalize_path(image_path)
+        try:
+            normalized_path = cls._normalize_path(image_path)
+        except ValueError as exc:
+            return str(exc)
         if not os.path.isfile(normalized_path):
             return f"Invalid image file: {image_path} (resolved to: {normalized_path})"
         return True
@@ -632,12 +614,7 @@ class UC_LoadImageDirectory(io.ComfyNode):
     def _normalize_path(path: str) -> str:
         if not path:
             return path
-        path = path.strip()
-        path = path.replace("\\", "/")
-        path = os.path.normpath(path)
-        if not os.path.isabs(path):
-            path = os.path.abspath(path)
-        return path
+        return resolve_contained_path(path, label="directory_path")
 
     @classmethod
     def define_schema(cls) -> io.Schema:
@@ -646,7 +623,7 @@ class UC_LoadImageDirectory(io.ComfyNode):
             display_name="Load Images (Directory)",
             category="advanced/image",
             inputs=[
-                io.String.Input("directory_path", multiline=False, placeholder="path/to/directory", tooltip="Path to the directory containing images."),
+                io.String.Input("directory_path", multiline=False, placeholder="path/to/directory", tooltip="Path to the directory containing images. Must stay inside ComfyUI's input, output, or temp directory."),
                 io.Int.Input("start_index", default=0, min=0, step=1, tooltip="Index of the first image to load (sorted alphabetically)."),
                 io.Int.Input("load_count", default=1, min=1, max=1024, step=1, tooltip="Number of images to load."),
             ],
