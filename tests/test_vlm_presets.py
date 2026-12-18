@@ -1556,7 +1556,7 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
         collection = module.system_instructions_vlm if hasattr(module, "system_instructions_vlm") else module.motion_system_instructions_vlm
         for key in H3_CAMERA_CONTINUITY_PRESETS:
             inst = collection[key]
-            assert "opera, operatic arias" in inst, key
+            assert "encompassing solo or group singing and foreign-language lyrics" in inst, key
             assert "never misclassified as instrumental music" in inst, key
             assert "The segment introducing [Shot N] dictates the camera framing and shot scale" in inst, key
             assert "Intermediate segments inherit that framing automatically and must never" in inst, key
