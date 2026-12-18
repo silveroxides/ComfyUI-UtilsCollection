@@ -1309,6 +1309,13 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     if resolved_config.get("dual_role_pic1") and resolved_config.get("has_pics"):
         mapping_lines.append("- Dual-role `<Picture 1>` + turnaround `<Picture 2..K>`: when `<Picture 1>` is assigned as a fixed first-frame anchor alongside `<Picture 2..K>` subject turnaround images, include `<Picture 1>` in `standalone_media` (`<Picture 1>: fully_preserved` in `retention_analysis`) AND list `[1, 2, ...]` in `<Subject 1>`'s `provenance_pictures` with `['keyframe completion', 'reference generation']`.")
 
+    alias_policy = resolved_config.get("alias_policy", "relaxed")
+    if alias_policy in ("strict_ext", "strict_compact"):
+        banned_terms = "he, she, him, her, his, their, theirs, they, them, both, the subjects, the couple, the pair" if alias_policy == "strict_ext" else "he, she, him, her, his, their, they, them, both, the subjects, the couple"
+        mapping_lines.append(f"- Subject aliasing ({alias_policy}): State exact `<Subject N>` tags in `summary` and `timeline[*].visual`. Forbidden in `summary` and `timeline[*].visual`: {banned_terms}. Pronouns remain allowed inside `speech_lines` dialogue. Never attach possessive `'s` or suffixes directly to `<Subject N>` (write `of <Subject 1>`, not `<Subject 1>'s`).")
+    elif "subjects" in active_keys:
+        mapping_lines.append("- Subject tags: Never attach possessive `'s` or suffixes directly to `<Subject N>` (write `of <Subject 1>`, not `<Subject 1>'s`).")
+
     mapping_lines.append(f"Return ONLY valid JSON matching: {skeleton}")
     footer = "\n".join(mapping_lines)
 
