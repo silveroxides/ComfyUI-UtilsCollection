@@ -700,6 +700,8 @@ def _resolve_allowed_task_types(spec: dict[str, Any], eff_pics: int | None, eff_
         tasks = [t for t in tasks if t != "audio reference"]
     elif eff_audio_mode == "audio_reference":
         tasks = [t for t in tasks if t != "audio reuse"]
+    if spec.get("summary_task_mode") == "dynamic_default_ref" and not spec.get("fl2va") and eff_vids == 0 and "reference generation" in tasks:
+        tasks = ["reference generation"] + [t for t in tasks if t != "reference generation"]
     return tasks or ["reference generation"]
 
 
@@ -1225,7 +1227,8 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     if "summary" in active_keys:
         if "task_types" in props["summary"]["properties"]:
             tt_enum = props["summary"]["properties"]["task_types"]["items"]["enum"]
-            mapping_lines.append(f"  - `summary:` -> `summary.task_types` (subset of {json.dumps(tt_enum)}, putting `'video editing'` first when present) + `summary.caption` (prose only, without repeating `[...]` brackets).")
+            tt_note = " Use `['reference generation']` when all `<Picture N>` inputs are subject, scene, or style references. Use `'keyframe completion'` ONLY when a `<Picture N>` is explicitly locked as frame 0 or the final frame." if resolved_config.get("summary_task_mode") == "dynamic_default_ref" and "keyframe completion" in tt_enum and "reference generation" in tt_enum else ""
+            mapping_lines.append(f"  - `summary:` -> `summary.task_types` (subset of {json.dumps(tt_enum)}, putting `'video editing'` first when present) + `summary.caption` (prose only, without repeating `[...]` brackets).{tt_note}")
         else:
             mapping_lines.append("  - `summary:` -> `summary.caption` (prose only, no task-type brackets).")
     if "retention_analysis" in active_keys:
