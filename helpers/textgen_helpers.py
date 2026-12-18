@@ -810,7 +810,7 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
         "visual_fusion_config": visual_fusion_config if isinstance(visual_fusion_config, dict) else None,
         "response_schema": response_schema if isinstance(response_schema, dict) else None,
         "model_state": _model_state_fingerprint(model_state),
-        "schema_repair_retries": int(schema_repair_retries),
+        "schema_repair_retries": int(schema_repair_retries) if schema_repair_retries is not None else 1,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=repr).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

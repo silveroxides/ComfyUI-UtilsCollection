@@ -1034,6 +1034,7 @@ def test_text_generate_schema_repair_retries():
     fp_0 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=0)
     fp_1 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=1)
     assert fp_0 != fp_1
+    assert textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=None) == fp_1
 
 
 def test_project_source_has_no_builtin_eval_calls():

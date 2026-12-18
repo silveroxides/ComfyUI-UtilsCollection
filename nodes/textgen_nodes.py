@@ -684,7 +684,8 @@ class UC_TextGenerate(io.ComfyNode):
                     if not raw_answer and thinking_text:
                         logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
                     generated_text, schema_valid = conform_and_validate_response_schema(raw_answer, response_schema)
-                    if not (schema_valid and generated_text.strip()) and schema_repair_retries > 0:
+                    repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
+                    if not (schema_valid and generated_text.strip()) and repair_retries > 0:
                         if final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata:
                             repair_temp = MODEL_TEMPLATES.get(template_name, {})
                             expect_array = response_schema.get("type") == "array"
@@ -694,7 +695,7 @@ class UC_TextGenerate(io.ComfyNode):
                                 return bool(not closed_think and ids and len(ids) >= max_length and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>"})
 
                             close_assistant = _needs_assistant_close(generated_ids, close_thinking)
-                            for repair_idx in range(int(schema_repair_retries)):
+                            for repair_idx in range(repair_retries):
                                 errors = diagnose_response_schema_errors(raw_answer, response_schema)
                                 repair_prompt, repair_prefill = build_schema_repair_prompt(errors, repair_temp, expect_array=expect_array, close_thinking=close_thinking, close_assistant=close_assistant)
                                 repair_tokens = clip.tokenize(repair_prompt, skip_template=True, min_length=1, thinking=False)
@@ -719,7 +720,7 @@ class UC_TextGenerate(io.ComfyNode):
                                 close_thinking = False
                                 close_assistant = _needs_assistant_close(repair_ids, False)
                         else:
-                            logging.info("[UC_TextGenerate] Skipping schema_repair_retries (%d): loaded model did not populate saved conversation state.", int(schema_repair_retries))
+                            logging.info("[UC_TextGenerate] Skipping schema_repair_retries (%d): loaded model did not populate saved conversation state.", repair_retries)
                     if schema_valid and generated_text.strip():
                         break
                 elif generated_text.strip():
