@@ -211,7 +211,6 @@ MINIMAX_H3_PRESET_SPECS: dict[str, dict[str, Any]] = {
         storyboard_ban=True,
         in_place_replacement=True,
         allow_audio_ref_sx=True,
-        dual_role_pic1=True,
     ),
     "video_timeline_minimax_h3_ref2va_attr_transfer_no_audio": _spec(
         envelope="reference_6",
@@ -690,7 +689,7 @@ def _resolve_allowed_task_types(spec: dict[str, Any], eff_pics: int | None, eff_
         return ["video editing", "reference generation", "audio reuse"]
 
     tasks = list(MINIMAX_H3_TASK_TYPES)
-    if eff_pics == 0:
+    if eff_pics == 0 or (mode == "dynamic_default_ref" and not spec.get("dual_role_pic1")):
         tasks = [t for t in tasks if t != "keyframe completion"]
     if eff_vids == 0:
         tasks = [t for t in tasks if t not in ("video editing", "video continuation")]

@@ -197,9 +197,13 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert jb_instr[len(jb_prefix):].startswith(preset_body[:120])
     assert jb_instr.index(preset_body) < jb_instr.index("## Structured JSON Output Contract") < jb_instr.index("Include <Audio 1> if needed.") < jb_instr.index("## Final JSON Field Mapping")
 
-    # Storyboard ANY2VA dynamic contracts: dual_role_pic1, video_n opener, skeleton task_types defaults, State E audio-only, and State C enum lock.
+    # Storyboard ANY2VA dynamic contracts: no dual_role_pic1/keyframe completion (reserved for scene_image_any2va), video_n opener, skeleton task_types defaults, State E audio-only, and State C enum lock.
     sb_dyn_instr, sb_dyn_schema, sb_dyn_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
-    assert sb_dyn_cfg["dual_role_pic1"] is True and sb_dyn_cfg["summary_edit_opener"] == "video_n"
+    assert sb_dyn_cfg["dual_role_pic1"] is False and sb_dyn_cfg["summary_edit_opener"] == "video_n"
+    assert "keyframe completion" not in sb_dyn_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"]
+    assert "Dual-role `<Picture 1>`" not in sb_dyn_instr
+    _, si_dyn_schema, si_dyn_cfg = node.execute("video_timeline_minimax_h3_scene_image_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
+    assert si_dyn_cfg["dual_role_pic1"] is True and "keyframe completion" in si_dyn_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"]
     assert '"task_types":["reference generation"]' in sb_dyn_instr
     assert "without importing" not in sb_dyn_schema["properties"]["retention_analysis"]["items"]["properties"]["descriptor"]["description"]
 
