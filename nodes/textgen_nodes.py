@@ -9,7 +9,19 @@ from comfy.text_encoders.qwen_vl import qwen2vl_mrope_position_ids
 from comfy_api.latest import io
 
 from ..helpers.encoder_helpers import evaluate_tensor_expression, fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
-from ..helpers.textgen_helpers import _qwen_execution_context, _resolve_model_state, build_schema_repair_prompt, conform_and_validate_response_schema, diagnose_response_schema_errors, fingerprint_textgen_inputs, generate_qwen3vl_video, prepare_qwen3vl_video_frames, qwen3vl_video_prompt, schema_guided_generation_context
+from ..helpers.textgen_helpers import (
+    GenerationEarlyStop,
+    _qwen_execution_context,
+    _resolve_model_state,
+    build_schema_repair_prompt,
+    conform_and_validate_response_schema,
+    diagnose_response_schema_errors,
+    fingerprint_textgen_inputs,
+    generate_qwen3vl_video,
+    prepare_qwen3vl_video_frames,
+    qwen3vl_video_prompt,
+    schema_guided_generation_context,
+)
 
 VisualFusionConfig = io.Custom("VISUAL_FUSION_CONFIG")
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
@@ -357,6 +369,7 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Add images in order. Each image in a batch is added in order."),
                 io.ModelState.Input("model_state", optional=True, tooltip="Optional saved conversation state from a previous Text Generate node or Load Model State node. Leave unwired for single-node use."),
                 io.Int.Input("schema_repair_retries", default=1, min=0, max=8, optional=True, advanced=True, tooltip="Automatic follow-up correction turns inside this node when the output does not match response_schema. Runs only when validation fails, works with sampling on or off, and reuses the saved conversation state so media is not re-read. 0 disables repair."),
+                io.Int.Input("repetition_stop_tokens", default=128, min=0, max=2048, optional=True, advanced=True, tooltip="Stop generation early if the exact same trailing token sequence repeats at least 3 times in a row across at least this many tokens. Works with or without MTP and response_schema. 0 disables."),
             ],
             outputs=[
                 io.String.Output("generated_text", display_name="generated_text", tooltip="Final generated response text with thinking stripped when separated."),
@@ -368,7 +381,7 @@ class UC_TextGenerate(io.ComfyNode):
         )
 
     @classmethod
-    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, **kwargs):
+    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, **kwargs):
         return fingerprint_textgen_inputs(
             prompt=prompt,
             system_prompt=system_prompt,
@@ -387,6 +400,7 @@ class UC_TextGenerate(io.ComfyNode):
             response_schema=response_schema,
             model_state=model_state,
             schema_repair_retries=schema_repair_retries,
+            repetition_stop_tokens=repetition_stop_tokens,
         )
 
     @classmethod
@@ -414,6 +428,7 @@ class UC_TextGenerate(io.ComfyNode):
         seed=None,
         model_state=None,
         schema_repair_retries=1,
+        repetition_stop_tokens=128,
     ) -> io.NodeOutput:
         if clip is None:
             raise RuntimeError("ERROR: CLIP/TextEncoder input is invalid: None")
@@ -649,6 +664,9 @@ class UC_TextGenerate(io.ComfyNode):
         used_seed = int(resolved_seed) if resolved_seed is not None else 0
         generated_text = ""
         thinking_text = ""
+        repeat_stop = max(0, int(repetition_stop_tokens)) if repetition_stop_tokens is not None else 128
+        dynprompt = cls.hidden.dynprompt if cls.hidden is not None else None
+        state_output_wired = dynprompt is not None and any(value == [cls.hidden.unique_id, 3] for node_id in dynprompt.all_node_ids() for value in dynprompt.get_node(node_id)["inputs"].values())
         final_state = None
         attempt_state = None
         try:
@@ -658,16 +676,25 @@ class UC_TextGenerate(io.ComfyNode):
                     used_seed = (int(resolved_seed) + attempt) & 0xFFFFFFFFFFFFFFFF
                     generation_args["seed"] = used_seed
 
-                with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val):
-                    if video_frames is not None:
-                        generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state)
-                    elif fusion_active:
-                        if template_name == "qwen3vl":
-                            generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
+                early_stop_reason = None
+                try:
+                    with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
+                        if video_frames is not None:
+                            generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state)
+                        elif fusion_active:
+                            if template_name == "qwen3vl":
+                                generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
+                            else:
+                                generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking, model_state=attempt_state)
                         else:
-                            generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking, model_state=attempt_state)
-                    else:
-                        generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
+                            generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
+                except GenerationEarlyStop as exc:
+                    generated_ids = exc.token_ids
+                    early_stop_reason = exc.reason
+                    if early_stop_reason == "repetition_loop":
+                        logging.warning("[UC_TextGenerate] Stopped generation early after detecting a trailing repetition loop (%d tokens kept).", len(generated_ids))
+                    elif early_stop_reason == "json_closed":
+                        logging.info("[UC_TextGenerate] Stopped generation early after response_schema JSON closed (%d tokens kept).", len(generated_ids))
 
                 raw_decoded = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
                 reasoning, sep, answer = raw_decoded.partition("</think>")
@@ -685,7 +712,7 @@ class UC_TextGenerate(io.ComfyNode):
                         logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
                     generated_text, schema_valid = conform_and_validate_response_schema(raw_answer, response_schema)
                     repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
-                    if not (schema_valid and generated_text.strip()) and repair_retries > 0:
+                    if not (schema_valid and generated_text.strip()) and repair_retries > 0 and early_stop_reason != "repetition_loop":
                         if final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata:
                             repair_temp = MODEL_TEMPLATES.get(template_name, {})
                             expect_array = response_schema.get("type") == "array"
@@ -703,8 +730,15 @@ class UC_TextGenerate(io.ComfyNode):
                                 if do_sample and resolved_seed is not None:
                                     repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
                                 attempt_state = final_state.copy()
-                                with schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val):
-                                    repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
+                                try:
+                                    with schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
+                                        repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
+                                except GenerationEarlyStop as exc:
+                                    repair_ids = exc.token_ids
+                                    if exc.reason == "repetition_loop":
+                                        logging.warning("[UC_TextGenerate] Stopped schema repair early after detecting a trailing repetition loop (%d tokens kept).", len(repair_ids))
+                                    elif exc.reason == "json_closed":
+                                        logging.info("[UC_TextGenerate] Stopped schema repair early after response_schema JSON closed (%d tokens kept).", len(repair_ids))
                                 final_state.release()
                                 final_state = attempt_state
                                 attempt_state = None
@@ -732,8 +766,7 @@ class UC_TextGenerate(io.ComfyNode):
                 final_state.release()
             raise
 
-        dynprompt = cls.hidden.dynprompt if cls.hidden is not None else None
-        if final_state is not None and (dynprompt is None or not any(value == [cls.hidden.unique_id, 3] for node_id in dynprompt.all_node_ids() for value in dynprompt.get_node(node_id)["inputs"].values())):
+        if final_state is not None and not state_output_wired:
             model_management.register_ephemeral_model(final_state)
 
         if escape_parentheses:

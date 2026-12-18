@@ -150,7 +150,7 @@ def test_text_generate_schema_accepts_video_components_outputs():
     assert {"videos", "audios"} <= set(inputs)
     signature = inspect.signature(textgen_nodes.UC_TextGenerate.execute).parameters
     assert {"video", "video_fps", "sample_fps", "videos", "audios"} <= set(signature)
-    assert [v.id for v in schema_inputs[-3:]] == ["image_inputs", "model_state", "schema_repair_retries"]
+    assert [v.id for v in schema_inputs[-4:]] == ["image_inputs", "model_state", "schema_repair_retries", "repetition_stop_tokens"]
 
 
 def test_qwen3vl_video_sampling_uses_source_fps_and_target_sample_fps(monkeypatch):
@@ -1035,6 +1035,68 @@ def test_text_generate_schema_repair_retries():
     fp_1 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=1)
     assert fp_0 != fp_1
     assert textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=None) == fp_1
+
+
+def test_text_generate_early_stop_guards(monkeypatch):
+    from comfy import model_management
+    from comfy.text_encoders.token_stream import report_generated_tokens
+
+    assert textgen_helpers.detect_trailing_repetition_loop([1, 2, 3, 4, 3, 4, 3, 4], 6) == 4
+    assert textgen_helpers.detect_trailing_repetition_loop([1, 2, 3, 4, 3, 4], 4) is None
+    assert textgen_helpers.detect_trailing_repetition_loop([1, 2, 3, 3, 3], 6) is None
+    assert textgen_helpers.detect_trailing_repetition_loop([3, 3, 3, 3], 0) is None
+
+    class _StreamClip:
+        patcher = None
+
+        class tokenizer:
+            clip_name = "qwen35_9b"
+
+        def __init__(self, vocab, emitted_ids):
+            self.vocab = vocab
+            self.emitted_ids = list(emitted_ids)
+            self.generate_calls = []
+            self.decoded_calls = []
+
+        def tokenize(self, prompt, **kwargs):
+            return {"qwen35_9b": [[(1, 1.0)]]}
+
+        def generate(self, tokens, **kwargs):
+            self.generate_calls.append((tokens, kwargs))
+            state = kwargs.get("state")
+            if state is not None:
+                state.metadata["pending"] = [151645]
+            report_generated_tokens(self.emitted_ids)
+            raise AssertionError("expected early stop before generate returned")
+
+        def decode(self, ids, skip_special_tokens=True):
+            self.decoded_calls.append(list(ids))
+            return "".join(self.vocab.get(i, "") for i in ids)
+
+    clip_json = _StreamClip({10: '"ok":true', 11: "}", 12: " trailing"}, [10, 11, 12])
+    json_schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+    res_json = textgen_nodes.UC_TextGenerate.execute(clip_json, "p", "", 0, 16, {"sampling_mode": "off"}, mtp="on", response_schema=json_schema)
+    assert res_json.args[0] == '{"ok":true}'
+
+    clip_rep = _StreamClip({1: "a", 2: "b", 3: "c"}, [1, 2, 3, 2, 3, 2, 3])
+    req_schema = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
+    textgen_nodes.UC_TextGenerate.execute(clip_rep, "p", "", 0, 32, {"sampling_mode": "off"}, response_schema=req_schema, schema_repair_retries=2, repetition_stop_tokens=6)
+    assert len(clip_rep.generate_calls) == 1
+    assert clip_rep.decoded_calls[-1] == [1, 2, 3]
+
+    def _raise_interrupt():
+        raise model_management.InterruptProcessingException()
+
+    monkeypatch.setattr(model_management, "throw_exception_if_processing_interrupted", _raise_interrupt)
+    clip_int = _StreamClip({1: "hi"}, [1])
+    with pytest.raises(model_management.InterruptProcessingException):
+        textgen_nodes.UC_TextGenerate.execute(clip_int, "p", "", 0, 16, {"sampling_mode": "off"})
+
+    fp_128 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", repetition_stop_tokens=128)
+    fp_64 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", repetition_stop_tokens=64)
+    fp_0 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", repetition_stop_tokens=0)
+    assert len({fp_128, fp_64, fp_0}) == 3
+    assert textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", repetition_stop_tokens=None) == fp_128
 
 
 def test_project_source_has_no_builtin_eval_calls():

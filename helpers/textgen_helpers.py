@@ -587,27 +587,64 @@ def _resolve_eos_token_id(clip: Any, transformer: Any) -> int:
     return 151645
 
 
-@contextmanager
-def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] | None, prefilled_open: str = "", thinking_prefilled: bool = False, mtp: Any = False):
-    if not isinstance(response_schema, dict) or not response_schema:
-        yield
-        return
+class GenerationEarlyStop(Exception):
+    """Raised from a stream_generated_tokens callback to abort generation early after Core cleanup."""
 
+    def __init__(self, token_ids, reason: str):
+        super().__init__(reason)
+        self.token_ids = list(token_ids)
+        self.reason = reason
+
+
+def detect_trailing_repetition_loop(ids, min_run: int) -> int | None:
+    """Return trimmed length if the trailing token tail repeats >= 3 times across >= min_run tokens."""
+    n = len(ids)
+    if min_run <= 0 or n < min_run:
+        return None
+    max_period = min(n // 3, min_run)
+    for period in range(1, max_period + 1):
+        tail = ids[n - period:n]
+        copies = 1
+        pos = n - 2 * period
+        while pos >= 0 and ids[pos:pos + period] == tail:
+            copies += 1
+            pos -= period
+        if copies >= 3 and copies * period >= min_run:
+            return n - (copies - 1) * period
+    return None
+
+
+@contextmanager
+def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] | None, prefilled_open: str = "", thinking_prefilled: bool = False, mtp: Any = False, *, repetition_stop_tokens: int = 0, abort_on_json_close: bool = False):
+    track_json = isinstance(response_schema, dict) and bool(response_schema)
+    repeat_min_run = max(0, int(repetition_stop_tokens)) if repetition_stop_tokens is not None else 0
     model = _qwen_clip_model(clip)
     transformer = getattr(model, "transformer", None) if model is not None else None
     orig_sample_token = getattr(transformer, "sample_token", None) if transformer is not None else None
-    if not callable(orig_sample_token):
-        yield
-        return
 
     # Qwen3.5 speculative MTP drafts tokens without calling sample_token on accepted draft rows
     # or when sampling is off, so per-token brace tracking via sample_token cannot mirror ids.
     mtp_active = mtp not in (False, None, "off", 0) and getattr(transformer, "mtp", None) is not None
-    if mtp_active:
+    patch_sample_token = track_json and not mtp_active and callable(orig_sample_token)
+
+    if not patch_sample_token and stream_generated_tokens is None:
         yield
         return
 
-    eos_token_id = _resolve_eos_token_id(clip, transformer)
+    if not track_json:
+
+        def _on_plain_tokens(ids: list[int]) -> None:
+            model_management.throw_exception_if_processing_interrupted()
+            if repeat_min_run > 0:
+                trimmed = detect_trailing_repetition_loop(ids, repeat_min_run)
+                if trimmed is not None:
+                    raise GenerationEarlyStop(ids[:trimmed], "repetition_loop")
+
+        with stream_generated_tokens(_on_plain_tokens):
+            yield
+        return
+
+    eos_token_id = _resolve_eos_token_id(clip, transformer) if patch_sample_token else None
     start_ch = "[" if response_schema.get("type") == "array" else "{"
 
     # O(1) incremental JSON brace/string/thinking tracker (avoids O(N^2) full-history decode/scan
@@ -747,11 +784,18 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
 
     def _on_committed_tokens(ids: list[int]) -> None:
         nonlocal stream_consumed, saw_token_stream
+        model_management.throw_exception_if_processing_interrupted()
         saw_token_stream = True
         total = len(ids)
         while stream_consumed < total:
             _consume_token_id(int(ids[stream_consumed]))
             stream_consumed += 1
+            if finished and abort_on_json_close and not patch_sample_token:
+                raise GenerationEarlyStop(ids[:stream_consumed], "json_closed")
+        if repeat_min_run > 0:
+            trimmed = detect_trailing_repetition_loop(ids, repeat_min_run)
+            if trimmed is not None:
+                raise GenerationEarlyStop(ids[:trimmed], "repetition_loop")
 
     def guided_sample_token(logits, *args, **kwargs):
         next_tok = orig_sample_token(logits, *args, **kwargs)
@@ -764,7 +808,8 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
             _consume_token_id(int(next_tok.reshape(-1)[0].item()))
         return next_tok
 
-    transformer.sample_token = guided_sample_token
+    if patch_sample_token:
+        transformer.sample_token = guided_sample_token
     try:
         if stream_generated_tokens is not None:
             with stream_generated_tokens(_on_committed_tokens):
@@ -772,10 +817,11 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
         else:
             yield
     finally:
-        transformer.sample_token = orig_sample_token
+        if patch_sample_token:
+            transformer.sample_token = orig_sample_token
 
 
-def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1) -> str:
+def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128) -> str:
     sampling = sampling_mode if isinstance(sampling_mode, dict) else {}
     mode = sampling.get("sampling_mode", "off")
     if mode == "on":
@@ -811,6 +857,7 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
         "response_schema": response_schema if isinstance(response_schema, dict) else None,
         "model_state": _model_state_fingerprint(model_state),
         "schema_repair_retries": int(schema_repair_retries) if schema_repair_retries is not None else 1,
+        "repetition_stop_tokens": int(repetition_stop_tokens) if repetition_stop_tokens is not None else 128,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=repr).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
