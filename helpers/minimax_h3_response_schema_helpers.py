@@ -44,7 +44,7 @@ _H3_BARE_SUBJECT_RE = re.compile(r"(?<!<)\bSubject\s+\d+\b|\bthe\s+subjects?\b",
 _H3_BARE_SUBJECT_NUM_RE = re.compile(r"(?<!<)\bSubject\s+([1-9][0-9]*)\b(?!>)", re.IGNORECASE)
 _H3_BARE_MEDIA_TAG_RE = re.compile(r"(?<!<)\b(Picture|Video|Audio)\s+([1-9][0-9]*)\b(?!>)")
 _H3_STORYBOARD_LEAK_RE = re.compile(r"\b(?:storyboard(?:\s+sequence|\s+video)?|comic\s+strip|manga\s+page|stitched\s+images?|progression\s+images?|speech\s+bubbles?|speech\s+balloons?|panel\s+borders?|gutters?|halftone|panel\s+\d+)\b", re.IGNORECASE)
-_H3_VAGUE_VIDEO_RE = re.compile(r"\b(?:source\s+video|guide\s+video|original\s+video|reference\s+video|pre-existing\s+video|story\s+guide|input\s+video|the\s+guide|in\s+the\s+guide|from\s+the\s+guide|shown\s+in\s+the\s+guide|mimicking)\b", re.IGNORECASE)
+_H3_VAGUE_VIDEO_RE = re.compile(r"\b(?:source\s+video|guide\s+video|original\s+video|reference\s+video|pre-existing\s+video|story\s+guide|input\s+video|the\s+guide|in\s+the\s+guide|from\s+the\s+guide|shown\s+in\s+the\s+guide|mimicking\s+(?:the\s+)?(?:video|clip|footage))\b", re.IGNORECASE)
 _H3_FIRST_INT_RE = re.compile(r"\d+")
 _H3_LEADING_CHANNEL_RE = re.compile(r"^\[(?:VISUAL|SPEECH|SOUNDS|MUSIC)\]:\s*", re.IGNORECASE)
 _H3_LEADING_SHOT_RE = re.compile(r"^\[Shot\s+(\d+)\]\s*", re.IGNORECASE)
@@ -211,7 +211,6 @@ MINIMAX_H3_PRESET_SPECS: dict[str, dict[str, Any]] = {
         storyboard_ban=True,
         in_place_replacement=True,
         allow_audio_ref_sx=True,
-        dual_role_pic1=True,
     ),
     "video_timeline_minimax_h3_ref2va_attr_transfer_no_audio": _spec(
         envelope="reference_6",
@@ -690,7 +689,7 @@ def _resolve_allowed_task_types(spec: dict[str, Any], eff_pics: int | None, eff_
         return ["video editing", "reference generation", "audio reuse"]
 
     tasks = list(MINIMAX_H3_TASK_TYPES)
-    if eff_pics == 0:
+    if eff_pics == 0 or (mode == "dynamic_default_ref" and not spec.get("dual_role_pic1")):
         tasks = [t for t in tasks if t != "keyframe completion"]
     if eff_vids == 0:
         tasks = [t for t in tasks if t not in ("video editing", "video continuation")]
@@ -700,6 +699,8 @@ def _resolve_allowed_task_types(spec: dict[str, Any], eff_pics: int | None, eff_
         tasks = [t for t in tasks if t != "audio reference"]
     elif eff_audio_mode == "audio_reference":
         tasks = [t for t in tasks if t != "audio reuse"]
+    if spec.get("summary_task_mode") == "dynamic_default_ref" and not spec.get("fl2va") and eff_vids == 0 and "reference generation" in tasks:
+        tasks = ["reference generation"] + [t for t in tasks if t != "reference generation"]
     return tasks or ["reference generation"]
 
 
@@ -936,7 +937,7 @@ def build_minimax_h3_response_schema(
                     },
                     "descriptor": {
                         "type": "string",
-                        "description": "Concise nonempty positive operational summary of retained, transferred, copied, or referenced traits. Always wrap media and subject tags in angle brackets like <Subject N>, <Picture N>, <Video N>, and <Audio N>, write strictly in positive terms, and avoid 'without ...' negative caveats. For <Video N> edits or continuations, state that retained environment, lighting, camera, and choreography persist across the full target duration. For <Subject N> marked attribute_transfer (already defined from <Picture N> in subject_definitions), state positively that <Subject N>'s referenced identity, facial/body traits, and wardrobe are transferred to replace the uniquely identifiable target subject in <Video N> (naming its distinguishing visual traits, role, and spatial position from <Video N>)."
+                        "description": "Concise nonempty positive operational summary of retained, transferred, copied, or referenced traits. Always wrap media and subject tags in angle brackets like <Subject N>, <Picture N>, <Video N>, and <Audio N>, write strictly in positive terms, and avoid 'without ...' negative caveats. For <Video N> edits or continuations, state that retained environment, lighting, camera, and choreography persist across the full target duration. For <Subject N> marked attribute_transfer (already defined from <Picture N> in subject_definitions), state positively that the referenced identity, facial/body traits, and wardrobe of <Subject N> are transferred to replace the uniquely identifiable target subject in <Video N> (naming its distinguishing visual traits, role, and spatial position from <Video N>)."
                     },
                 },
                 "required": ["target_type", "target_id", "marker", "descriptor"],
@@ -994,7 +995,7 @@ def build_minimax_h3_response_schema(
     if resolved["visual_sentence_array_mode"]:
         visual_schema: dict[str, Any] = {
             "type": "array",
-            "description": "Ordered list of chronological visual sentences for this segment (one complete descriptive sentence per entry) following the active preset's density, aliasing, and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor each <Subject N>'s distinctive visual traits, hair, garment structure, materials, and colors from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', and strictly positive phrasing).",
+            "description": "Ordered list of chronological visual sentences for this segment (one complete descriptive sentence per entry) following the active preset's density, aliasing, and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor distinctive visual traits, hair, garment structure, materials, and colors of each <Subject N> from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', never attach possessive 's or suffixes directly to <Subject N>, and strictly positive phrasing).",
             "items": {
                 "type": "string",
                 "description": "One complete chronological visual sentence for this segment ending with punctuation (no '[VISUAL]:' or '[Shot N]' wrappers)."
@@ -1005,7 +1006,7 @@ def build_minimax_h3_response_schema(
         if resolved["max_sentences_per_segment"] > 0:
             visual_schema["maxItems"] = int(resolved["max_sentences_per_segment"])
     else:
-        visual_schema = {"type": "string", "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor each <Subject N>'s distinctive visual traits, hair, garment structure, materials, and colors from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', and strictly positive phrasing)."}
+        visual_schema = {"type": "string", "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor distinctive visual traits, hair, garment structure, materials, and colors of each <Subject N> from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', never attach possessive 's or suffixes directly to <Subject N>, and strictly positive phrasing)."}
 
     seg_music_desc = ("Omit in no-audio transfer mode unless in-frame music is explicitly requested." if resolved["music_na_required"] else "Audible music cue in this interval (compiles to '[MUSIC]: ...' in the timeline). Populate on every segment where music, a song, or musical accompaniment is audible or requested. audio_channels.non_diegetic_music at the end of the prompt never replaces timeline[*].music, and speech_lines for singing never replaces it either. State the music directly without 'diegetic'/'non-diegetic' labels, and name '<Subject N>' only when physically playing. Omit when no music plays.")
     seg_props.update({
@@ -1225,7 +1226,8 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     if "summary" in active_keys:
         if "task_types" in props["summary"]["properties"]:
             tt_enum = props["summary"]["properties"]["task_types"]["items"]["enum"]
-            mapping_lines.append(f"  - `summary:` -> `summary.task_types` (subset of {json.dumps(tt_enum)}, putting `'video editing'` first when present) + `summary.caption` (prose only, without repeating `[...]` brackets).")
+            tt_note = " Use `['reference generation']` when all `<Picture N>` inputs are subject, scene, or style references. Use `'keyframe completion'` ONLY when a `<Picture N>` is explicitly locked as frame 0 or the final frame." if resolved_config.get("summary_task_mode") == "dynamic_default_ref" and "keyframe completion" in tt_enum and "reference generation" in tt_enum else ""
+            mapping_lines.append(f"  - `summary:` -> `summary.task_types` (subset of {json.dumps(tt_enum)}, putting `'video editing'` first when present) + `summary.caption` (prose only, without repeating `[...]` brackets).{tt_note}")
         else:
             mapping_lines.append("  - `summary:` -> `summary.caption` (prose only, no task-type brackets).")
     if "retention_analysis" in active_keys:
@@ -1308,6 +1310,13 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
         mapping_lines.append("- Downstream `<Video N>` vs VLM-only In-Place Replacement: VLM-only In-Place Replacement applies ONLY when no downstream `<Video N>` tag is referenced. Whenever the request names or edits downstream `<Video N>`, declare `<Video N>` in `standalone_media`, put `'video editing'` first in `summary.task_types`, and open `summary.caption` with `'The target video is an edited version of <Video 1>...'`. Track replacement `<Subject N>: attribute_transfer` (`provenance_pictures` only, `provenance_videos: []`) alongside `<Video 1>: partially_preserved` (or `<Video 1>: attribute_transfer` with `['reference generation']` for motion-only transfer with zero `<Video 1>` scene pixels, and NEVER `<Video 1>: fully_preserved` when edited). Isolate non-replaced `<Video 1>` subjects as their own `<Subject N>` (`provenance_videos: [1]`) (if any actually speak or sing in `<Video 1>` or by explicit user request, attribute their `speech_lines` strictly to their own `<Subject N> (Sx)`; otherwise omit `speech_lines`), numbering `(Sx)` strictly by chronological first vocal event rather than matching `<Subject N>`, and re-anchor `<Picture N>` visual and garment traits positively across `timeline[*].visual`.")
     if resolved_config.get("dual_role_pic1") and resolved_config.get("has_pics"):
         mapping_lines.append("- Dual-role `<Picture 1>` + turnaround `<Picture 2..K>`: when `<Picture 1>` is assigned as a fixed first-frame anchor alongside `<Picture 2..K>` subject turnaround images, include `<Picture 1>` in `standalone_media` (`<Picture 1>: fully_preserved` in `retention_analysis`) AND list `[1, 2, ...]` in `<Subject 1>`'s `provenance_pictures` with `['keyframe completion', 'reference generation']`.")
+
+    alias_policy = resolved_config.get("alias_policy", "relaxed")
+    if alias_policy in ("strict_ext", "strict_compact"):
+        banned_terms = "he, she, him, her, his, their, theirs, they, them, both, the subjects, the couple, the pair" if alias_policy == "strict_ext" else "he, she, him, her, his, their, they, them, both, the subjects, the couple"
+        mapping_lines.append(f"- Subject aliasing ({alias_policy}): State exact `<Subject N>` tags in `summary` and `timeline[*].visual`. Forbidden in `summary` and `timeline[*].visual`: {banned_terms}. Pronouns remain allowed inside `speech_lines` dialogue. Never attach possessive `'s` or suffixes directly to `<Subject N>` (write `of <Subject 1>`, not `<Subject 1>'s`).")
+    elif "subjects" in active_keys:
+        mapping_lines.append("- Subject tags: Never attach possessive `'s` or suffixes directly to `<Subject N>` (write `of <Subject 1>`, not `<Subject 1>'s`).")
 
     mapping_lines.append(f"Return ONLY valid JSON matching: {skeleton}")
     footer = "\n".join(mapping_lines)
