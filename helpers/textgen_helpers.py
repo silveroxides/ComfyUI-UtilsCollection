@@ -135,12 +135,23 @@ def _load_qwen_generation_model(clip):
     return model, device
 
 
-def _create_ephemeral_model_state(clip):
-    """Allocate and register a per-call ModelState matching Core CLIP.generate."""
-    state = comfy.model_state.ModelState()
-    model_management.register_ephemeral_model(state)
+def _resolve_model_state(clip, model_state=None):
+    """Return a patcher-owned ModelState, allocating an ephemeral one when omitted."""
+    if model_state is None:
+        state = comfy.model_state.ModelState()
+        model_management.register_ephemeral_model(state)
+    else:
+        state = model_state
     state.owner = clip.patcher
     return state
+
+
+def _model_state_fingerprint(model_state):
+    if model_state is None:
+        return None
+    meta = getattr(model_state, "metadata", None)
+    values = getattr(model_state, "_values", None)
+    return {"version": getattr(values, "version", None), "length": meta.get("length") if isinstance(meta, dict) else None, "position": meta.get("position") if isinstance(meta, dict) else None}
 
 
 def _qwen_execution_context(clip, device):
@@ -217,7 +228,7 @@ def _attach_preprocessed_visuals(rows, image_blocks, video_blocks):
     return tagged
 
 
-def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False):
+def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None):
     model, device = _load_qwen_generation_model(clip)
     has_deepstack = hasattr(model.transformer, "build_image_inputs")
     if not has_deepstack and (not hasattr(model.transformer, "visual") or not callable(getattr(model.transformer, "preprocess_embed", None))):
@@ -235,6 +246,13 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
         tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking)
         rows = _token_rows(tokens)
         tagged = _attach_preprocessed_visuals(rows, image_blocks, video_blocks)
+        state = None if has_deepstack else _resolve_model_state(clip, model_state)
+        meta = state.metadata if state is not None and isinstance(state.metadata, dict) else {}
+        resume = "pending" in meta
+        if resume:
+            if len(rows) != 1:
+                raise ValueError("Continuing a saved generation supports one sequence")
+            rows[0] = list(meta["pending"]) + rows[0]
         other_values = [value for row in rows for value in row if not isinstance(value, numbers.Integral)]
         embeds, _, _, embeds_info = model.process_tokens(rows, device)
         if len(embeds_info) != len(other_values):
@@ -262,7 +280,9 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
         position_ids = qwen2vl_mrope_position_ids(embeds_info, embeds.shape[1], embeds.device)
         if position_ids is None:
             raise ValueError("Qwen3.5 video generation could not rebuild multimodal MRoPE positions.")
-        return model.transformer.generate(embeds, **generation_args, position_ids=position_ids, model_state=_create_ephemeral_model_state(clip))
+        if resume:
+            position_ids = position_ids + meta["position"]
+        return model.transformer.generate(embeds, **generation_args, position_ids=position_ids, model_state=state)
 
 
 def _strip_thinking_and_fences(text: str) -> str:
@@ -715,7 +735,7 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
         transformer.sample_token = orig_sample_token
 
 
-def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None) -> str:
+def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None) -> str:
     sampling = sampling_mode if isinstance(sampling_mode, dict) else {}
     mode = sampling.get("sampling_mode", "off")
     if mode == "on":
@@ -749,6 +769,7 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
         "sample_fps": sample_fps,
         "visual_fusion_config": visual_fusion_config if isinstance(visual_fusion_config, dict) else None,
         "response_schema": response_schema if isinstance(response_schema, dict) else None,
+        "model_state": _model_state_fingerprint(model_state),
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=repr).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

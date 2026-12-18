@@ -2,12 +2,14 @@ import logging
 import re
 from enum import Enum
 
+import comfy.model_state
 import torch
+from comfy import model_management
 from comfy.text_encoders.qwen_vl import qwen2vl_mrope_position_ids
 from comfy_api.latest import io
 
 from ..helpers.encoder_helpers import evaluate_tensor_expression, fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
-from ..helpers.textgen_helpers import _create_ephemeral_model_state, _qwen_execution_context, conform_and_validate_response_schema, fingerprint_textgen_inputs, generate_qwen3vl_video, prepare_qwen3vl_video_frames, qwen3vl_video_prompt, schema_guided_generation_context
+from ..helpers.textgen_helpers import _qwen_execution_context, _resolve_model_state, conform_and_validate_response_schema, fingerprint_textgen_inputs, generate_qwen3vl_video, prepare_qwen3vl_video_frames, qwen3vl_video_prompt, schema_guided_generation_context
 
 VisualFusionConfig = io.Custom("VISUAL_FUSION_CONFIG")
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
@@ -108,11 +110,16 @@ def _load_qwen_generation_model(clip):
     return model, device
 
 
-def _encode_qwen_visual_sources(clip, model, device, full_prompt, images, thinking):
+def _encode_qwen_visual_sources(clip, model, device, full_prompt, images, thinking, pending_tokens=None):
     passes = []
     for image in images:
         tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking, images=[image], image=image)
-        embeds, _, _, info = model.process_tokens(_token_rows(tokens), device)
+        rows = _token_rows(tokens)
+        if pending_tokens is not None:
+            if len(rows) != 1:
+                raise ValueError("Continuing a saved generation supports one sequence")
+            rows[0] = list(pending_tokens) + rows[0]
+        embeds, _, _, info = model.process_tokens(rows, device)
         visual = [entry for entry in info if entry.get("type") == "image"]
         if len(visual) != 1:
             raise ValueError(f"Qwen visual fusion expected one visual block per source pass, received {len(visual)}.")
@@ -170,7 +177,7 @@ def generate_fused_qwen3vl(clip, full_prompt, images, config, generation_args, t
         return model.transformer.generate(canonical, **transformer_args, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=rebuilt_deepstack)
 
 
-def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, thinking=False):
+def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, thinking=False, model_state=None):
     """Encode and fuse Qwen3.5's primary visual blocks, then generate with rebuilt MRoPE."""
     model, device = _load_qwen_generation_model(clip)
     if hasattr(model.transformer, "build_image_inputs"):
@@ -180,7 +187,10 @@ def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, th
     logging.info("UC_TextGenerate: Qwen3.5 visual fusion uses the primary visual block only; this model has no configured DeepStack outputs.")
 
     with _qwen_execution_context(clip, device):
-        passes = _encode_qwen_visual_sources(clip, model, device, full_prompt, images, thinking)
+        state = _resolve_model_state(clip, model_state)
+        meta = state.metadata if isinstance(state.metadata, dict) else {}
+        resume = "pending" in meta
+        passes = _encode_qwen_visual_sources(clip, model, device, full_prompt, images, thinking, pending_tokens=meta["pending"] if resume else None)
         canonical, canonical_info, _, _ = _fuse_qwen_primary_sources(passes, config, device, {})
         logging.info("TokenFusion visual-token fusion complete: fused %d Qwen3.5 visual sources into 1 block (%d visual tokens, no DeepStack).", len(passes), canonical_info["size"])
         fused_info = dict(canonical_info)
@@ -188,7 +198,9 @@ def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, th
         position_ids = qwen2vl_mrope_position_ids([fused_info], canonical.shape[1], canonical.device)
         if position_ids is None:
             raise ValueError("Qwen3.5 visual fusion could not rebuild multimodal MRoPE positions.")
-        return model.transformer.generate(canonical, **generation_args, position_ids=position_ids, model_state=_create_ephemeral_model_state(clip))
+        if resume:
+            position_ids = position_ids + meta["position"]
+        return model.transformer.generate(canonical, **generation_args, position_ids=position_ids, model_state=state)
 
 
 # -----------------------------------------------------------------------------
@@ -343,16 +355,19 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Autogrow.Input("videos", optional=True, template=io.Autogrow.TemplateNames(io.Image.Input("video", tooltip="Additional video frame batch."), names=[f"video{i}" for i in range(1, 101)], min=0), tooltip="Optional additional video clips passed in order."),
                 io.Autogrow.Input("audios", optional=True, template=io.Autogrow.TemplateNames(io.Audio.Input("audio", tooltip="Audio clip for Gemma 4 models."), names=[f"audio{i}" for i in range(1, 101)], min=0), tooltip="Optional audio clips passed in order (supported by Gemma 4)."),
                 io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Add images in order. Each image in a batch is added in order."),
+                io.ModelState.Input("model_state", optional=True, tooltip="Optional saved conversation state from a previous Text Generate node or Load Model State node. Leave unwired for single-node use."),
             ],
             outputs=[
                 io.String.Output("generated_text", display_name="generated_text", tooltip="Final generated response text with thinking stripped when separated."),
                 io.Int.Output("seed", display_name="seed", tooltip="Seed used to generate the response."),
                 io.String.Output("thinking", display_name="thinking", tooltip="Model reasoning text when thinking mode is enabled."),
+                io.ModelState.Output("model_state", display_name="model_state", tooltip="Saved conversation state after generation. Connect to another Text Generate node to continue without re-reading media, or leave unwired to release memory automatically."),
             ],
+            hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
         )
 
     @classmethod
-    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, **kwargs):
+    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, **kwargs):
         return fingerprint_textgen_inputs(
             prompt=prompt,
             system_prompt=system_prompt,
@@ -369,6 +384,7 @@ class UC_TextGenerate(io.ComfyNode):
             sample_fps=sample_fps,
             visual_fusion_config=visual_fusion_config,
             response_schema=response_schema,
+            model_state=model_state,
         )
 
     @classmethod
@@ -394,6 +410,7 @@ class UC_TextGenerate(io.ComfyNode):
         videos=None,
         audios=None,
         seed=None,
+        model_state=None,
     ) -> io.NodeOutput:
         if clip is None:
             raise RuntimeError("ERROR: CLIP/TextEncoder input is invalid: None")
@@ -487,6 +504,8 @@ class UC_TextGenerate(io.ComfyNode):
         if fusion_active and template_name not in {"qwen3vl", "qwen35"}:
             raise ValueError(f"Active visual fusion is supported only by Core Qwen3-VL and Qwen3.5, not {template_name}.")
 
+        is_continuation = model_state is not None and bool(getattr(model_state, "metadata", None))
+        effective_system_prompt = "" if is_continuation else system_prompt
         if template_name == "gemma4":
             if has_keywords:
                 modified_prompt = visual_marker_pattern.sub(lambda m: (images_vl.extend(resolved_visuals[int(m.group(1))][i:i + 1] for i in range(resolved_visuals[int(m.group(1))].shape[0])), "")[1], modified_prompt)
@@ -498,7 +517,7 @@ class UC_TextGenerate(io.ComfyNode):
             schema_active = isinstance(response_schema, dict) and bool(response_schema)
             prefill_open = ""
             full_prompt = modified_prompt
-            tok_kwargs = {"images": images_vl, "videos": all_videos, "audios": all_audios, "fps": video_fps, "system_prompt": system_prompt}
+            tok_kwargs = {"images": images_vl, "videos": all_videos, "audios": all_audios, "fps": video_fps, "system_prompt": effective_system_prompt}
             if len(images_vl) == 1:
                 tok_kwargs["image"] = images_vl[0]
             tokens = clip.tokenize(modified_prompt, skip_template=False, min_length=1, thinking=thinking, **tok_kwargs)
@@ -578,8 +597,8 @@ class UC_TextGenerate(io.ComfyNode):
             full_prompt = ""
 
             # System prompt segment
-            if system_prompt and system_prompt.strip():
-                full_prompt += temp["system_prefix"] + system_prompt + temp["system_suffix"]
+            if effective_system_prompt and effective_system_prompt.strip():
+                full_prompt += temp["system_prefix"] + effective_system_prompt + temp["system_suffix"]
 
             # User query segment
             full_prompt += temp["user_prefix"] + modified_prompt + temp["user_suffix"]
@@ -627,40 +646,58 @@ class UC_TextGenerate(io.ComfyNode):
         used_seed = int(resolved_seed) if resolved_seed is not None else 0
         generated_text = ""
         thinking_text = ""
-        for attempt in range(attempts):
-            if resolved_seed is not None:
-                used_seed = (int(resolved_seed) + attempt) & 0xFFFFFFFFFFFFFFFF
-                generation_args["seed"] = used_seed
+        final_state = None
+        attempt_state = None
+        try:
+            for attempt in range(attempts):
+                attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
+                if resolved_seed is not None:
+                    used_seed = (int(resolved_seed) + attempt) & 0xFFFFFFFFFFFFFFFF
+                    generation_args["seed"] = used_seed
 
-            with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val):
-                if video_frames is not None:
-                    generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking)
-                elif fusion_active:
-                    if template_name == "qwen3vl":
-                        generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
+                with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val):
+                    if video_frames is not None:
+                        generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state)
+                    elif fusion_active:
+                        if template_name == "qwen3vl":
+                            generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
+                        else:
+                            generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking, model_state=attempt_state)
                     else:
-                        generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
-                else:
-                    generated_ids = clip.generate(tokens, **generation_args)
+                        generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
 
-            raw_decoded = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
-            reasoning, sep, answer = raw_decoded.partition("</think>")
-            if not sep and not reasoning.lstrip().startswith("<think>") and not full_prompt.rstrip().endswith("<think>"):
-                reasoning, answer = "", raw_decoded
-            thinking_text = reasoning.replace("<think>", "", 1).strip()
-            generated_text = answer.strip()
-            if schema_active:
-                if not generated_text and thinking_text:
-                    logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
-                generated_text, schema_valid = conform_and_validate_response_schema(generated_text, response_schema)
-                if schema_valid and generated_text.strip():
+                raw_decoded = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
+                reasoning, sep, answer = raw_decoded.partition("</think>")
+                if not sep and not reasoning.lstrip().startswith("<think>") and not full_prompt.rstrip().endswith("<think>"):
+                    reasoning, answer = "", raw_decoded
+                thinking_text = reasoning.replace("<think>", "", 1).strip()
+                generated_text = answer.strip()
+                if final_state is not None:
+                    final_state.release()
+                final_state = attempt_state
+                attempt_state = None
+                if schema_active:
+                    if not generated_text and thinking_text:
+                        logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
+                    generated_text, schema_valid = conform_and_validate_response_schema(generated_text, response_schema)
+                    if schema_valid and generated_text.strip():
+                        break
+                elif generated_text.strip():
                     break
-            elif generated_text.strip():
-                break
+        except Exception:
+            if attempt_state is not None:
+                attempt_state.release()
+            if final_state is not None:
+                final_state.release()
+            raise
+
+        dynprompt = cls.hidden.dynprompt if cls.hidden is not None else None
+        if final_state is not None and (dynprompt is None or not any(value == [cls.hidden.unique_id, 3] for node_id in dynprompt.all_node_ids() for value in dynprompt.get_node(node_id)["inputs"].values())):
+            model_management.register_ephemeral_model(final_state)
 
         if escape_parentheses:
             generated_text = generated_text.replace("(", r"\(").replace(")", r"\)")
-        return io.NodeOutput(generated_text, used_seed, thinking_text)
+        return io.NodeOutput(generated_text, used_seed, thinking_text, final_state)
 
 
 class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):

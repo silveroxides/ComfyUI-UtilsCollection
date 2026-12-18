@@ -91,7 +91,7 @@ def test_global_and_inline_formula_routes_evaluate_their_image_expressions(monke
     global_result = textgen_nodes.UC_TextGenerate.execute(Clip(), "describe", "", 0, 12, {"sampling_mode": "off"}, formula="a + b", image_inputs=images)
     inline_result = textgen_nodes.UC_TextGenerate.execute(Clip(), "compare |a + b|", "", 0, 12, {"sampling_mode": "off"}, image_inputs=images)
 
-    assert global_result.args == inline_result.args == ("decoded", 0, "")
+    assert global_result.args[:3] == inline_result.args[:3] == ("decoded", 0, "")
     assert calls == [("a + b", {"image_input_1", "image_input_2", "a", "b"}), ("a + b", {"image_input_1", "image_input_2", "a", "b"})]
 
 
@@ -133,7 +133,7 @@ def test_text_generate_schema_exposes_token_fusion_capability():
     schema = textgen_nodes.UC_TextGenerate.define_schema()
     assert schema.display_name == "Text Generate (TokenFusion)"
     assert "visual_fusion_config" in [value.id for value in schema.inputs]
-    assert [output.id for output in textgen_nodes.UC_TextGenerate.define_schema().outputs] == ["generated_text", "seed", "thinking"]
+    assert [output.id for output in textgen_nodes.UC_TextGenerate.define_schema().outputs] == ["generated_text", "seed", "thinking", "model_state"]
 
 
 def test_text_generate_schema_accepts_video_components_outputs():
@@ -150,7 +150,7 @@ def test_text_generate_schema_accepts_video_components_outputs():
     assert {"videos", "audios"} <= set(inputs)
     signature = inspect.signature(textgen_nodes.UC_TextGenerate.execute).parameters
     assert {"video", "video_fps", "sample_fps", "videos", "audios"} <= set(signature)
-    assert schema_inputs[-1].id == "image_inputs"
+    assert [v.id for v in schema_inputs[-2:]] == ["image_inputs", "model_state"]
 
 
 def test_qwen3vl_video_sampling_uses_source_fps_and_target_sample_fps(monkeypatch):
@@ -255,14 +255,14 @@ def test_text_generate_routes_video_and_images_through_qwen3vl_video_generation(
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", prepare_video)
     monkeypatch.setattr(textgen_nodes, "qwen3vl_video_prompt", lambda indices, fps: "VIDEO_BLOCK")
 
-    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False):
+    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None):
         captured.update(prompt=full_prompt, images=images, frames=video_frames, fusion=fusion_config, generation_args=generation_args)
         return [7]
 
     monkeypatch.setattr(textgen_nodes, "generate_qwen3vl_video", generate)
     result = textgen_nodes.UC_TextGenerate.execute(_GenerateClip("qwen3vl_8b"), "describe image_input_1", "", 384, 12, {"sampling_mode": "off"}, image_inputs={"image1": image}, video=torch.zeros((24, 4, 4, 3)), video_fps=24.0, sample_fps=2.0, vlm_video_resolution=256)
 
-    assert result.args == ("decoded", 0, "")
+    assert result.args[:3] == ("decoded", 0, "")
     assert captured["prompt"].startswith("<|im_start|>user\nVIDEO_BLOCK")
     assert textgen_nodes.MODEL_TEMPLATES["qwen3vl"]["visual_token"] in captured["prompt"]
     assert len(captured["images"]) == 1
@@ -294,7 +294,7 @@ def test_text_generate_fuses_images_but_keeps_video_on_mixed_generation_path(mon
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", lambda video, resolution, video_fps, sample_fps: (video[:2], [0, 12]))
     monkeypatch.setattr(textgen_nodes, "qwen3vl_video_prompt", lambda indices, fps: "VIDEO_BLOCK")
 
-    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False):
+    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None):
         captured.update(prompt=full_prompt, images=images, fusion=fusion_config)
         return [7]
 
@@ -383,7 +383,7 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
             return f"decoded:{ids}"
 
     clip = Clip()
-    output, seed, thinking_out = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 384, 12, {"sampling_mode": "off"}, image_inputs={"image_1": torch.ones((1, 32, 32, 3))}, video=torch.zeros((2, 32, 32, 3)), vlm_video_resolution=0).args
+    output, seed, thinking_out, _state = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 384, 12, {"sampling_mode": "off"}, image_inputs={"image_1": torch.ones((1, 32, 32, 3))}, video=torch.zeros((2, 32, 32, 3)), vlm_video_resolution=0).args
 
     assert output == "decoded:[9]"
     assert seed == 0
@@ -487,8 +487,8 @@ def test_text_generate_parenthesis_escaping_is_optional_and_final():
     clip.decode = lambda *args, **kwargs: "plain (Overwatch), (banana)"
     common = (clip, "hello", "", 0, 12, {"sampling_mode": "off"})
 
-    assert textgen_nodes.UC_TextGenerate.execute(*common).args == ("plain (Overwatch), (banana)", 0, "")
-    assert textgen_nodes.UC_TextGenerate.execute(*common, escape_parentheses=True).args == (r"plain \(Overwatch\), \(banana\)", 0, "")
+    assert textgen_nodes.UC_TextGenerate.execute(*common).args[:3] == ("plain (Overwatch), (banana)", 0, "")
+    assert textgen_nodes.UC_TextGenerate.execute(*common, escape_parentheses=True).args[:3] == (r"plain \(Overwatch\), \(banana\)", 0, "")
 
 
 class _GenerateClip:
@@ -530,7 +530,7 @@ def test_text_generate_delegates_image_sizing_to_shared_vlm_helper(monkeypatch, 
 def test_text_generate_disconnected_or_off_uses_original_generation_path(config):
     clip = _GenerateClip()
     result = textgen_nodes.UC_TextGenerate.execute(clip, "hello", "", 0, 12, {"sampling_mode": "off"}, image_inputs={}, visual_fusion_config=config)
-    assert result.args == ("decoded", 0, "")
+    assert result.args[:3] == ("decoded", 0, "")
     assert len(clip.tokenize_calls) == len(clip.generate_calls) == 1
     assert clip.generate_calls[0][1]["max_length"] == 12
 
@@ -543,7 +543,7 @@ def test_text_generate_retries_blank_sampled_outputs_and_returns_successful_seed
 
     result = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 0, 12, sampling, image_inputs={}, visual_fusion_config=None)
 
-    assert result.args == ("caption", 43, "")
+    assert result.args[:3] == ("caption", 43, "")
     assert [call[1]["seed"] for call in clip.generate_calls] == [41, 42, 43]
 
 
@@ -555,7 +555,7 @@ def test_text_generate_retry_seed_wraps_at_unsigned_64_bit_limit():
 
     result = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 0, 12, sampling, image_inputs={}, visual_fusion_config=None)
 
-    assert result.args == ("caption", 0, "")
+    assert result.args[:3] == ("caption", 0, "")
     assert [call[1]["seed"] for call in clip.generate_calls] == [0xFFFFFFFFFFFFFFFF, 0]
 
 
@@ -565,7 +565,7 @@ def test_text_generate_does_not_retry_deterministic_blank_output():
 
     result = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 0, 12, {"sampling_mode": "off", "empty_response_retries": 4}, image_inputs={}, visual_fusion_config=None)
 
-    assert result.args == ("", 0, "")
+    assert result.args[:3] == ("", 0, "")
     assert len(clip.generate_calls) == 1
 
 
@@ -581,7 +581,7 @@ def test_qwen3vl_system_prompt_uses_official_assistant_generation_boundary():
 def test_qwen3vl_fused_system_prompt_uses_official_assistant_generation_boundary(monkeypatch):
     captured = {}
 
-    def generate(clip, full_prompt, images, config, generation_args, thinking=False):
+    def generate(clip, full_prompt, images, config, generation_args, thinking=False, model_state=None):
         captured["prompt"] = full_prompt
         captured["images"] = images
         return [7]
@@ -729,7 +729,7 @@ def test_text_generate_response_schema_conformance_and_node_execution():
         def decode(ids, **kwargs):
             return '"summary":{"caption":"Auto prefill"},"items":[{"label":"object","caption":"Box","bbox":[100,200,300,400],"palette":["#abcdef"]}],"bbox_coord_space":"normalized_1000","bbox_format":"yxyx"} trailing'
 
-    out_text, out_seed, out_thinking = textgen_nodes.UC_TextGenerate.execute(FakeClip(), "analyze", "", 384, 128, {"sampling_mode": "off"}, thinking=False, response_schema=schema).args
+    out_text, out_seed, out_thinking, _state = textgen_nodes.UC_TextGenerate.execute(FakeClip(), "analyze", "", 384, 128, {"sampling_mode": "off"}, thinking=False, response_schema=schema).args
     assert out_seed == 0
     assert out_thinking == ""
     out_obj = json.loads(out_text)
@@ -807,7 +807,7 @@ def test_text_generate_supports_gemma4_media_thinking_and_tree_mtp():
     vid2 = torch.ones((4, 16, 16, 3))
     aud = {"waveform": torch.zeros((1, 1, 1600)), "sample_rate": 16000}
 
-    text, seed, thinking = textgen_nodes.UC_TextGenerate.execute(clip, "describe media", "Be brief.", 0, 64, {"sampling_mode": "off"}, thinking=True, mtp="tree4s1m8", video=vid1, video_fps=24.0, videos={"video1": vid2}, audios={"audio1": aud}, image_inputs={"image1": img}).args
+    text, seed, thinking, _state = textgen_nodes.UC_TextGenerate.execute(clip, "describe media", "Be brief.", 0, 64, {"sampling_mode": "off"}, thinking=True, mtp="tree4s1m8", video=vid1, video_fps=24.0, videos={"video1": vid2}, audios={"audio1": aud}, image_inputs={"image1": img}).args
 
     assert (text, seed, thinking) == ("Final answer", 0, "Step one.")
     tok_prompt, tok_kwargs = clip.tokenize_calls[0]
@@ -834,10 +834,10 @@ def test_qwen3vl_video_caps_frames_supports_multi_video_and_rejects_audio(monkey
 
     captured = {}
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", lambda vid, _r, _vf, _sf: (vid[:2], [0, 12]))
-    monkeypatch.setattr(textgen_nodes, "generate_qwen3vl_video", lambda clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False: (captured.update(prompt=full_prompt, video_frames=video_frames), [7])[1])
+    monkeypatch.setattr(textgen_nodes, "generate_qwen3vl_video", lambda clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None: (captured.update(prompt=full_prompt, video_frames=video_frames), [7])[1])
     clip = _GenerateClip("qwen35_9b")
     clip.decode = lambda *args, **kwargs: "cut off reasoning"
-    text, _, thinking = textgen_nodes.UC_TextGenerate.execute(clip, "compare clips", "", 384, 12, {"sampling_mode": "off"}, thinking=True, video=torch.zeros((4, 16, 16, 3)), videos={"video1": torch.ones((4, 16, 16, 3))}).args
+    text, _, thinking, _state = textgen_nodes.UC_TextGenerate.execute(clip, "compare clips", "", 384, 12, {"sampling_mode": "off"}, thinking=True, video=torch.zeros((4, 16, 16, 3)), videos={"video1": torch.ones((4, 16, 16, 3))}).args
     assert "Video 1:" in captured["prompt"]
     assert "Video 2:" in captured["prompt"]
     assert captured["prompt"].rstrip().endswith("<think>")
@@ -863,7 +863,8 @@ def test_text_generate_seed_prefers_top_level_zero_over_sampling_fallback():
     clip = _GenerateClip()
     clip.decode = lambda *args, **kwargs: "ok"
     result = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 0, 12, {"sampling_mode": "on", "seed": 99, "empty_response_retries": 0}, image_inputs={}, seed=0)
-    assert result.args == ("ok", 0, "")
+    assert result.args[:3] == ("ok", 0, "")
+    assert isinstance(result.args[3], comfy.model_state.ModelState)
     assert clip.generate_calls[0][1]["seed"] == 0
 
 
@@ -878,6 +879,77 @@ def test_text_generate_fingerprint_inputs_is_deterministic_for_seed_zero_and_gre
     fp_off_0 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", sampling_mode={"sampling_mode": "off"}, seed=0)
     fp_off_9 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", sampling_mode={"sampling_mode": "off"}, seed=9)
     assert fp_off_0 == fp_off_9
+
+
+def test_text_generate_model_state_continuation_contract(monkeypatch):
+    prior = comfy.model_state.ModelState({}, {"pending": [99, 100], "position": 10, "length": 10})
+    prior._values.version = 1
+
+    qwen_clip = _GenerateClip("qwen35_9b")
+    res = textgen_nodes.UC_TextGenerate.execute(qwen_clip, "follow up", "ignored system", 0, 12, {"sampling_mode": "off"}, model_state=prior)
+    assert "<|im_start|>system" not in qwen_clip.tokenize_calls[0][0]
+    assert isinstance(res.args[3], comfy.model_state.ModelState)
+    assert res.args[3] is not prior
+    assert qwen_clip.generate_calls[0][1]["state"] is res.args[3]
+
+    gemma_clip = _GenerateClip("gemma4")
+    textgen_nodes.UC_TextGenerate.execute(gemma_clip, "follow up", "ignored system", 0, 12, {"sampling_mode": "off"}, model_state=prior)
+    assert gemma_clip.tokenize_calls[0][1]["system_prompt"] == ""
+
+    captured = {}
+
+    class _Transformer:
+        visual = object()
+
+        @staticmethod
+        def preprocess_embed(_x):
+            return None
+
+        @staticmethod
+        def generate(embeds, **kwargs):
+            captured["position_ids"] = kwargs["position_ids"]
+            captured["model_state"] = kwargs["model_state"]
+            return [7]
+
+    class _Model:
+        transformer = _Transformer()
+        execution_device = torch.device("cpu")
+
+        @staticmethod
+        def process_tokens(rows, device):
+            captured["rows"] = [list(r) for r in rows]
+            return torch.zeros((1, len(rows[0]), 4), device=device), None, None, [{"type": "image", "index": 2, "size": 1}]
+
+    class _Patcher:
+        pass
+
+    class _VideoClip:
+        patcher = _Patcher()
+
+        @staticmethod
+        def tokenize(_prompt, **_kwargs):
+            return {"qwen35_9b": [[(textgen_helpers.QWEN35_VIDEO_PAD_ID, 1.0)]]}
+
+    monkeypatch.setattr(textgen_helpers, "_load_qwen_generation_model", lambda _c: (_Model(), torch.device("cpu")))
+    monkeypatch.setattr(textgen_helpers, "_preprocess_qwen3vl_video_pair", lambda _m, _d, _b: {"kind": "video", "embedding": torch.zeros((1, 4)), "extra": {"grid": (1, 1, 1)}})
+    monkeypatch.setattr(textgen_helpers, "qwen2vl_mrope_position_ids", lambda _info, seq_len, dev: torch.zeros((3, seq_len), dtype=torch.long, device=dev))
+    textgen_helpers.generate_qwen3vl_video(_VideoClip(), "p", [], torch.zeros((2, 4, 4, 3)), None, {"max_length": 4}, model_state=prior)
+    assert captured["rows"][0][:2] == [99, 100]
+    assert torch.equal(captured["position_ids"], torch.full((3, 3), 10, dtype=torch.long))
+    assert captured["model_state"] is prior
+
+    other = comfy.model_state.ModelState({}, {"pending": [99, 100], "position": 10, "length": 10})
+    other._values.version = 1
+    fp_a = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", model_state=prior)
+    assert fp_a == textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", model_state=other)
+    other._values.version = 2
+    assert fp_a != textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", model_state=other)
+    other._values.version = 1
+    other.metadata["length"] = 11
+    assert fp_a != textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", model_state=other)
+    other.metadata["length"] = 10
+    other.metadata["position"] = 11
+    assert fp_a != textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", model_state=other)
 
 
 def test_project_source_has_no_builtin_eval_calls():
