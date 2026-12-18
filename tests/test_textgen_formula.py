@@ -150,7 +150,7 @@ def test_text_generate_schema_accepts_video_components_outputs():
     assert {"videos", "audios"} <= set(inputs)
     signature = inspect.signature(textgen_nodes.UC_TextGenerate.execute).parameters
     assert {"video", "video_fps", "sample_fps", "videos", "audios"} <= set(signature)
-    assert [v.id for v in schema_inputs[-2:]] == ["image_inputs", "model_state"]
+    assert [v.id for v in schema_inputs[-3:]] == ["image_inputs", "model_state", "schema_repair_retries"]
 
 
 def test_qwen3vl_video_sampling_uses_source_fps_and_target_sample_fps(monkeypatch):
@@ -950,6 +950,90 @@ def test_text_generate_model_state_continuation_contract(monkeypatch):
     other.metadata["length"] = 10
     other.metadata["position"] = 11
     assert fp_a != textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", model_state=other)
+
+
+def test_text_generate_schema_repair_retries():
+    schema = {
+        "type": "object",
+        "properties": {
+            "color": {
+                "type": "string",
+                "enum": ["red", "blue"]
+            },
+            "count": {
+                "type": "integer",
+                "minimum": 1
+            },
+            "label": {
+                "type": "string",
+                "minLength": 3
+            }
+        },
+        "required": ["color", "count", "label"],
+    }
+    raw_errors = textgen_helpers.diagnose_response_schema_errors('{"color": "green"}', schema)
+    assert any("$.color:" in err for err in raw_errors)
+    assert any("'count'" in err for err in raw_errors)
+    assert textgen_helpers.diagnose_response_schema_errors("", schema) == ["Output contained no valid JSON object."]
+
+    class _RepairClip:
+        patcher = None
+
+        class tokenizer:
+            clip_name = "qwen35_9b"
+
+        def __init__(self, outputs, *, set_pending=True):
+            self.outputs = list(outputs)
+            self.set_pending = set_pending
+            self.tokenize_calls = []
+            self.generate_calls = []
+
+        def tokenize(self, prompt, **kwargs):
+            self.tokenize_calls.append((prompt, kwargs))
+            return {"qwen35_9b": [[(1, 1.0)]]}
+
+        def generate(self, tokens, **kwargs):
+            idx = len(self.generate_calls)
+            self.generate_calls.append((tokens, kwargs))
+            state = kwargs.get("state")
+            if self.set_pending and state is not None:
+                state.metadata["pending"] = [151645]
+            return [idx]
+
+        def decode(self, ids, skip_special_tokens=True):
+            return self.outputs[ids[0]]
+
+    clip_invalid = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'])
+    res_invalid = textgen_nodes.UC_TextGenerate.execute(clip_invalid, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=1)
+    assert len(clip_invalid.generate_calls) == 2
+    assert "$.color:" in clip_invalid.tokenize_calls[1][0]
+    assert not clip_invalid.tokenize_calls[1][0].startswith("<|im_end|>")
+    assert res_invalid.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+
+    clip_think = _RepairClip(["<think>still thinking", '"color":"red","count":2,"label":"ok!"}'])
+    res_think = textgen_nodes.UC_TextGenerate.execute(clip_think, "pick", "", 0, 16, {"sampling_mode": "off"}, thinking=True, response_schema=schema, schema_repair_retries=1)
+    assert len(clip_think.generate_calls) == 2
+    repair_prompt, repair_tok_kwargs = clip_think.tokenize_calls[1]
+    assert repair_tok_kwargs["skip_template"] is True
+    assert repair_tok_kwargs["thinking"] is False
+    assert repair_prompt.startswith("\n</think>")
+    assert textgen_nodes.MODEL_TEMPLATES["qwen35"]["suppress_thinking"] in repair_prompt
+    assert clip_think.generate_calls[1][1]["state"] is res_think.args[3]
+    assert clip_think.generate_calls[1][1]["state"] is not clip_think.generate_calls[0][1]["state"]
+    assert res_think.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_think.args[2] == "still thinking"
+
+    clip_no_pending = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], set_pending=False)
+    textgen_nodes.UC_TextGenerate.execute(clip_no_pending, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=1)
+    assert len(clip_no_pending.generate_calls) == 1
+
+    clip_disabled = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'])
+    textgen_nodes.UC_TextGenerate.execute(clip_disabled, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=0)
+    assert len(clip_disabled.generate_calls) == 1
+
+    fp_0 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=0)
+    fp_1 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=1)
+    assert fp_0 != fp_1
 
 
 def test_project_source_has_no_builtin_eval_calls():

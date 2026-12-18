@@ -516,6 +516,46 @@ def conform_and_validate_response_schema(text: str, response_schema: dict[str, A
     return serialized, valid
 
 
+def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] | None, *, max_errors: int = 8) -> list[str]:
+    """Return formatted JSON schema validation errors for repair prompts, preferring raw extracted JSON."""
+    if not isinstance(response_schema, dict) or not response_schema:
+        return []
+    expect_array = response_schema.get("type") == "array"
+    extracted = _extract_balanced_json(text, expect_array=expect_array)
+    if not extracted:
+        return [f"Output contained no valid JSON {'array' if expect_array else 'object'}."]
+    if jsonschema is None:
+        return []
+    validator = jsonschema.validators.validator_for(response_schema)(response_schema)
+
+    def _collect(instance: Any) -> list[str]:
+        formatted = []
+        for err in sorted(validator.iter_errors(instance), key=lambda e: ([str(p) for p in e.absolute_path], e.message)):
+            path = "$"
+            for part in err.absolute_path:
+                path += f"[{part}]" if isinstance(part, int) else f".{part}"
+            formatted.append(f"{path}: {err.message}")
+            if len(formatted) >= max_errors:
+                break
+        return formatted
+
+    errors = _collect(extracted)
+    if not errors:
+        errors = _collect(_conform_value_to_schema(extracted, response_schema))
+    return errors
+
+
+def build_schema_repair_prompt(errors: list[str], temp: dict[str, str], *, expect_array: bool, close_thinking: bool, close_assistant: bool) -> tuple[str, str]:
+    """Build a follow-up repair turn prompt that continues saved conversation state without thinking."""
+    repair_prefill = "[" if expect_array else "{"
+    user_suffix = temp.get("user_suffix", "")
+    close_prefix = ("\n</think>" + user_suffix) if close_thinking else (user_suffix if close_assistant else "")
+    error_lines = "\n".join(f"- {msg}" for msg in (errors or ["Output failed response_schema validation."]))
+    repair_user = f"Your previous JSON response did not match the required schema:\n{error_lines}\nReturn ONLY the corrected valid JSON matching the schema. Do not include any explanation or markdown fences."
+    prompt = close_prefix + temp.get("user_prefix", "") + repair_user + user_suffix + temp.get("assistant_prefix", "") + temp.get("suppress_thinking", "") + repair_prefill
+    return prompt, repair_prefill
+
+
 def _resolve_eos_token_id(clip: Any, transformer: Any) -> int:
     cfg = getattr(getattr(transformer, "model", None), "config", None)
     stop_tokens = getattr(cfg, "stop_tokens", None)
@@ -735,7 +775,7 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
         transformer.sample_token = orig_sample_token
 
 
-def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None) -> str:
+def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1) -> str:
     sampling = sampling_mode if isinstance(sampling_mode, dict) else {}
     mode = sampling.get("sampling_mode", "off")
     if mode == "on":
@@ -770,6 +810,7 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
         "visual_fusion_config": visual_fusion_config if isinstance(visual_fusion_config, dict) else None,
         "response_schema": response_schema if isinstance(response_schema, dict) else None,
         "model_state": _model_state_fingerprint(model_state),
+        "schema_repair_retries": int(schema_repair_retries),
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=repr).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
