@@ -14,6 +14,7 @@ package = types.ModuleType(PACKAGE_NAME)
 package.__path__ = [str(CUSTOM_NODE_ROOT)]
 sys.modules.setdefault(PACKAGE_NAME, package)
 
+import comfy.model_state  # noqa: E402
 from comfy.cli_args import args as cli_args
 
 prior_cpu = cli_args.cpu
@@ -361,10 +362,13 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
     model = Model()
     stage = types.SimpleNamespace(clip="qwen35_9b", qwen35_9b=model)
 
+    class Patcher:
+        load_device = torch.device("cpu")
+
     class Clip:
         cond_stage_model = stage
         tokenizer = types.SimpleNamespace(clip_name="qwen35_9b")
-        patcher = types.SimpleNamespace(load_device=torch.device("cpu"))
+        patcher = Patcher()
 
         @staticmethod
         def load_model():
@@ -378,7 +382,8 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
         def decode(ids, **_kwargs):
             return f"decoded:{ids}"
 
-    output, seed, thinking_out = textgen_nodes.UC_TextGenerate.execute(Clip(), "describe", "", 384, 12, {"sampling_mode": "off"}, image_inputs={"image_1": torch.ones((1, 32, 32, 3))}, video=torch.zeros((2, 32, 32, 3)), vlm_video_resolution=0).args
+    clip = Clip()
+    output, seed, thinking_out = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 384, 12, {"sampling_mode": "off"}, image_inputs={"image_1": torch.ones((1, 32, 32, 3))}, video=torch.zeros((2, 32, 32, 3)), vlm_video_resolution=0).args
 
     assert output == "decoded:[9]"
     assert seed == 0
@@ -389,6 +394,8 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
     assert embeds[0, 7:11, 0].tolist() == [2.0, 2.0, 2.0, 2.0]
     assert forwarded["position_ids"].shape == (3, 12)
     assert forwarded["mtp"] is True
+    assert isinstance(forwarded["model_state"], comfy.model_state.ModelState)
+    assert forwarded["model_state"].owner is clip.patcher
     assert "deepstack_embeds" not in forwarded
 
 
@@ -632,9 +639,12 @@ def test_qwen35_fused_generation_uses_primary_visual_block_and_mrope():
     model = Model()
     stage = types.SimpleNamespace(clip="qwen35_2b", qwen35_2b=model)
 
+    class Patcher:
+        load_device = torch.device("cpu")
+
     class Clip:
         cond_stage_model = stage
-        patcher = types.SimpleNamespace(load_device=torch.device("cpu"))
+        patcher = Patcher()
 
         @staticmethod
         def load_model():
@@ -646,13 +656,16 @@ def test_qwen35_fused_generation_uses_primary_visual_block_and_mrope():
 
     images = [torch.zeros((1, 2, 2, 3)), torch.ones((1, 2, 2, 3))]
     args = {"do_sample": False, "max_length": 4, "temperature": 1.0, "top_k": 50, "top_p": 1.0, "min_p": 0.0, "repetition_penalty": 1.0, "presence_penalty": 0.0, "seed": None}
-    result = textgen_nodes.generate_fused_qwen35(Clip(), "prompt", images, {"visual_fusion_method": "spatial-checkerboard"}, args)
+    clip = Clip()
+    result = textgen_nodes.generate_fused_qwen35(clip, "prompt", images, {"visual_fusion_method": "spatial-checkerboard"}, args)
 
     assert result == [9]
     embeds, forwarded = model.transformer.generated
     assert embeds[0, 1:5, 0].tolist() == [0.0, 1.0, 1.0, 0.0]
     assert forwarded["position_ids"].shape == (3, 6)
     assert forwarded["max_length"] == 4
+    assert isinstance(forwarded["model_state"], comfy.model_state.ModelState)
+    assert forwarded["model_state"].owner is clip.patcher
     assert "deepstack_embeds" not in forwarded
 
 

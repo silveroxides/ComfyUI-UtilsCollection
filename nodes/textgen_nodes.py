@@ -7,7 +7,7 @@ from comfy.text_encoders.qwen_vl import qwen2vl_mrope_position_ids
 from comfy_api.latest import io
 
 from ..helpers.encoder_helpers import evaluate_tensor_expression, fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
-from ..helpers.textgen_helpers import _qwen_execution_context, conform_and_validate_response_schema, fingerprint_textgen_inputs, generate_qwen3vl_video, prepare_qwen3vl_video_frames, qwen3vl_video_prompt, schema_guided_generation_context
+from ..helpers.textgen_helpers import _create_ephemeral_model_state, _qwen_execution_context, conform_and_validate_response_schema, fingerprint_textgen_inputs, generate_qwen3vl_video, prepare_qwen3vl_video_frames, qwen3vl_video_prompt, schema_guided_generation_context
 
 VisualFusionConfig = io.Custom("VISUAL_FUSION_CONFIG")
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
@@ -188,7 +188,7 @@ def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, th
         position_ids = qwen2vl_mrope_position_ids([fused_info], canonical.shape[1], canonical.device)
         if position_ids is None:
             raise ValueError("Qwen3.5 visual fusion could not rebuild multimodal MRoPE positions.")
-        return model.transformer.generate(canonical, **generation_args, position_ids=position_ids)
+        return model.transformer.generate(canonical, **generation_args, position_ids=position_ids, model_state=_create_ephemeral_model_state(clip))
 
 
 # -----------------------------------------------------------------------------

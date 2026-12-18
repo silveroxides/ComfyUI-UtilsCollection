@@ -14,6 +14,7 @@ try:
 except ImportError:
     jsonschema = None
 
+import comfy.model_state
 import comfy.ops
 from comfy import model_management
 from comfy.text_encoders.minimax import process_video_block
@@ -132,6 +133,14 @@ def _load_qwen_generation_model(clip):
     if hasattr(model, "set_clip_options"):
         model.set_clip_options({"layer": None, "execution_device": device})
     return model, device
+
+
+def _create_ephemeral_model_state(clip):
+    """Allocate and register a per-call ModelState matching Core CLIP.generate."""
+    state = comfy.model_state.ModelState()
+    model_management.register_ephemeral_model(state)
+    state.owner = clip.patcher
+    return state
 
 
 def _qwen_execution_context(clip, device):
@@ -253,7 +262,7 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
         position_ids = qwen2vl_mrope_position_ids(embeds_info, embeds.shape[1], embeds.device)
         if position_ids is None:
             raise ValueError("Qwen3.5 video generation could not rebuild multimodal MRoPE positions.")
-        return model.transformer.generate(embeds, **generation_args, position_ids=position_ids)
+        return model.transformer.generate(embeds, **generation_args, position_ids=position_ids, model_state=_create_ephemeral_model_state(clip))
 
 
 def _strip_thinking_and_fences(text: str) -> str:
