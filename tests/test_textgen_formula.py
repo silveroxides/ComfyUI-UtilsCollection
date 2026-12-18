@@ -150,7 +150,7 @@ def test_text_generate_schema_accepts_video_components_outputs():
     assert {"videos", "audios"} <= set(inputs)
     signature = inspect.signature(textgen_nodes.UC_TextGenerate.execute).parameters
     assert {"video", "video_fps", "sample_fps", "videos", "audios"} <= set(signature)
-    assert [v.id for v in schema_inputs[-4:]] == ["image_inputs", "model_state", "schema_repair_retries", "repetition_stop_tokens"]
+    assert [v.id for v in schema_inputs[-3:]] == ["videos", "audios", "image_inputs"]
 
 
 def test_qwen3vl_video_sampling_uses_source_fps_and_target_sample_fps(monkeypatch):
