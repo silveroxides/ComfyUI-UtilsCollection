@@ -9,7 +9,7 @@ from comfy.text_encoders.qwen_vl import qwen2vl_mrope_position_ids
 from comfy_api.latest import io
 
 from ..helpers.encoder_helpers import evaluate_tensor_expression, fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
-from ..helpers.textgen_helpers import _qwen_execution_context, _resolve_model_state, conform_and_validate_response_schema, fingerprint_textgen_inputs, generate_qwen3vl_video, prepare_qwen3vl_video_frames, qwen3vl_video_prompt, schema_guided_generation_context
+from ..helpers.textgen_helpers import _qwen_execution_context, _resolve_model_state, build_schema_repair_prompt, conform_and_validate_response_schema, diagnose_response_schema_errors, fingerprint_textgen_inputs, generate_qwen3vl_video, prepare_qwen3vl_video_frames, qwen3vl_video_prompt, schema_guided_generation_context
 
 VisualFusionConfig = io.Custom("VISUAL_FUSION_CONFIG")
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
@@ -356,6 +356,7 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Autogrow.Input("audios", optional=True, template=io.Autogrow.TemplateNames(io.Audio.Input("audio", tooltip="Audio clip for Gemma 4 models."), names=[f"audio{i}" for i in range(1, 101)], min=0), tooltip="Optional audio clips passed in order (supported by Gemma 4)."),
                 io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Add images in order. Each image in a batch is added in order."),
                 io.ModelState.Input("model_state", optional=True, tooltip="Optional saved conversation state from a previous Text Generate node or Load Model State node. Leave unwired for single-node use."),
+                io.Int.Input("schema_repair_retries", default=1, min=0, max=8, optional=True, advanced=True, tooltip="Automatic follow-up correction turns inside this node when the output does not match response_schema. Runs only when validation fails, works with sampling on or off, and reuses the saved conversation state so media is not re-read. 0 disables repair."),
             ],
             outputs=[
                 io.String.Output("generated_text", display_name="generated_text", tooltip="Final generated response text with thinking stripped when separated."),
@@ -367,7 +368,7 @@ class UC_TextGenerate(io.ComfyNode):
         )
 
     @classmethod
-    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, **kwargs):
+    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, **kwargs):
         return fingerprint_textgen_inputs(
             prompt=prompt,
             system_prompt=system_prompt,
@@ -385,6 +386,7 @@ class UC_TextGenerate(io.ComfyNode):
             visual_fusion_config=visual_fusion_config,
             response_schema=response_schema,
             model_state=model_state,
+            schema_repair_retries=schema_repair_retries,
         )
 
     @classmethod
@@ -411,6 +413,7 @@ class UC_TextGenerate(io.ComfyNode):
         audios=None,
         seed=None,
         model_state=None,
+        schema_repair_retries=1,
     ) -> io.NodeOutput:
         if clip is None:
             raise RuntimeError("ERROR: CLIP/TextEncoder input is invalid: None")
@@ -677,9 +680,47 @@ class UC_TextGenerate(io.ComfyNode):
                 final_state = attempt_state
                 attempt_state = None
                 if schema_active:
-                    if not generated_text and thinking_text:
+                    raw_answer = generated_text
+                    if not raw_answer and thinking_text:
                         logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
-                    generated_text, schema_valid = conform_and_validate_response_schema(generated_text, response_schema)
+                    generated_text, schema_valid = conform_and_validate_response_schema(raw_answer, response_schema)
+                    repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
+                    if not (schema_valid and generated_text.strip()) and repair_retries > 0:
+                        if final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata:
+                            repair_temp = MODEL_TEMPLATES.get(template_name, {})
+                            expect_array = response_schema.get("type") == "array"
+                            close_thinking = not raw_answer and bool(thinking_text)
+
+                            def _needs_assistant_close(ids, closed_think):
+                                return bool(not closed_think and ids and len(ids) >= max_length and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>"})
+
+                            close_assistant = _needs_assistant_close(generated_ids, close_thinking)
+                            for repair_idx in range(repair_retries):
+                                errors = diagnose_response_schema_errors(raw_answer, response_schema)
+                                repair_prompt, repair_prefill = build_schema_repair_prompt(errors, repair_temp, expect_array=expect_array, close_thinking=close_thinking, close_assistant=close_assistant)
+                                repair_tokens = clip.tokenize(repair_prompt, skip_template=True, min_length=1, thinking=False)
+                                repair_args = dict(generation_args)
+                                if do_sample and resolved_seed is not None:
+                                    repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
+                                attempt_state = final_state.copy()
+                                with schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val):
+                                    repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
+                                final_state.release()
+                                final_state = attempt_state
+                                attempt_state = None
+                                repair_raw = repair_prefill + clip.decode(repair_ids, skip_special_tokens=True)
+                                _, repair_sep, repair_after = repair_raw.partition("</think>")
+                                repair_answer = (repair_after if repair_sep else repair_raw).strip()
+                                repair_text, repair_valid = conform_and_validate_response_schema(repair_answer, response_schema)
+                                generated_text = repair_text
+                                if repair_valid and repair_text.strip():
+                                    schema_valid = True
+                                    break
+                                raw_answer = repair_answer
+                                close_thinking = False
+                                close_assistant = _needs_assistant_close(repair_ids, False)
+                        else:
+                            logging.info("[UC_TextGenerate] Skipping schema_repair_retries (%d): loaded model did not populate saved conversation state.", repair_retries)
                     if schema_valid and generated_text.strip():
                         break
                 elif generated_text.strip():
