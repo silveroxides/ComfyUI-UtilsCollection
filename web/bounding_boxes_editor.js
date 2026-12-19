@@ -686,7 +686,7 @@ export class BoundingBoxesEditor {
         opacity: ".68",
         textAlign: "center",
       });
-      empty.textContent = "No bounding boxes yet — click and drag on the canvas or press + Object Box / + Text Box.";
+      empty.textContent = "No bounding boxes yet. Click and drag on the canvas or press + Object Box / + Text Box.";
       this.boxList.replaceChildren(empty);
       return;
     }
@@ -1021,7 +1021,7 @@ export class BoundingBoxesEditor {
       ctx.fillText(tag, rect.x + 4, rect.y + 12);
 
       const labelText = box.type === "text" && box.text
-        ? `"${box.text}"${box.desc ? ` — ${box.desc}` : ""}`
+        ? `"${box.text}"${box.desc ? `: ${box.desc}` : ""}`
         : (box.desc || "");
       if (labelText && rect.width > 24 && rect.height > 26) {
         ctx.beginPath();

@@ -1700,7 +1700,7 @@ class UC_HighResolutionTilingGuide(io.ComfyNode):
                              "`UC_HighResolutionTileAccumulator` consumes the complete image list in one execution. It removes VAE padding, places every tile at its recorded source coordinates, applies the stored feather weights, and normalizes overlapping contributions.\n\n"
                              "Do not reorder, omit, or insert list items before accumulation. The image list must contain exactly the tiles described by that layout."),
             "minimax_h3_latent_upscale": ("## MiniMax H3 latent upscale and tiled refinement\n\n"
-                                          "Upscale MiniMax H3 video or joint audio-video latents directly in latent space, then refine details with overlapping 2D spatial tiles at every denoising step—without decoding and re-encoding through the video VAE.\n\n"
+                                          "Upscale MiniMax H3 video or joint audio-video latents directly in latent space, then refine details with overlapping 2D spatial tiles at every denoising step, without decoding and re-encoding through the video VAE.\n\n"
                                           "```text\n"
                                           "[Base H3 Latent] ──► UC_MiniMaxH3LatentUpscale ◄── UC_MiniMaxH3LatentUpscaleLoader (2d_conv_v1 / 3d_conv_v1)\n"
                                           "                               │ (upscaled video latent; attached audio unchanged)\n"

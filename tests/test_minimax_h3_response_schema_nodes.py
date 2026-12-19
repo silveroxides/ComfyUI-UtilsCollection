@@ -245,7 +245,7 @@ def test_minimax_h3_json_to_prompt_contract():
         "timeline": [{
             "start_seconds": 0.0,
             "end_seconds": 5.0,
-            "visual": "Wide tracking shot — he carries a lantern past Picture 1 across dark reeds under moonlight."
+            "visual": "Wide tracking shot \u2014 he carries a lantern past Picture 1 across dark reeds under moonlight."
         }],
         "audio_channels": {
             "overall_soundscape": "Night crickets and water ripples.",

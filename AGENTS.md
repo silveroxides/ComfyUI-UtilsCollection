@@ -29,8 +29,8 @@ the user that it must be installed before continuing.
   that an in-scope fix or alignment is needed, decide and implement, verify, and
   commit it directly instead of offloading code-derivable decisions to the user.
   Whenever the user reports broken output, a regression, an agent error, or an
-  over-correction—regardless of phrasing (including `"I noticed..."` or
-  `"Should probably..."`)—and inspection confirms the defect, fix, verify,
+  over-correction, regardless of phrasing (including `"I noticed..."` or
+  `"Should probably..."`), and inspection confirms the defect, fix, verify,
   and commit it immediately in the same turn and report the fix; NEVER stop at
   an explanation or ask for confirmation. Pause ONLY if the user explicitly
   forbids edits (`"do not edit"`, `"proposal only"`, `"plan mode"`) or a verified
@@ -63,8 +63,8 @@ the user that it must be installed before continuing.
 ## Subagent delegation and audit-first routine
 
 - **Protect main-thread context**: Never run multi-turn exploratory `rg`, `git log` / `git show`, or multi-file source-inspection chains in the main thread (which bloat root context and trigger auto-compaction). Restrict direct main-thread checks to at most 1-2 small single-turn lookups (`git status --short -b`, `git diff --stat`, or bounded `rg` slices of an `audit/*.md` report) and delegate all multi-file explorations, root-cause diagnoses, Git-history audits, plan research, and multi-file approved-plan implementations to restricted subagents.
-- **Ban unconstrained `self` subagents & cap command/diff volume**: Never invoke an unrestricted `self` subagent for research, auditing, or implementation. Always define and invoke purpose-scoped restricted specialists with subagent-spawning disabled, MCP disabled unless explicitly required, an explicit file/directory allowlist (never assign open-ended `"check all / etc."` sweeps; zero adjacent refactors, unrequested features, or extra test functions), a hard tool-turn & shell-call cap (`<= 2-3` batched shell calls and `<= 4` total tool turns for auditors; `<= 5` turns for workers) with zero follow-up `"close remaining gaps"` passes (record any uninspected item as unknown and write `audit/*.md` immediately), a single-failure anti-loop stop rule (after one failed command or test, apply at most one deterministic in-scope fix or stop immediately and record the exact state in `audit/`—never loop through ad-hoc `python -c` or PowerShell retry variants), per-command output caps (`<= 120` lines; on `500+` line files such as `*_vars.py` authorities, NEVER run unfiltered `git show <hash> -- <large_file>`—narrow first with `--stat`, `-U1 -G'<bounded_regex>'` / `-S`, or `rg -n -m <cap>`), and strict `rg`-only inspection rules (zero `Get-Content`, zero built-in `grep`, and `:!<runtime_file>` exclusion of generated serialized VLM runtime preset files and runtime dicts).
-- **Zero repository edits without an approved plan (auditor tool lockdown)**: During read-only questions, behavioral observations, Git/codebase audits, and planning mode, subagents are strictly **read-only across the repository**. Auditor subagents with command/write tools enabled must explicitly forbid file-edit tools (`0` edit calls), allow **at most one file-write call** targeting ONLY their assigned untracked `audit/<report_name>.md` file (zero writes to `local/`, temp dirs, or repo files), and restrict shell commands strictly to read-only `rg` and read-only `git` (`status`, `log`, `diff`, `show`—forbidding `python`, `pytest`, `node`, `Set-Content`, `Out-File`, `New-Item`, shell redirection `>`/`>>`, formatters, and mutating `git` commands). Launch a mutating implementation worker **only after** explicit user plan approval (or an unambiguous direct edit directive), locked strictly to the approved file list, and never commit or push inside a subagent.
+- **Ban unconstrained `self` subagents & cap command/diff volume**: Never invoke an unrestricted `self` subagent for research, auditing, or implementation. Always define and invoke purpose-scoped restricted specialists with subagent-spawning disabled, MCP disabled unless explicitly required, an explicit file/directory allowlist (never assign open-ended `"check all / etc."` sweeps; zero adjacent refactors, unrequested features, or extra test functions), a hard tool-turn & shell-call cap (`<= 2-3` batched shell calls and `<= 4` total tool turns for auditors; `<= 5` turns for workers) with zero follow-up `"close remaining gaps"` passes (record any uninspected item as unknown and write `audit/*.md` immediately), a single-failure anti-loop stop rule (after one failed command or test, apply at most one deterministic in-scope fix or stop immediately and record the exact state in `audit/`; never loop through ad-hoc `python -c` or PowerShell retry variants), per-command output caps (`<= 120` lines; on `500+` line files such as `*_vars.py` authorities, NEVER run unfiltered `git show <hash> -- <large_file>`; narrow first with `--stat`, `-U1 -G'<bounded_regex>'` / `-S`, or `rg -n -m <cap>`), and strict `rg`-only inspection rules (zero `Get-Content`, zero built-in `grep`, and `:!<runtime_file>` exclusion of generated serialized VLM runtime preset files and runtime dicts).
+- **Zero repository edits without an approved plan (auditor tool lockdown)**: During read-only questions, behavioral observations, Git/codebase audits, and planning mode, subagents are strictly **read-only across the repository**. Auditor subagents with command/write tools enabled must explicitly forbid file-edit tools (`0` edit calls), allow **at most one file-write call** targeting ONLY their assigned untracked `audit/<report_name>.md` file (zero writes to `local/`, temp dirs, or repo files), and restrict shell commands strictly to read-only `rg` and read-only `git` (`status`, `log`, `diff`, `show`; forbidding `python`, `pytest`, `node`, `Set-Content`, `Out-File`, `New-Item`, shell redirection `>`/`>>`, formatters, and mutating `git` commands). Launch a mutating implementation worker **only after** explicit user plan approval (or an unambiguous direct edit directive), locked strictly to the approved file list, and never commit or push inside a subagent.
 - **Parallel disjoint audits & zero conflation**: Split distinct audit angles (e.g., execution/caching vs. schema/math/UI layout, or separate preset authorities) across parallel restricted subagents writing to separate `audit/<topic>.md` files. Enforce zero conflation in every report: keep distinct files/authorities (such as `vlm_presets_vars.py` vs. `vlm_motion_presets_vars.py`), distinct runtime modes (with vs. without `response_schema`), and verified code/commit-diff facts (commit hash, ISO date, file path, line range) strictly separated from inferred runtime or VLM behavior.
 - **Mandatory `audit/` output, `<= 3`-line subagent return, & slot hygiene**: Every audit or implementation/verification subagent must write full line-cited findings, diff notes, and test/formatter/scanner logs to its assigned gitignored `audit/<report_name>.md` file and return **`<= 3` short lines** to the main thread containing **only** the clickable `file://` link (or exact path) to that `audit/*.md` file and a 1-2 sentence factual status headline (zero code blocks, diffs, or command logs in the reply). Inspect `audit/*.md` from the main thread in bounded `rg` slices after checking line count so outputs never truncate. Terminate completed non-browser subagents once their `audit/*.md` output is verified so idle agents do not consume active subagent slots, tighten or terminate any drifting/over-budget subagent immediately, and report an explicit state ledger if unapproved edits are withdrawn.
 - **Quiet wait yields, decision-complete plans, & root Git closeout**: Emit at most one 1-sentence factual status line when yielding to wait for subagents. Synthesize audit reports into a decision-complete plan (`implementation_plan.md` artifact or `plans/*.md`) with per-file line-range links, concrete strict-scope diffs, and verification commands before editing. After an authorized worker finishes edits and verification, the main thread reviews `git status --short -b` and the exact diff, verifies test-ratio and registry-scanner invariants, commits only the authorized tracked files (never `audit/`, `plans/`, `local/`, or `AGENTS-LOCAL.md`), and reports exact Git closeout status.
@@ -156,7 +156,7 @@ the user that it must be installed before continuing.
 - Write node `description`s, input/output `tooltip`s, `node_metadata.py`
   (`DESCRIPTIONS` and `EXTRA_ALIASES`), `README.md`, and guide-node prose in
   plain, practical, jargon-free language for workflow users. These copy rules
-  govern wording and tooltips only—never whether a parameter or control should
+  govern wording and tooltips only, never whether a parameter or control should
   exist.
 - Explain what a node or control does to the generation or workflow, when to
   connect optional inputs, what the default value provides, and the practical
@@ -165,7 +165,7 @@ the user that it must be installed before continuing.
   tensor/shape notation (`[B, C, N]`, "variable-length"), and raw paper or math
   jargon (`1 + phi`, `tau`, `alpha`, `theta`, "L1-norm ratio clipping threshold")
   in user-facing text.
-- Provide explicit `tooltip`s on every user-facing input and output—including
+- Provide explicit `tooltip`s on every user-facing input and output, including
   inputs or outputs inherited from a parent node class when subclassing.
 - When adding, renaming, or updating a node, always add or update both
   `DESCRIPTIONS` and `EXTRA_ALIASES` in `node_metadata.py` (do not rely on
@@ -193,7 +193,7 @@ the user that it must be installed before continuing.
 Whenever migrating, converting, or adapting code, algorithms, or ideas from any
 external reference repository (including checkouts under `reference/`), paper
 implementation, or third-party node pack, treat the reference strictly as an
-algorithmic specification—never as a template for names, architecture, nodes,
+algorithmic specification, never as a template for names, architecture, nodes,
 constants, or I/O. Every rule below is mandatory and stateful; no violation may
 be committed with an intent to "clean up later."
 
@@ -233,7 +233,7 @@ be committed with an intent to "clean up later."
   explicit states:
   1. **True model/architecture invariant** (e.g., MiniMax H3 24 fps, `17k + 5`
      grid, VAE stride, patch size): must match the actual target model
-     invariant—never copy a conflicting reference constant (such as hardcoding
+     invariant; never copy a conflicting reference constant (such as hardcoding
      16 fps for a 24 fps model).
   2. **Deterministically derivable**: compute directly from existing inputs,
      tensors, or model metadata; never hardcode or expose a redundant widget.
