@@ -679,9 +679,9 @@ class H3BaseCanvasPromptEditor {
     if (curTask === "I2VA") {
       instr = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
     } else if (curTask === "FL2VA") {
-      instr = `How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot ${finalShot}) aligns with the ${durStr}-second mark of the target video.`;
+      instr = `How the reference pictures align with the target video: Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot ${finalShot}) aligns with the ${durStr}-second mark of the target video.`;
     } else if (curTask === "L2VA") {
-      instr = `How the reference pictures align with the target video — <Picture 1> (from [Shot ${finalShot}]) aligns with the ${durStr}-second mark of the target video.`;
+      instr = `How the reference pictures align with the target video: <Picture 1> (from [Shot ${finalShot}]) aligns with the ${durStr}-second mark of the target video.`;
     }
     this.drawMultilineText(ctx, instr, left + 8, sy(cy + 8), available - 16, 15, curTask === "T2VA" ? "#64748b" : "#67e8f9", "11px sans-serif");
     cy += headerBoxH + 16;
