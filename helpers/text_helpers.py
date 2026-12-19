@@ -335,9 +335,9 @@ def compile_h3_base_prompt(prompt_state: Union[str, dict[str, Any]]) -> str:
     if task == "I2VA":
         instruction = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced."
     elif task == "FL2VA":
-        instruction = f"How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot {final_shot}) aligns with the {dur_str}-second mark of the target video."
+        instruction = f"How the reference pictures align with the target video: Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot {final_shot}) aligns with the {dur_str}-second mark of the target video."
     elif task == "L2VA":
-        instruction = f"How the reference pictures align with the target video — <Picture 1> (from [Shot {final_shot}]) aligns with the {dur_str}-second mark of the target video."
+        instruction = f"How the reference pictures align with the target video: <Picture 1> (from [Shot {final_shot}]) aligns with the {dur_str}-second mark of the target video."
 
     blocks: list[str] = []
 

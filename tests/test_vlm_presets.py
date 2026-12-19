@@ -1212,7 +1212,7 @@ def test_minimax_h3_scene_image_any2va_contract():
         # assert "do not create a `<Video N>` tag from an image or unreferenced video" in instruction
         # assert "Conditional User-Instructed Reference Rule:" in instruction
         # assert "referenced from <Picture N>" in instruction
-        # assert "Variant D — First-Frame Anchor / Dual First-Frame + Multi-Picture Reference Intent" in instruction
+        # assert "Variant D: First-Frame Anchor / Dual First-Frame + Multi-Picture Reference Intent" in instruction
         # assert "<Picture 1> is the fixed first frame anchor at 00.00s." in instruction
         # assert "referenced from <Picture 1> and <Picture 2>." in instruction
         # assert "[keyframe completion + reference generation]" in instruction

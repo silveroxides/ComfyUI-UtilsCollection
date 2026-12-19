@@ -3,24 +3,13 @@ import pathlib
 import sys
 import types
 
-import pytest
-
-
 PACKAGE_NAME = "utils_collection_h3_prompt_test"
 package = types.ModuleType(PACKAGE_NAME)
 package.__path__ = [str(pathlib.Path(__file__).resolve().parents[1])]
 sys.modules.setdefault(PACKAGE_NAME, package)
 
-from utils_collection_h3_prompt_test.helpers.text_helpers import (
-    compile_h3_prompt,
-    default_h3_prompt_state,
-    compile_h3_base_prompt,
-    default_h3_base_prompt_state,
-)
-from utils_collection_h3_prompt_test.nodes.utils_nodes import (
-    UC_MiniMaxH3DynamicPromptBuilder,
-    UC_MiniMaxH3BasePromptBuilder,
-)
+from utils_collection_h3_prompt_test.helpers.text_helpers import compile_h3_base_prompt, compile_h3_prompt, default_h3_base_prompt_state, default_h3_prompt_state
+from utils_collection_h3_prompt_test.nodes.utils_nodes import UC_MiniMaxH3BasePromptBuilder, UC_MiniMaxH3DynamicPromptBuilder
 
 
 def test_node_exposes_socketless_editor_state_and_string_output():
@@ -37,8 +26,18 @@ def test_standalone_subjects_without_references_and_five_field_t2v_envelope():
     """Verify standalone subjects without image references produce compliant 5-field T2VA envelope."""
     state = default_h3_prompt_state()
     state["definitions"] = [
-        {"id": 1, "kind": "subject", "has_ref": False, "text": "a lone astronaut in a reflective white spacesuit."},
-        {"id": 2, "kind": "subject", "has_ref": False, "text": "a four-legged metallic robotic rover."},
+        {
+            "id": 1,
+            "kind": "subject",
+            "has_ref": False,
+            "text": "a lone astronaut in a reflective white spacesuit."
+        },
+        {
+            "id": 2,
+            "kind": "subject",
+            "has_ref": False,
+            "text": "a four-legged metallic robotic rover."
+        },
     ]
     state["summary"] = {
         "task_types": [],
@@ -48,9 +47,15 @@ def test_standalone_subjects_without_references_and_five_field_t2v_envelope():
     state["detailed"]["has_timeline"] = True
     state["segments"] = [
         {
-            "start": 0.0, "end": 2.333, "has_shot": True, "shot": 1,
+            "start": 0.0,
+            "end": 2.333,
+            "has_shot": True,
+            "shot": 1,
             "visual": "[Shot 1] Extreme wide shot. <Subject 1> walks forward followed by <Subject 2>.",
-            "sounds": {"enabled": True, "text": "Subtle mechanical servo whirs."},
+            "sounds": {
+                "enabled": True,
+                "text": "Subtle mechanical servo whirs."
+            },
         },
     ]
     state["overall_soundscape"] = "Desolate Martian wind howling against the helmet visor."
@@ -59,11 +64,9 @@ def test_standalone_subjects_without_references_and_five_field_t2v_envelope():
     compiled = compile_h3_prompt(json.dumps(state))
 
     assert "retention_analysis:" not in compiled
-    assert (
-        "subject_definitions:\n"
-        "<Subject 1> is a lone astronaut in a reflective white spacesuit.\n"
-        "<Subject 2> is a four-legged metallic robotic rover."
-    ) in compiled
+    assert ("subject_definitions:\n"
+            "<Subject 1> is a lone astronaut in a reflective white spacesuit.\n"
+            "<Subject 2> is a four-legged metallic robotic rover.") in compiled
     assert "summary:\nCinematic sci-fi drama. The astronaut leads the rover across a desolate crater." in compiled
     assert "[00.00s-02.33s]:\n[VISUAL]: [Shot 1] Extreme wide shot. <Subject 1> walks forward followed by <Subject 2>." in compiled
 
@@ -72,29 +75,81 @@ def test_all_reference_types_picture_video_audio_definitions():
     """Verify full-reference mode supporting <Subject N>, <Picture N>, <Video N>, and <Audio N>."""
     state = default_h3_prompt_state()
     state["definitions"] = [
-        {"id": 1, "kind": "subject", "has_ref": True, "ref_type": "picture", "ref_index": 1, "text": "A young woman wearing a teal coat."},
-        {"id": 1, "kind": "picture", "role": "first_frame"},
-        {"id": 2, "kind": "picture", "role": "final_frame"},
-        {"id": 1, "kind": "video", "role": "edit"},
-        {"id": 1, "kind": "audio", "role": "timbre", "target_subject": 1},
+        {
+            "id": 1,
+            "kind": "subject",
+            "has_ref": True,
+            "ref_type": "picture",
+            "ref_index": 1,
+            "text": "A young woman wearing a teal coat."
+        },
+        {
+            "id": 1,
+            "kind": "picture",
+            "role": "first_frame"
+        },
+        {
+            "id": 2,
+            "kind": "picture",
+            "role": "final_frame"
+        },
+        {
+            "id": 1,
+            "kind": "video",
+            "role": "edit"
+        },
+        {
+            "id": 1,
+            "kind": "audio",
+            "role": "timbre",
+            "target_subject": 1
+        },
     ]
     state["summary"] = {
         "task_types": ["video editing", "reference generation", "audio reference"],
         "text": "The target video is an edited version of <Video 1> featuring <Subject 1>.",
     }
     state["retention"] = [
-        {"label": "<Subject 1>", "marker": "attribute_transfer", "text": "transfers identity from <Picture 1> while retaining motion from <Video 1>."},
-        {"label": "<Picture 1>", "marker": "fully_preserved", "text": "first frame anchor at 00.00s."},
-        {"label": "<Picture 2>", "marker": "fully_preserved", "text": "final frame anchor at video endpoint."},
-        {"label": "<Video 1>", "marker": "partially_preserved", "text": "source video motion and timing are preserved."},
-        {"label": "<Audio 1>", "marker": "reference", "text": "vocal timbre of <Subject 1> is referenced."},
+        {
+            "label": "<Subject 1>",
+            "marker": "attribute_transfer",
+            "text": "transfers identity from <Picture 1> while retaining motion from <Video 1>."
+        },
+        {
+            "label": "<Picture 1>",
+            "marker": "fully_preserved",
+            "text": "first frame anchor at 00.00s."
+        },
+        {
+            "label": "<Picture 2>",
+            "marker": "fully_preserved",
+            "text": "final frame anchor at video endpoint."
+        },
+        {
+            "label": "<Video 1>",
+            "marker": "partially_preserved",
+            "text": "source video motion and timing are preserved."
+        },
+        {
+            "label": "<Audio 1>",
+            "marker": "reference",
+            "text": "vocal timbre of <Subject 1> is referenced."
+        },
     ]
     state["detailed"]["has_timeline"] = True
     state["segments"] = [
         {
-            "start": 0.0, "end": 2.333, "has_shot": True, "shot": 1,
+            "start": 0.0,
+            "end": 2.333,
+            "has_shot": True,
+            "shot": 1,
             "visual": "Camera cuts to <Subject 1> speaking toward the camera.",
-            "speech": {"enabled": True, "speaker": "S1", "language": "English", "text": "Look what we found."},
+            "speech": {
+                "enabled": True,
+                "speaker": "S1",
+                "language": "English",
+                "text": "Look what we found."
+            },
         },
     ]
     state["overall_soundscape"] = "Subtle outdoor breeze."
@@ -102,14 +157,12 @@ def test_all_reference_types_picture_video_audio_definitions():
 
     compiled = compile_h3_prompt(json.dumps(state))
 
-    expected_defs = (
-        "subject_definitions:\n"
-        "<Subject 1> is fully referenced in <Picture 1>: A young woman wearing a teal coat.\n"
-        "<Picture 1> is the fixed first frame anchor at 00.00s.\n"
-        "<Picture 2> is the fixed final frame anchor at video endpoint.\n"
-        "<Video 1> is the source video for the target video edit.\n"
-        "<Audio 1> is the voice-timbre reference for <Subject 1> (S1)."
-    )
+    expected_defs = ("subject_definitions:\n"
+                     "<Subject 1> is fully referenced in <Picture 1>: A young woman wearing a teal coat.\n"
+                     "<Picture 1> is the fixed first frame anchor at 00.00s.\n"
+                     "<Picture 2> is the fixed final frame anchor at video endpoint.\n"
+                     "<Video 1> is the source video for the target video edit.\n"
+                     "<Audio 1> is the voice-timbre reference for <Subject 1> (S1).")
     assert expected_defs in compiled
     assert "[video editing + reference generation + audio reference]" in compiled
     assert "<Audio 1>: reference - vocal timbre of <Subject 1> is referenced." in compiled
@@ -121,9 +174,21 @@ def test_dynamic_segment_durations_step_snapping():
     state["precision"] = 2
     state["detailed"]["has_timeline"] = True
     state["segments"] = [
-        {"start": 0.0, "end": 2.333, "visual": "Segment 1 (56 frames = 2.33s)"},
-        {"start": 2.333, "end": 5.375, "visual": "Segment 2 (73 frames = 3.04s)"},
-        {"start": 5.375, "end": 7.000, "visual": "Segment 3 (39 frames = 1.63s)"},
+        {
+            "start": 0.0,
+            "end": 2.333,
+            "visual": "Segment 1 (56 frames = 2.33s)"
+        },
+        {
+            "start": 2.333,
+            "end": 5.375,
+            "visual": "Segment 2 (73 frames = 3.04s)"
+        },
+        {
+            "start": 5.375,
+            "end": 7.000,
+            "visual": "Segment 3 (39 frames = 1.63s)"
+        },
     ]
     compiled = compile_h3_prompt(json.dumps(state))
 
@@ -138,7 +203,10 @@ def test_three_decimal_precision_formatting():
     state["detailed"]["has_timeline"] = True
     state["segments"] = [
         {
-            "start": 0.0, "end": 2.333, "has_shot": True, "shot": 1,
+            "start": 0.0,
+            "end": 2.333,
+            "has_shot": True,
+            "shot": 1,
             "visual": "<Subject 1> raises their hand.",
         },
     ]
@@ -173,10 +241,21 @@ def test_base_t2va_compilation_timeline_and_continuous():
     state["description"]["mode"] = "timeline"
     state["segments"] = [
         {
-            "start": 0.0, "end": 2.333, "has_shot": True, "shot": 1,
+            "start": 0.0,
+            "end": 2.333,
+            "has_shot": True,
+            "shot": 1,
             "visual": "A baker opens the wooden shutters before dawn.",
-            "speech": {"enabled": True, "speaker": "S1", "language": "English", "text": "First batch of the morning."},
-            "sounds": {"enabled": True, "text": "Wooden shutters scrape open."},
+            "speech": {
+                "enabled": True,
+                "speaker": "S1",
+                "language": "English",
+                "text": "First batch of the morning."
+            },
+            "sounds": {
+                "enabled": True,
+                "text": "Wooden shutters scrape open."
+            },
         },
     ]
     state["overall_soundscape"] = "Wooden shutters scrape open over a quiet street."
@@ -227,7 +306,7 @@ def test_base_fl2va_first_and_last_frame_instruction():
     state["non_diegetic_music"] = "N/A"
 
     compiled = compile_h3_base_prompt(json.dumps(state))
-    expected_header = "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 2) aligns with the 8.00-second mark of the target video.\n\n"
+    expected_header = "How the reference pictures align with the target video: Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 2) aligns with the 8.00-second mark of the target video.\n\n"
     assert compiled.startswith(expected_header)
 
 
@@ -242,6 +321,5 @@ def test_base_l2va_last_frame_instruction():
     state["non_diegetic_music"] = "A low electronic pulse."
 
     compiled = compile_h3_base_prompt(json.dumps(state))
-    expected_header = "How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the 6.00-second mark of the target video.\n\n"
+    expected_header = "How the reference pictures align with the target video: <Picture 1> (from [Shot 1]) aligns with the 6.00-second mark of the target video.\n\n"
     assert compiled.startswith(expected_header)
-

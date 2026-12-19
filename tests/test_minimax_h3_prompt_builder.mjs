@@ -99,7 +99,7 @@ test("base prompt model compiles T2VA, I2VA, FL2VA, and L2VA with 3 core fields"
   assert.equal(fl2vFinalShot, 2);
 
   const fl2vCompiled = compileBasePrompt(fl2vState);
-  assert.ok(fl2vCompiled.startsWith("How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 2) aligns with the 8.00-second mark of the target video.\n\n"));
+  assert.ok(fl2vCompiled.startsWith("How the reference pictures align with the target video: Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 2) aligns with the 8.00-second mark of the target video.\n\n"));
 
   // 4. L2VA
   const l2vState = createBaseState();
@@ -110,7 +110,7 @@ test("base prompt model compiles T2VA, I2VA, FL2VA, and L2VA with 3 core fields"
   l2vState.description.mode = "continuous";
   l2vState.description.continuousText = "[Shot 1] Drops and lands on <Picture 1>.";
   const l2vCompiled = compileBasePrompt(l2vState);
-  assert.ok(l2vCompiled.startsWith("How the reference pictures align with the target video — <Picture 1> (from [Shot 3]) aligns with the 6.00-second mark of the target video.\n\n"));
+  assert.ok(l2vCompiled.startsWith("How the reference pictures align with the target video: <Picture 1> (from [Shot 3]) aligns with the 6.00-second mark of the target video.\n\n"));
 });
 
 test("multiline text overlay closes when outside pointerdown occurs or on blur", () => {

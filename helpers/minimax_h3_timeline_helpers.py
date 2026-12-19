@@ -817,7 +817,7 @@ def format_h3_window_preview_markdown(window_prompts: list[str], windows: list[d
         if "padded_frames" in win and (win["padded_frames"] > 0 or win.get("padding_source") not in (None, "none")):
             meta_parts.append(f"padded {win['padded_frames']}f [{win.get('padding_source', 'none')}]")
         meta_parts.append(f"latents {win['start_latent']}..{win['end_latent']}")
-        title = (f"### Window {win['window_index'] + 1} — "
+        title = (f"### Window {win['window_index'] + 1}: "
                  f"{win['start_seconds']:.2f}s..{win['end_seconds']:.2f}s "
                  f"({', '.join(meta_parts)})")
         sections.append(f"{title}\n\n```text\n{text}\n```")
