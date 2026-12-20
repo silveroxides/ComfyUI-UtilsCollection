@@ -23,7 +23,18 @@ class UC_LogicIF(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="UC_LogicIF", display_name="IF", category=LOGIC_CATEGORY, inputs=[io.Boolean.Input("if_condition"), io.AnyType.Input("when_true"), io.AnyType.Input("when_false", optional=True)], outputs=[io.AnyType.Output(display_name="result")])
+        return io.Schema(
+            node_id="UC_LogicIF",
+            display_name="IF",
+            category=LOGIC_CATEGORY,
+            description="Pick between two values based on a true/false check.",
+            inputs=[
+                io.Boolean.Input("if_condition", tooltip="When true, outputs when_true; when false, outputs when_false."),
+                io.AnyType.Input("when_true", tooltip="Value to output when the check is true."),
+                io.AnyType.Input("when_false", optional=True, tooltip="Optional value to output when the check is false."),
+            ],
+            outputs=[io.AnyType.Output(display_name="result", tooltip="The chosen value.")],
+        )
 
     @classmethod
     def execute(cls, if_condition: bool, when_true: Any, when_false: Any = None):
@@ -37,7 +48,7 @@ class _BooleanAutogrowNode(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=LOGIC_CATEGORY, inputs=[_boolean_autogrow()], outputs=[io.Boolean.Output()])
+        return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=LOGIC_CATEGORY, inputs=[_boolean_autogrow()], outputs=[io.Boolean.Output(tooltip="True or false result from combining all connected checks.")])
 
     @classmethod
     def execute(cls, inputs: io.Autogrow.Type):
@@ -66,7 +77,14 @@ class UC_LogicNOT(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="UC_LogicNOT", display_name="NOT", category=LOGIC_CATEGORY, inputs=[io.Boolean.Input("input")], outputs=[io.Boolean.Output()])
+        return io.Schema(
+            node_id="UC_LogicNOT",
+            display_name="NOT",
+            category=LOGIC_CATEGORY,
+            description="Flips a true/false value to its opposite.",
+            inputs=[io.Boolean.Input("input", tooltip="True/false value to flip.")],
+            outputs=[io.Boolean.Output(tooltip="Opposite value (true becomes false, false becomes true).")],
+        )
 
     @classmethod
     def execute(cls, input: bool):
@@ -96,7 +114,7 @@ class _VariadicMathNode(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=MATH_CATEGORY, inputs=[_math_autogrow("operands", "operand")], outputs=[io.MatchType.Output(template=template)])
+        return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=MATH_CATEGORY, inputs=[_math_autogrow("operands", "operand")], outputs=[io.MatchType.Output(template=template, tooltip="Calculated number result.")])
 
     @classmethod
     def execute(cls, operands: io.Autogrow.Type):
@@ -186,7 +204,14 @@ class UC_MathDivide(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id="UC_MathDivide", display_name="Divide", category=MATH_CATEGORY, inputs=[_math_autogrow("operands", "operand"), io.Boolean.Input("handle_zero", default=True)], outputs=[io.MatchType.Output(template=template)])
+        return io.Schema(
+            node_id="UC_MathDivide",
+            display_name="Divide",
+            category=MATH_CATEGORY,
+            description="Starts with the first number and divides by each following number.",
+            inputs=[_math_autogrow("operands", "operand"), io.Boolean.Input("handle_zero", default=True, tooltip="When on (default), outputs 0 if you try to divide by zero instead of stopping with an error.")],
+            outputs=[io.MatchType.Output(template=template, tooltip="Result after dividing in order.")],
+        )
 
     @classmethod
     def validate_inputs(cls, operands: io.Autogrow.Type, handle_zero: bool):
@@ -208,12 +233,13 @@ class UC_MathDivideList(io.ComfyNode):
             node_id="UC_MathDivideList",
             display_name="Divide (List)",
             category=MATH_CATEGORY,
+            description="Divides a list of numbers in order, starting with the first number.",
             is_input_list=True,
             inputs=[
-                io.MatchType.Input("values", template=template, tooltip="List of numbers to divide from left to right, starting with the first entry as the numerator."),
-                io.Boolean.Input("handle_zero", default=True, tooltip="When enabled (default), returns 0 if any divisor after the first entry is zero instead of failing. Disable to stop with an error on division by zero."),
+                io.MatchType.Input("values", template=template, tooltip="List of numbers to divide in order, starting with the first number and dividing by each one after it."),
+                io.Boolean.Input("handle_zero", default=True, tooltip="When on (default), outputs 0 if you try to divide by zero instead of stopping with an error. Turn off if you want dividing by zero to stop with an error."),
             ],
-            outputs=[io.MatchType.Output(template=template, display_name="result", tooltip="Quotient after dividing sequentially across the connected list.")],
+            outputs=[io.MatchType.Output(template=template, display_name="result", tooltip="Final result after dividing through all numbers in the list from first to last.")],
         )
 
     @classmethod
@@ -227,7 +253,17 @@ class UC_MathPower(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id="UC_MathPower", display_name="Power", category=MATH_CATEGORY, inputs=[io.MatchType.Input("base", template=template), io.MatchType.Input("exponent", template=template)], outputs=[io.MatchType.Output(template=template)])
+        return io.Schema(
+            node_id="UC_MathPower",
+            display_name="Power",
+            category=MATH_CATEGORY,
+            description="Raises a number to a power (for example, 2 to the power of 3 equals 8).",
+            inputs=[
+                io.MatchType.Input("base", template=template, tooltip="The starting number to multiply by itself."),
+                io.MatchType.Input("exponent", template=template, tooltip="How many times to multiply the base number by itself."),
+            ],
+            outputs=[io.MatchType.Output(template=template, tooltip="Calculated result.")],
+        )
 
     @classmethod
     def execute(cls, base: Any, exponent: Any):
@@ -241,7 +277,13 @@ class _UnaryIntegerNode(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=MATH_CATEGORY, inputs=[io.MatchType.Input("value", template=_math_template())], outputs=[io.Int.Output(display_name="result")])
+        return io.Schema(
+            node_id=cls.node_id,
+            display_name=cls.display_name,
+            category=MATH_CATEGORY,
+            inputs=[io.MatchType.Input("value", template=_math_template(), tooltip="Number to round.")],
+            outputs=[io.Int.Output(display_name="result", tooltip="Whole number result.")],
+        )
 
     @classmethod
     def execute(cls, value: Any):
@@ -265,7 +307,17 @@ class UC_MathRound(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id="UC_MathRound", display_name="Round", category=MATH_CATEGORY, inputs=[io.MatchType.Input("value", template=template), io.Int.Input("decimals", default=0, min=0, max=10)], outputs=[io.MatchType.Output(template=template)])
+        return io.Schema(
+            node_id="UC_MathRound",
+            display_name="Round",
+            category=MATH_CATEGORY,
+            description="Rounds a number to a chosen number of decimal places.",
+            inputs=[
+                io.MatchType.Input("value", template=template, tooltip="Number to round."),
+                io.Int.Input("decimals", default=0, min=0, max=10, tooltip="How many digits to keep after the decimal point. 0 rounds to a whole number."),
+            ],
+            outputs=[io.MatchType.Output(template=template, tooltip="Rounded number.")],
+        )
 
     @classmethod
     def execute(cls, value: Any, decimals: int):
@@ -277,7 +329,17 @@ class UC_MathModulo(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id="UC_MathModulo", display_name="Modulo", category=MATH_CATEGORY, inputs=[io.MatchType.Input("value_a", template=template), io.MatchType.Input("value_b", template=template)], outputs=[io.MatchType.Output(template=template)])
+        return io.Schema(
+            node_id="UC_MathModulo",
+            display_name="Modulo",
+            category=MATH_CATEGORY,
+            description="Outputs the remainder left over after dividing one number by another.",
+            inputs=[
+                io.MatchType.Input("value_a", template=template, tooltip="Number being divided."),
+                io.MatchType.Input("value_b", template=template, tooltip="Number to divide by."),
+            ],
+            outputs=[io.MatchType.Output(template=template, tooltip="Remainder left over after division.")],
+        )
 
     @classmethod
     def execute(cls, value_a: Any, value_b: Any):
@@ -289,7 +351,14 @@ class UC_MathAbs(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id="UC_MathAbs", display_name="Absolute", category=MATH_CATEGORY, inputs=[io.MatchType.Input("value", template=template)], outputs=[io.MatchType.Output(template=template)])
+        return io.Schema(
+            node_id="UC_MathAbs",
+            display_name="Absolute",
+            category=MATH_CATEGORY,
+            description="Turns negative numbers positive and leaves positive numbers unchanged.",
+            inputs=[io.MatchType.Input("value", template=template, tooltip="Input number.")],
+            outputs=[io.MatchType.Output(template=template, tooltip="Non-negative number.")],
+        )
 
     @classmethod
     def execute(cls, value: Any):
@@ -300,7 +369,14 @@ class UC_MathSqrt(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="UC_MathSqrt", display_name="Square Root", category=MATH_CATEGORY, inputs=[io.MatchType.Input("value", template=_math_template())], outputs=[io.Float.Output(display_name="result")])
+        return io.Schema(
+            node_id="UC_MathSqrt",
+            display_name="Square Root",
+            category=MATH_CATEGORY,
+            description="Outputs the square root of a number (for example, 9 becomes 3).",
+            inputs=[io.MatchType.Input("value", template=_math_template(), tooltip="Number to take the square root of.")],
+            outputs=[io.Float.Output(display_name="result", tooltip="Square root result.")],
+        )
 
     @classmethod
     def execute(cls, value: Any):
@@ -314,7 +390,16 @@ class _TrigonometryNode(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=f"{MATH_CATEGORY}/trigonometry", inputs=[io.MatchType.Input("angle", template=_math_template()), io.Combo.Input("unit", options=["Radians", "Degrees"], default="Radians")], outputs=[io.Float.Output(display_name="result")])
+        return io.Schema(
+            node_id=cls.node_id,
+            display_name=cls.display_name,
+            category=f"{MATH_CATEGORY}/trigonometry",
+            inputs=[
+                io.MatchType.Input("angle", template=_math_template(), tooltip="Angle value to calculate from."),
+                io.Combo.Input("unit", options=["Radians", "Degrees"], default="Radians", tooltip="Whether the angle is measured in Radians or Degrees."),
+            ],
+            outputs=[io.Float.Output(display_name="result", tooltip="Calculated wave value for that angle.")],
+        )
 
     @classmethod
     def execute(cls, angle: Any, unit: str):
@@ -356,7 +441,7 @@ class _MinMaxNode(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=MATH_CATEGORY, inputs=[_math_autogrow("values", "value")], outputs=[io.MatchType.Output(template=template)])
+        return io.Schema(node_id=cls.node_id, display_name=cls.display_name, category=MATH_CATEGORY, inputs=[_math_autogrow("values", "value")], outputs=[io.MatchType.Output(template=template, tooltip="Smallest or largest number from the connected values.")])
 
     @classmethod
     def execute(cls, values: io.Autogrow.Type):
@@ -417,7 +502,18 @@ class UC_MathClamp(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id="UC_MathClamp", display_name="Clamp", category=MATH_CATEGORY, inputs=[io.MatchType.Input("value", template=template), io.MatchType.Input("min_value", template=template), io.MatchType.Input("max_value", template=template)], outputs=[io.MatchType.Output(template=template)])
+        return io.Schema(
+            node_id="UC_MathClamp",
+            display_name="Clamp",
+            category=MATH_CATEGORY,
+            description="Keeps a number inside a minimum and maximum range.",
+            inputs=[
+                io.MatchType.Input("value", template=template, tooltip="Number to limit."),
+                io.MatchType.Input("min_value", template=template, tooltip="Lowest allowed number."),
+                io.MatchType.Input("max_value", template=template, tooltip="Highest allowed number."),
+            ],
+            outputs=[io.MatchType.Output(template=template, tooltip="The number limited to the chosen range.")],
+        )
 
     @classmethod
     def execute(cls, value: Any, min_value: Any, max_value: Any):
@@ -428,7 +524,17 @@ class UC_MathNumberConvert(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="UC_MathNumberConvert", display_name="Number Convert", category=MATH_CATEGORY, inputs=[io.MatchType.Input("number_value", template=_math_template())], outputs=[io.Int.Output("result_int", display_name="result_int"), io.Float.Output("result_float", display_name="result_float")])
+        return io.Schema(
+            node_id="UC_MathNumberConvert",
+            display_name="Number Convert",
+            category=MATH_CATEGORY,
+            description="Outputs a number as both a whole number and a decimal number.",
+            inputs=[io.MatchType.Input("number_value", template=_math_template(), tooltip="Number to convert.")],
+            outputs=[
+                io.Int.Output("result_int", display_name="result_int", tooltip="Whole-number version."),
+                io.Float.Output("result_float", display_name="result_float", tooltip="Decimal-number version."),
+            ],
+        )
 
     @classmethod
     def execute(cls, number_value: Any):
@@ -440,7 +546,17 @@ class UC_StringToNumber(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         template = _math_template()
-        return io.Schema(node_id="UC_StringToNumber", display_name="String To Number", category=MATH_CATEGORY, inputs=[io.String.Input("string", multiline=False), io.MatchType.Input("default_value", template=template, optional=True)], outputs=[io.MatchType.Output(template=template, display_name="result")])
+        return io.Schema(
+            node_id="UC_StringToNumber",
+            display_name="String To Number",
+            category=MATH_CATEGORY,
+            description="Turns text containing a number into a real number value.",
+            inputs=[
+                io.String.Input("string", multiline=False, tooltip="Text to read as a number."),
+                io.MatchType.Input("default_value", template=template, optional=True, tooltip="Optional fallback number used if the text is not a valid number."),
+            ],
+            outputs=[io.MatchType.Output(template=template, display_name="result", tooltip="The parsed number (or default value).")],
+        )
 
     @classmethod
     def execute(cls, string: str, default_value: Any = 0):
@@ -454,7 +570,14 @@ class UC_NumberToString(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="UC_NumberToString", display_name="Number To String", category=MATH_CATEGORY, inputs=[io.MatchType.Input("number", template=_math_template())], outputs=[io.String.Output(display_name="result")])
+        return io.Schema(
+            node_id="UC_NumberToString",
+            display_name="Number To String",
+            category=MATH_CATEGORY,
+            description="Turns a number into text.",
+            inputs=[io.MatchType.Input("number", template=_math_template(), tooltip="Number to turn into text.")],
+            outputs=[io.String.Output(display_name="result", tooltip="The number formatted as text.")],
+        )
 
     @classmethod
     def execute(cls, number: Any):
@@ -478,8 +601,13 @@ class UC_MathCompare(io.ComfyNode):
             node_id="UC_MathCompare",
             display_name="Compare",
             category=MATH_CATEGORY,
-            inputs=[io.MatchType.Input("value_a", template=template), io.MatchType.Input("value_b", template=template), io.Combo.Input("comparison", options=list(cls.OPERATIONS), default="Equal")],
-            outputs=[io.Boolean.Output(display_name="result")],
+            description="Compares two values and outputs true or false.",
+            inputs=[
+                io.MatchType.Input("value_a", template=template, tooltip="First value."),
+                io.MatchType.Input("value_b", template=template, tooltip="Second value."),
+                io.Combo.Input("comparison", options=list(cls.OPERATIONS), default="Equal", tooltip="How to compare the two values."),
+            ],
+            outputs=[io.Boolean.Output(display_name="result", tooltip="True if the comparison matches, otherwise false.")],
         )
 
     @classmethod
@@ -493,7 +621,18 @@ class UC_MathOperation(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="UC_MathOperation", display_name="Math Operation (Example)", category=MATH_CATEGORY, inputs=[io.AnyType.Input("value_a"), io.AnyType.Input("value_b"), io.Combo.Input("operation", options=list(cls.OPERATIONS), default="Add")], outputs=[io.AnyType.Output(display_name="result")])
+        return io.Schema(
+            node_id="UC_MathOperation",
+            display_name="Math Operation (Example)",
+            category=MATH_CATEGORY,
+            description="Applies a simple math operation to two values.",
+            inputs=[
+                io.AnyType.Input("value_a", tooltip="First value."),
+                io.AnyType.Input("value_b", tooltip="Second value."),
+                io.Combo.Input("operation", options=list(cls.OPERATIONS), default="Add", tooltip="Math operation to run on the two values."),
+            ],
+            outputs=[io.AnyType.Output(display_name="result", tooltip="Result of the math operation.")],
+        )
 
     @classmethod
     def execute(cls, value_a: Any, value_b: Any, operation: str):
@@ -505,7 +644,20 @@ class UC_MathAspectRatio(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        return io.Schema(node_id="UC_MathAspectRatio", display_name="Aspect Ratio", category=MATH_CATEGORY, inputs=[io.Int.Input("width", default=1920, min=1), io.Int.Input("height", default=1080, min=1)], outputs=[io.Int.Output("ratio_width", display_name="ratio_width"), io.Int.Output("ratio_height", display_name="ratio_height")])
+        return io.Schema(
+            node_id="UC_MathAspectRatio",
+            display_name="Aspect Ratio",
+            category=MATH_CATEGORY,
+            description="Reduces a pixel width and height to its simplest aspect ratio.",
+            inputs=[
+                io.Int.Input("width", default=1920, min=1, tooltip="Width in pixels."),
+                io.Int.Input("height", default=1080, min=1, tooltip="Height in pixels."),
+            ],
+            outputs=[
+                io.Int.Output("ratio_width", display_name="ratio_width", tooltip="Simplified width part of the aspect ratio (for example, 16 for 1920×1080)."),
+                io.Int.Output("ratio_height", display_name="ratio_height", tooltip="Simplified height part of the aspect ratio (for example, 9 for 1920×1080)."),
+            ],
+        )
 
     @classmethod
     def execute(cls, width: int, height: int):

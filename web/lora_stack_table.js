@@ -341,7 +341,7 @@ class LoraStackTableController {
       userSelect: "none",
     }, {
       textContent: formatStrength(row.strength),
-      title: `Strength (${STRENGTH_MIN} to ${STRENGTH_MAX}, step 0.01). 0 = off, negative inverts. Click to edit.`,
+      title: `How strongly this LoRA affects the image (${STRENGTH_MIN} to ${STRENGTH_MAX}). 0 turns it off; negative numbers push away from its style. Click to edit.`,
       "aria-label": `Strength for row ${index + 1}`,
     });
     strengthCell.addEventListener("click", (event) => {

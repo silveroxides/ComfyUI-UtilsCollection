@@ -113,7 +113,7 @@ class UC_AttentionBiasTextEncode(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="UC_AttentionBiasTextEncode", category="advanced/conditioning", display_name="Attention Bias Encode", inputs=[io.Clip.Input("clip"), io.String.Input("text", multiline=True, dynamic_prompts=True)], outputs=[io.Conditioning.Output(display_name="conditioning")], is_experimental=True)
+        return io.Schema(node_id="UC_AttentionBiasTextEncode", category="advanced/conditioning", display_name="Attention Bias Encode", inputs=[io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."), io.String.Input("text", multiline=True, dynamic_prompts=True, tooltip="Prompt text to encode with attention bias weighting.")], outputs=[io.Conditioning.Output(display_name="conditioning", tooltip="Encoded prompt guidance ready for sampling.")], is_experimental=True)
 
     @classmethod
     def execute(cls, clip, text) -> io.NodeOutput:
@@ -219,23 +219,23 @@ class UC_TextConsensusBlendConfig(io.ComfyNode):
                     "blend_preset",
                     options=["off", "custom", "baseline", "power_blend", "high_clarity", "smooth", "varied_merge", "diverse_concept", "high_diversity_concept", "dsc_baseline", "dsc_high_clarity", "dsc_smooth", "dsc_varied_merge", "dsc_diverse_concept", "dsc_high_diversity_concept"],
                     default="baseline",
-                    tooltip="Preset configuration for Text Consensus-Weighted Blending. Set to 'off' to bypass CWB, or 'custom' to use the manual parameters below.",
+                    tooltip="Ready-made blend mode for combining multiple prompts. Set to 'off' to skip blending, or 'custom' to use the manual settings below.",
                 ),
-                io.Combo.Input("blend_method", options=["linear", "consensus"], default="consensus", tooltip="Active only in 'custom' preset. 'consensus' aligns prompts and filters noise; 'linear' averages them."),
-                io.Combo.Input("consensus_type", options=["mean", "median"], default="median", tooltip="Active only in 'custom' preset. 'median' rejects up to 50% outlying noise; 'mean' is smooth averaging."),
-                io.Combo.Input("alignment_method", options=["index", "similarity"], default="similarity", tooltip="Active only in 'custom' preset. 'similarity' aligns shifted prompt concepts; 'index' aligns them sequentially."),
-                io.Float.Input("alignment_threshold", default=0.4, min=0.0, max=1.0, step=0.01, tooltip="Active only in similarity alignment. Minimum similarity to match words."),
-                io.Float.Input("similarity_threshold", default=0.0, min=-1.0, max=1.0, step=0.01, tooltip="Prunes passing words if similarity to consensus falls below this."),
-                io.Float.Input("power_alpha", default=2.0, min=0.0, max=10.0, step=0.1, tooltip="Soft-masking exponent. Higher values penalize outliers (e.g. 2.0)."),
-                io.Float.Input("diversity_beta", default=0.0, min=0.0, max=10.0, step=0.1, tooltip="Diversity exponent. Dampens hyper-frequent details to boost variety (e.g. 1.5)."),
-                io.Boolean.Input("rescale_norm", default=True, tooltip="Norm Rescaling. Keeps activation energy high to prevent washed-out colors."),
-                io.Float.Input("global_scale", default=1.0, min=0.0, max=10.0, step=0.01, tooltip="Global scale multiplier applied to the blended outputs."),
-                io.Boolean.Input("dynamic_similarity_contrast", default=False, tooltip="Stretches similarities to soft [0.7, 1.0] band to boost contrast."),
-                io.Boolean.Input("soft_comfort_bandpass", default=False, tooltip="Softens the diversity bandpass ceiling to prevent clipping."),
-                io.Float.Input("position_weight", default=0.0, min=0.0, max=1.0, step=0.01, tooltip="Bias similarity alignment toward nearby normalized token positions. Zero preserves current behavior."),
-                io.Boolean.Input("preserve_common_prefix", default=False, tooltip="Keep the longest numerically identical conditioning prefix exactly from the first input."),
+                io.Combo.Input("blend_method", options=["linear", "consensus"], default="consensus", tooltip="Used only when preset is 'custom'. 'consensus' lines up matching words and reduces noisy differences; 'linear' blends them straight together."),
+                io.Combo.Input("consensus_type", options=["mean", "median"], default="median", tooltip="Used only when preset is 'custom'. 'median' ignores oddball differences across prompts; 'mean' takes a smooth average."),
+                io.Combo.Input("alignment_method", options=["index", "similarity"], default="similarity", tooltip="Used only when preset is 'custom'. 'similarity' matches related words even in different order; 'index' matches words strictly by position."),
+                io.Float.Input("alignment_threshold", default=0.4, min=0.0, max=1.0, step=0.01, tooltip="Used with 'similarity' alignment. How close two words must be in meaning to be paired together (higher = stricter matching)."),
+                io.Float.Input("similarity_threshold", default=0.0, min=-1.0, max=1.0, step=0.01, tooltip="Drops words that disagree too much with the shared group meaning (higher = stricter filtering)."),
+                io.Float.Input("power_alpha", default=2.0, min=0.0, max=10.0, step=0.1, tooltip="How strongly oddball words are pushed down. Higher values ignore disagreeing words more sharply (default 2.0)."),
+                io.Float.Input("diversity_beta", default=0.0, min=0.0, max=10.0, step=0.1, tooltip="Turns down repeated common details so unique details stand out more. 0 turns it off."),
+                io.Boolean.Input("rescale_norm", default=True, tooltip="When on, keeps the blended prompt strength balanced so images do not look faded or washed out."),
+                io.Float.Input("global_scale", default=1.0, min=0.0, max=10.0, step=0.01, tooltip="Overall strength of the blended prompt. 1.0 keeps normal strength; lower weakens it; higher strengthens it."),
+                io.Boolean.Input("dynamic_similarity_contrast", default=False, tooltip="When on, widens small agreement differences so matching and non-matching words separate more clearly."),
+                io.Boolean.Input("soft_comfort_bandpass", default=False, tooltip="When on, softens the variety filter limit to avoid harsh jumps in prompt strength."),
+                io.Float.Input("position_weight", default=0.0, min=0.0, max=1.0, step=0.01, tooltip="Prefers matching words that sit near the same spot in each prompt. 0 matches purely by meaning."),
+                io.Boolean.Input("preserve_common_prefix", default=False, tooltip="When on, keeps the identical opening section of the first prompt completely unchanged."),
             ],
-            outputs=[TextBlendConfig.Output("text_blend_config", display_name="blend_config")],
+            outputs=[TextBlendConfig.Output("text_blend_config", display_name="blend_config", tooltip="Prompt blending settings to connect to a Consensus or H3 Video Configurator node.")],
         )
 
     @classmethod
@@ -293,25 +293,25 @@ class UC_VisualFusionConfig(io.ComfyNode):
                     "visual_fusion_method",
                     options=["off", "linear", "spatial-checkerboard", "spatial-block-interleave", "spatial-dither-random"],
                     default="spatial-checkerboard",
-                    tooltip="Method to combine isolated visual-token vectors. Spatial methods select source vectors according to a reproducible token-grid pattern; generation quality is model and prompt dependent.",
+                    tooltip="How to mix multiple images together inside the vision encoder. Spatial methods weave pieces from each image in a repeatable grid pattern.",
                 ),
-                io.Int.Input("visual_block_size", default=2, min=1, max=8, step=1, tooltip="Active for spatial-block-interleave. Size of the spatial token patches to group and switch together."),
+                io.Int.Input("visual_block_size", default=2, min=1, max=8, step=1, tooltip="Used by spatial-block-interleave. Sets how large each woven square patch is (higher = bigger chunks from each image)."),
                 io.Float.Input("dither_ratio", default=0.5, min=0.0, max=1.0, step=0.01, tooltip="Active for spatial-dither-random. Probability of selecting the first image. Remaining images are selected with a checkerboard pattern."),
-                io.Boolean.Input("save_blended_embeds", default=False, tooltip="Enable to save the blended or source visual tokens as a standalone .safetensors embedding. When VLM pruning is active on Advanced MiniMax H3 Image to Video, skipped plain areas are also omitted from the saved embedding."),
-                io.String.Input("save_path", default="blended_visual_embeds.safetensors", tooltip="Target filename/path under models/embeddings to save the .safetensors file."),
-                io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, control_after_generate=True, tooltip="Seed for the spatial-dither-random pattern."),
-                io.Combo.Input("visual_encoder_path", options=["grid-deepstack", "legacy-flat"], default="grid-deepstack", tooltip="Qwen3-VL encoder route used by visual fusion. grid-deepstack uses current Core grid MRoPE and DeepStack injection; legacy-flat reproduces the pre-d0008a89 flat 1D route."),
+                io.Boolean.Input("save_blended_embeds", default=False, tooltip="When on, saves the combined visual data to a .safetensors file so you can reuse it later. Skipped plain areas are left out when pruning is on."),
+                io.String.Input("save_path", default="blended_visual_embeds.safetensors", tooltip="File name (or subfolder/name) inside models/embeddings where the saved file will be written."),
+                io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, control_after_generate=True, tooltip="Random number seed that controls the dither mixing pattern."),
+                io.Combo.Input("visual_encoder_path", options=["grid-deepstack", "legacy-flat"], default="grid-deepstack", tooltip="Which vision encoding style to use. grid-deepstack (default) uses the newer standard layout; legacy-flat keeps the older flat layout for reproducing past workflows."),
                 io.Combo.Input(
                     "dither_secondary_pattern",
                     options=["checkerboard", "block-interleave", "dither-random-reverse", "dither-random-forward"],
                     default="checkerboard",
-                    tooltip="How images 2+ participate in spatial-dither-random. Reverse starts with the last pair and works toward image 1; forward starts with images 1 and 2 and accumulates later images.",
+                    tooltip="Order used to mix images 2 and up in spatial-dither-random. reverse blends from the last image back to image 1; forward starts with images 1 and 2 and adds the rest.",
                 ),
-                io.Boolean.Input("dither_mask_cleanup", default=False, tooltip="Swap paired one-token image-1 islands and holes with a deterministic 3x3 pass while preserving every source's token count."),
-                io.Float.Input("spatial_perturbation", default=0.0, min=0.0, max=1.0, step=0.01, tooltip="Seeded spatial variation for hard fusion methods. Exchanges cells between sources without changing any source's token count; higher values may reduce spatial coherence."),
+                io.Boolean.Input("dither_mask_cleanup", default=False, tooltip="When on, smooths out tiny single-dot specks in the mixing pattern without changing how much of each image is kept."),
+                io.Float.Input("spatial_perturbation", default=0.0, min=0.0, max=1.0, step=0.01, tooltip="Adds random spot swaps between images without changing each image's share. Higher values scatter pieces more loosely."),
                 io.Boolean.Input("combine_video_embeds", default=True, tooltip="Save all MiniMax H3 video visual blocks as one ordered embedding. Disable to save one embedding per two-frame video block."),
             ],
-            outputs=[VisualFusionConfig.Output("visual_fusion_config", display_name="fusion_config")],
+            outputs=[VisualFusionConfig.Output("visual_fusion_config", display_name="fusion_config", tooltip="Image-blending settings to connect to a fusion-capable encoder node.")],
         )
 
     @classmethod
@@ -353,14 +353,14 @@ class UC_VisualFusionImages(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        fusion_template = io.Autogrow.TemplateNames(io.Image.Input("fusion_image", tooltip="Ordered Qwen-only visual source for visual component fusion."), names=[f"fusion_image_{index}" for index in range(1, 33)], min=0)
+        fusion_template = io.Autogrow.TemplateNames(io.Image.Input("fusion_image", tooltip="Extra image fed into the vision model for blending with other images."), names=[f"fusion_image_{index}" for index in range(1, 33)], min=0)
         return io.Schema(
             node_id="UC_VisualFusionImages",
             display_name="Visual Fusion Images",
             category="advanced/conditioning",
-            description="Collects ordered visual fusion images for Advanced MiniMax H3 and visual conditioning encoders.",
-            inputs=[io.Autogrow.Input("fusion_images", template=fusion_template, optional=True, tooltip="Connect images to combine via visual component fusion. Images pair by index or broadcast per node fusion rules.")],
-            outputs=[VisualFusionImages.Output("fusion_images", display_name="fusion_images")],
+            description="Groups multiple images in order so they can be blended together in supported encoder nodes.",
+            inputs=[io.Autogrow.Input("fusion_images", template=fusion_template, optional=True, tooltip="Connect images to blend together in socket order.")],
+            outputs=[VisualFusionImages.Output("fusion_images", display_name="fusion_images", tooltip="Grouped images ready to connect to a fusion_images input.")],
         )
 
     @classmethod
@@ -372,14 +372,14 @@ class UC_MiniMaxH3ReferenceMedia(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        video_template = io.Autogrow.TemplateNames(io.Image.Input("reference_video", tooltip="Reference video frame batch [F, H, W, C] (24 fps native; sampled at configured video_fps for Qwen VLM conditioning and encoded into reference video latents)."), names=[f"reference_video_{index}" for index in range(1, 33)], min=0)
+        video_template = io.Autogrow.TemplateNames(io.Image.Input("reference_video", tooltip="Reference video frames at 24 fps to guide motion, look, or layout in MiniMax H3."), names=[f"reference_video_{index}" for index in range(1, 33)], min=0)
         video_audio_template = io.Autogrow.TemplateNames(
-            io.Audio.Input("reference_video_audio", tooltip="Audio track paired with reference video by matching index number (e.g. reference_video_audio_1 pairs with reference_video_1). Video soundtracks are numbered first in prompt <Audio N> tags (<Audio 1>, etc.)."),
+            io.Audio.Input("reference_video_audio", tooltip="Audio track paired with reference video by matching slot number (e.g. reference_video_audio_1 pairs with reference_video_1). Video soundtracks are numbered first in prompt <Audio N> tags (<Audio 1>, etc.)."),
             names=[f"reference_video_audio_{index}" for index in range(1, 33)],
             min=0,
         )
         audio_template = io.Autogrow.TemplateNames(
-            io.Audio.Input("reference_audio", tooltip="Standalone reference audio track for acoustic conditioning. Numbered in prompt <Audio N> tags after all video audio soundtracks (e.g. if reference_video_audio_1 is connected, reference_audio_1 becomes <Audio 2>)."),
+            io.Audio.Input("reference_audio", tooltip="Standalone reference audio clip. Numbered in <Audio N> tags after all video soundtracks (so if video audio 1 is connected, this becomes <Audio 2>)."),
             names=[f"reference_audio_{index}" for index in range(1, 33)],
             min=0,
         )
@@ -387,13 +387,13 @@ class UC_MiniMaxH3ReferenceMedia(io.ComfyNode):
             node_id="UC_MiniMaxH3ReferenceMedia",
             display_name="MiniMax H3 Reference Media",
             category="advanced/conditioning",
-            description="Collects multiple reference videos, paired reference video audio tracks (paired by matching index, e.g. reference_video_1 with reference_video_audio_1), and standalone reference audio tracks into a media container for MiniMax H3.",
+            description="Bundles multiple reference videos, their matching soundtracks, and standalone audio clips into one connection for MiniMax H3.",
             inputs=[
-                io.Autogrow.Input("reference_videos", template=video_template, optional=True, tooltip="Connect reference video frame batches. Each video is sampled for Qwen VLM presentation and VAE-encoded into reference video latents."),
-                io.Autogrow.Input("reference_video_audios", template=video_audio_template, optional=True, tooltip="Connect audio tracks paired with reference videos (pairs with reference_video_N by index). Video soundtracks are numbered first in prompt <Audio N> tags (<Audio 1>, etc.)."),
-                io.Autogrow.Input("reference_audios", template=audio_template, optional=True, tooltip="Connect standalone reference audio tracks for acoustic conditioning. Numbered in prompt <Audio N> tags after all video audio soundtracks (e.g. if reference_video_audio_1 is connected, reference_audio_1 becomes <Audio 2>)."),
+                io.Autogrow.Input("reference_videos", template=video_template, optional=True, tooltip="Connect reference videos (at 24 fps) to guide motion and visuals in MiniMax H3."),
+                io.Autogrow.Input("reference_video_audios", template=video_audio_template, optional=True, tooltip="Connect soundtracks that belong to each reference video (matched by slot number). Numbered first in <Audio N> tags."),
+                io.Autogrow.Input("reference_audios", template=audio_template, optional=True, tooltip="Connect standalone audio clips (voices, music, or effects). Numbered in <Audio N> tags after all video soundtracks."),
             ],
-            outputs=[MiniMaxH3ReferenceMedia.Output("reference_media", display_name="reference_media", tooltip="Bundled media container. Connect to reference_media input on 'Advanced MiniMax H3 Reference Media to Video'.")],
+            outputs=[MiniMaxH3ReferenceMedia.Output("reference_media", display_name="reference_media", tooltip="Combined videos and audio clips ready for Advanced MiniMax H3 Reference Media to Video.")],
         )
 
     @classmethod
@@ -430,9 +430,9 @@ class UC_AdvancedConsensusConfiguration(UC_TextConsensusBlendConfig):
         schema.node_id = "UC_AdvancedConsensusConfiguration"
         schema.is_experimental = True
         schema.display_name = "Advanced Consensus Configuration"
-        schema.inputs.append(io.Int.Input("resolution_samples", default=1, min=1, max=15, step=2, tooltip="Exact odd adjacent-resolution sample count used only when consensus is enabled. A value of 1 remains one resolution sample."))
+        schema.inputs.append(io.Int.Input("resolution_samples", default=1, min=1, max=15, step=2, tooltip="How many nearby image sizes to test and blend together (must be odd). 1 uses a single size with no multi-size blending."))
         schema.inputs.append(io.Int.Input("sample_offset", default=32, min=32, max=512, step=32, tooltip="Equivalent-square resolution distance between adjacent samples. Larger values create more distinct visual grids at greater scale separation."))
-        schema.outputs = [AdvancedConsensusConfig.Output("advanced_consensus_config", display_name="advanced_consensus_config")]
+        schema.outputs = [AdvancedConsensusConfig.Output("advanced_consensus_config", display_name="advanced_consensus_config", tooltip="Multi-size consensus blending settings to connect to Visual Consensus Configuration.")]
         return schema
 
     @classmethod
@@ -452,10 +452,10 @@ class UC_VisualConsensusConfiguration(io.ComfyNode):
             display_name="Visual Consensus Configuration",
             category="advanced/conditioning",
             inputs=[
-                VisualFusionConfig.Input("visual_fusion_config", display_name="visual_fusion_configuration", tooltip="Complete visual-stage configuration from Visual Component Fusion Configurator. Its method is authoritative; off disables spatial fusion."),
-                AdvancedConsensusConfig.Input("consensus_config", display_name="consensus_configuration", tooltip="Complete consensus configuration from Advanced Consensus Configuration. Its preset is authoritative; off disables cross-resolution consensus."),
+                VisualFusionConfig.Input("visual_fusion_config", display_name="visual_fusion_configuration", tooltip="Image-blending settings from Visual Component Fusion Configurator. Set its method to off to turn image blending off."),
+                AdvancedConsensusConfig.Input("consensus_config", display_name="consensus_configuration", tooltip="Multi-size blending settings from Advanced Consensus Configuration. Set its preset to off to turn it off."),
             ],
-            outputs=[VisualConsensusConfig.Output("visual_consensus_config", display_name="visual_consensus_config")],
+            outputs=[VisualConsensusConfig.Output("visual_consensus_config", display_name="visual_consensus_config", tooltip="Combined image-blending and consensus settings ready for Advanced Visual Consensus Encoder.")],
         )
 
     @classmethod
@@ -469,16 +469,16 @@ class UC_ConditioningConsensusBlend(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        autogrow_template = io.Autogrow.TemplatePrefix(io.Conditioning.Input("conditioning", optional=True), prefix="conditioning_")
+        autogrow_template = io.Autogrow.TemplatePrefix(io.Conditioning.Input("conditioning", optional=True, tooltip="Prompt guidance to include in the blend."), prefix="conditioning_")
         return io.Schema(
             node_id="UC_ConditioningConsensusBlend",
             display_name="Conditioning Consensus",
             category="advanced/conditioning",
             inputs=[
-                TextBlendConfig.Input("text_blend_config", display_name="blend_config", optional=True, tooltip="Optional configuration from UC_TextConsensusBlendConfig. Defaults to baseline CWB if disconnected."),
-                io.Autogrow.Input("conditioning_inputs", template=autogrow_template, tooltip="Conditionings are blended in ascending socket order; disconnected sockets are ignored."),
+                TextBlendConfig.Input("text_blend_config", display_name="blend_config", optional=True, tooltip="Optional blending settings from Text Consensus Blend Configurator. Leave unconnected to use balanced default blending."),
+                io.Autogrow.Input("conditioning_inputs", template=autogrow_template, tooltip="Connect two or more prompts to blend in socket order. Empty sockets are skipped."),
             ],
-            outputs=[io.Conditioning.Output("conditioning")],
+            outputs=[io.Conditioning.Output("conditioning", tooltip="Combined prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -556,8 +556,8 @@ class UC_ScaledBiasTextEncodeFlux2SystemPrompt(io.ComfyNode):
             node_id="UC_ScaledBiasTextEncodeFlux2SystemPrompt",
             category="advanced/conditioning",
             display_name="Text Encode with Flux2 dev System Prompt (Scaled Bias)",
-            inputs=[io.Clip.Input("clip"), io.String.Input("prompt", multiline=True, dynamic_prompts=True), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True)],
-            outputs=[io.Conditioning.Output()],
+            inputs=[io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."), io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, tooltip="Optional background instruction guiding how the text encoder reads the prompt.")],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
             is_experimental=True,
         )
 
@@ -583,12 +583,12 @@ class UC_ScaledBiasTextEncodeKleinSystemPrompt(io.ComfyNode):
             category="advanced/conditioning",
             display_name="Text Encode with Flux2 Klein System Prompt (Scaled Bias)",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
                 io.String.Input("thinking_content", multiline=True, dynamic_prompts=True, default="", tooltip="Custom thinking content to inject. Leave empty for default."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -612,21 +612,21 @@ class UC_ScaledBiasTextEncodeLtxv2SystemPrompt(io.ComfyNode):
             category="advanced/conditioning",
             display_name="Text Encode with LTXV 2 System Prompt (Scaled Bias)",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
                 io.Combo.Input(
                     "ref_latent_mode",
                     options=["off", "single", "multi", "parallel-single", "parallel-multi"],
                     default="off",
-                    tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override. MiniMax H3 requires off and uses Core's dedicated H3 reference conditioning instead.",
+                    tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt. MiniMax H3 must stay on 'off'.",
                 ),
-                io.Vae.Input("vae", optional=True),
-                io.Image.Input("image", optional=True),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Image.Input("image", optional=True, tooltip="Optional reference image."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -661,8 +661,8 @@ class UC_ScaledBiasTextEncodeZITSystemPrompt(io.ComfyNode):
             node_id="UC_ScaledBiasTextEncodeZITSystemPrompt",
             category="advanced/conditioning",
             display_name="Text Encode with Z-Image System Prompt (Scaled Bias)",
-            inputs=[io.Clip.Input("clip"), io.String.Input("prompt", multiline=True, dynamic_prompts=True), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True)],
-            outputs=[io.Conditioning.Output()],
+            inputs=[io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."), io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, tooltip="Optional background instruction guiding how the text encoder reads the prompt.")],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -686,8 +686,8 @@ class UC_ScaledBiasTextEncodeZImageThinkPrompt(io.ComfyNode):
             node_id="UC_ScaledBiasTextEncodeZImageThinkPrompt",
             category="advanced/conditioning",
             display_name="Text Encode with Z-Image Thinking Prompt (Scaled Bias)",
-            inputs=[io.Clip.Input("clip"), io.String.Input("prompt", multiline=True, dynamic_prompts=True), io.String.Input("thinking", multiline=True, dynamic_prompts=True)],
-            outputs=[io.Conditioning.Output()],
+            inputs=[io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."), io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."), io.String.Input("thinking", multiline=True, dynamic_prompts=True, tooltip="Optional custom thinking text placed before the prompt.")],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -712,13 +712,13 @@ class UC_ScaledBiasTextEncodeSystemPrompt(io.ComfyNode):
             category="advanced/conditioning",
             display_name="Text Encode System Prompt (Scaled Bias)",
             inputs=[
-                io.Clip.Input("clip"),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
                 io.Combo.Input("model_type", options=["flux2dev", "klein", "z-image"], default="flux2dev", tooltip="Select the model type to use the correct template format."),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
                 io.String.Input("thinking_content", multiline=True, dynamic_prompts=True, default="", tooltip="(Klein only) Custom thinking content to inject. Leave empty for default."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -750,8 +750,8 @@ class UC_TextEncodeFlux2SystemPrompt(io.ComfyNode):
             node_id="UC_TextEncodeFlux2SystemPrompt",
             category="advanced/conditioning",
             display_name="Text Encode with Flux2 dev System Prompt",
-            inputs=[io.Clip.Input("clip"), io.String.Input("prompt", multiline=True, dynamic_prompts=True), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True)],
-            outputs=[io.Conditioning.Output()],
+            inputs=[io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."), io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, tooltip="Optional background instruction guiding how the text encoder reads the prompt.")],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -777,12 +777,12 @@ class UC_TextEncodeKleinSystemPrompt(io.ComfyNode):
             category="advanced/conditioning",
             display_name="Text Encode with Flux2 Klein System Prompt",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
                 io.String.Input("thinking_content", multiline=True, dynamic_prompts=True, default="", tooltip="Custom thinking content to inject. Leave empty for default."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -806,8 +806,8 @@ class UC_TextEncodeKrea2SystemPrompt(io.ComfyNode):
             node_id="UC_TextEncodeKrea2SystemPrompt",
             category="advanced/conditioning",
             display_name="Text Encode with Krea2 System Prompt",
-            inputs=[io.Clip.Input("clip"), io.String.Input("prompt", multiline=True, dynamic_prompts=True), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="")],
-            outputs=[io.Conditioning.Output()],
+            inputs=[io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."), io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt.")],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -832,24 +832,24 @@ class TextEncodeSystemEditPlus(io.ComfyNode):
             display_name="TextEncodeSystemEditPlus",
             category="model/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
                 io.Combo.Input(
                     "vlm_resolution",
                     options=["Fast (384)", "Balanced (512)", "Detailed (768)", "Large (1024)", "X-Large (1280)", "XX-Large (1536)", "Original"],
                     default="Fast (384)",
-                    tooltip="Resolution of the image passed to the VLM (semantic path). 'Fast' = 384x384, 'Balanced' = 512x512, 'Detailed' = 768x768, 'Large' = 1024x1024, 'X-Large' = 1280x1280, 'Original' uses native resolution.",
+                    tooltip="Size the vision model uses to read reference images. Higher sizes keep more detail but use more memory; 'Original' keeps the image's own size.",
                 ),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Image.Input("image1", optional=True),
-                io.Image.Input("image2", optional=True),
-                io.Image.Input("image3", optional=True),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Image.Input("image1", optional=True, tooltip="Optional reference image."),
+                io.Image.Input("image2", optional=True, tooltip="Optional reference image."),
+                io.Image.Input("image3", optional=True, tooltip="Optional reference image."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -910,22 +910,22 @@ class TextEncodeSystemEditPlusAdvanced(io.ComfyNode):
             display_name="TextEncodeSystemEditPlusAdvanced",
             category="model/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
                 io.Combo.Input(
                     "vlm_resolution",
                     options=["Fast (384)", "Balanced (512)", "Detailed (768)", "Large (1024)", "X-Large (1280)", "XX-Large (1536)", "Original"],
                     default="Fast (384)",
-                    tooltip="Resolution of the image passed to the VLM (semantic path). 'Fast' = 384x384, 'Balanced' = 512x512, 'Detailed' = 768x768, 'Large' = 1024x1024, 'X-Large' = 1280x1280, 'XX-Large' = 1536x1536, 'Original' uses native resolution.",
+                    tooltip="Size the vision model uses to read reference images. Higher sizes keep more detail but use more memory; 'Original' keeps the image's own size.",
                 ),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Images are flattened in ascending socket order; every image in a connected batch becomes the next sequential image input."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Connect reference images in order. If a socket holds a batch, each frame becomes the next image in sequence."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1036,29 +1036,27 @@ class TextEncodeKrea2SystemEditPlusAdvanced(io.ComfyNode):
             display_name="TextEncodeKrea2SystemEditPlusAdvanced",
             category="model/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
                 io.String.Input(
                     "prompt",
                     multiline=True,
                     dynamic_prompts=True,
-                    tooltip=("Main text prompt. Supports visual math blending: |formula| to blend image inputs at pixel-tensor level before encoding. "
-                             "Example: |((image_input_1 * 1.075) + (image_input_2 * 1.025)) / 1.5| to blend styles/concepts. "
-                             "Supported math operations: +, -, *, /, clamp, min, max, abs, on variables image_input_1 to image_input_16."),
+                    tooltip="Main text prompt. You can blend images inline with |formula| (for example, |((image_input_1 * 1.075) + (image_input_2 * 1.025)) / 1.5|). Supported operations: +, -, *, /, clamp, min, max, abs on image_input_1 through image_input_16.",
                 ),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
                 io.Combo.Input(
                     "vlm_resolution",
                     options=["Fast (384)", "Balanced (512)", "Detailed (768)", "Large (1024)", "X-Large (1280)", "XX-Large (1536)", "Original"],
                     default="Fast (384)",
-                    tooltip="Resolution of the image passed to the VLM (semantic path). 'Fast' = 384x384, 'Balanced' = 512x512, 'Detailed' = 768x768, 'Large' = 1024x1024, 'X-Large' = 1280x1280, 'XX-Large' = 1536x1536, 'Original' uses native resolution.",
+                    tooltip="Size the vision model uses to read reference images. Higher sizes keep more detail but use more memory; 'Original' keeps the image's own size.",
                 ),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Images are flattened in ascending socket order; every image in a connected batch becomes the next sequential image input."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Connect reference images in order. If a socket holds a batch, each frame becomes the next image in sequence."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1169,28 +1167,26 @@ class TextEncodeEditPlusAdvanced(io.ComfyNode):
             display_name="TextEncodeEditPlusAdvanced",
             category="model/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
                 io.String.Input(
                     "prompt",
                     multiline=True,
                     dynamic_prompts=True,
-                    tooltip=("Main text prompt. Supports visual math blending: |formula| to blend image inputs at pixel-tensor level before encoding. "
-                             "Example: |((image_input_1 * 1.075) + (image_input_2 * 1.025)) / 1.5| to blend styles/concepts. "
-                             "Supported math operations: +, -, *, /, clamp, min, max, abs, on variables image_input_1 to image_input_16."),
+                    tooltip="Main text prompt. You can blend images inline with |formula| (for example, |((image_input_1 * 1.075) + (image_input_2 * 1.025)) / 1.5|). Supported operations: +, -, *, /, clamp, min, max, abs on image_input_1 through image_input_16.",
                 ),
                 io.Combo.Input(
                     "vlm_resolution",
                     options=["Fast (384)", "Balanced (512)", "Detailed (768)", "Large (1024)", "X-Large (1280)", "XX-Large (1536)", "Original"],
                     default="Fast (384)",
-                    tooltip="Resolution of the image passed to the VLM (semantic path). 'Fast' = 384x384, 'Balanced' = 512x512, 'Detailed' = 768x768, 'Large' = 1024x1024, 'X-Large' = 1280x1280, 'XX-Large' = 1536x1536, 'Original' uses native resolution.",
+                    tooltip="Size the vision model uses to read reference images. Higher sizes keep more detail but use more memory; 'Original' keeps the image's own size.",
                 ),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Connect reference images in order. If a socket holds a batch, each frame becomes the next image in sequence."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1295,22 +1291,22 @@ class TextEncodeGemmaSystemEditPlusAdvanced(io.ComfyNode):
             display_name="TextEncodeGemmaSystemEditPlusAdvanced",
             category="model/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
                 io.Combo.Input(
                     "vlm_resolution",
                     options=["Fast (384)", "Balanced (512)", "Detailed (768)", "Large (1024)", "X-Large (1280)", "XX-Large (1536)", "Original"],
                     default="Fast (384)",
-                    tooltip="Resolution of the image passed to the VLM (semantic path). 'Fast' = 384x384, 'Balanced' = 512x512, 'Detailed' = 768x768, 'Large' = 1024x1024, 'X-Large' = 1280x1280, 'XX-Large' = 1536x1536, 'Original' uses native resolution.",
+                    tooltip="Size the vision model uses to read reference images. Higher sizes keep more detail but use more memory; 'Original' keeps the image's own size.",
                 ),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Images are flattened in ascending socket order; every image in a connected batch becomes the next sequential image input."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Connect reference images in order. If a socket holds a batch, each frame becomes the next image in sequence."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1418,16 +1414,16 @@ class UC_TextEncodeLtxv2SystemPrompt(io.ComfyNode):
             category="advanced/conditioning",
             display_name="Text Encode with LTXV 2 System Prompt",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Image.Input("image", optional=True),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Image.Input("image", optional=True, tooltip="Optional reference image."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1466,8 +1462,8 @@ class UC_TextEncodeZITSystemPrompt(io.ComfyNode):
             node_id="UC_TextEncodeZITSystemPrompt",
             category="advanced/conditioning",
             display_name="Text Encode with Z-Image System Prompt",
-            inputs=[io.Clip.Input("clip"), io.String.Input("prompt", multiline=True, dynamic_prompts=True), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True)],
-            outputs=[io.Conditioning.Output()],
+            inputs=[io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."), io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."), io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, tooltip="Optional background instruction guiding how the text encoder reads the prompt.")],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1492,8 +1488,8 @@ class UC_TextEncodeZImageThinkPrompt(io.ComfyNode):
             node_id="UC_TextEncodeZImageThinkPrompt",
             category="advanced/conditioning",
             display_name="Text Encode with Z-Image Thinking Prompt",
-            inputs=[io.Clip.Input("clip"), io.String.Input("prompt", multiline=True, dynamic_prompts=True), io.String.Input("thinking", multiline=True, dynamic_prompts=True)],
-            outputs=[io.Conditioning.Output()],
+            inputs=[io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."), io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."), io.String.Input("thinking", multiline=True, dynamic_prompts=True, tooltip="Optional custom thinking text placed before the prompt.")],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1555,13 +1551,13 @@ class UC_TextEncodeSystemPrompt(io.ComfyNode):
             display_name="System Prompt Encode",
             category="advanced/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
                 io.Combo.Input("model_type", options=["flux2dev", "klein", "krea2", "z-image", "z-image-thinking"], default="flux2dev", tooltip="Select the model type to use the correct template format."),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
                 io.String.Input("thinking_content", multiline=True, dynamic_prompts=True, default="", tooltip="Custom thinking content for Klein or the z-image-thinking profile. Leave empty for the model default."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1585,14 +1581,14 @@ class UC_WeightedTextEncodeSystemPrompt(io.ComfyNode):
             display_name="Weighted System Prompt Text Encode",
             category="advanced/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
-                io.Combo.Input("model_type", options=["flux2dev", "klein", "krea2", "z-image", "z-image-thinking"], default="flux2dev"),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
-                io.String.Input("thinking_content", multiline=True, dynamic_prompts=True, default=""),
-                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt."),
+                io.Combo.Input("model_type", options=["flux2dev", "klein", "krea2", "z-image", "z-image-thinking"], default="flux2dev", tooltip="Model format template to use."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
+                io.String.Input("thinking_content", multiline=True, dynamic_prompts=True, default="", tooltip="Optional custom thinking text. Leave empty for the model default."),
+                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the encoded prompt (1.0 is normal)."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -1615,27 +1611,27 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
             is_input_list=True,
             inputs=[
                 # --- Primary Inputs ---
-                io.Clip.Input("clip", tooltip="CLIP/T5 dual text encoder reference."),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main prompt. With fusion off, image_input_N places active image N inline. With fusion on, use image_input_fusion (image_input_1 is accepted as an alias)."),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="System prompt injected prior to user description."),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Equivalent-square VLM target from 256 to 4096. Values outside that range preserve original resolution."),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt and images."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main prompt. When fusion is off, write image_input_N to place image N directly in your text. When fusion is on, write image_input_fusion (or image_input_1) for the blended image."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction placed before your main prompt."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for the vision model to read images. Larger keeps more detail but uses more memory. Values outside 256-4096 keep the original size."),
                 # --- Modular Configurations ---
-                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional spatial visual fusion configuration from UC_VisualFusionConfig. Blends isolated visual blocks without coordinate blur."),
+                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional image-blending settings from Visual Component Fusion Configurator. Combines image pieces cleanly without smearing details."),
                 # --- Fallback Controls ---
-                io.String.Input("formula", default="", multiline=False, tooltip="Optional formula used only with fusion off when no numbered inline placeholders are present. Empty selects the first image pass."),
-                io.Combo.Input("padding_method", options=["zero-pad", "interpolate"], default="zero-pad", tooltip="Alignment method for images with different aspect ratios/resolutions. Active ONLY if visual_fusion_config is disconnected or set to 'off'."),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall multiplier applied to the final conditioning vector."),
+                io.String.Input("formula", default="", multiline=False, tooltip="Optional image blend rule used only when fusion is off and you did not place image tags in the prompt. Leave empty to use the first image."),
+                io.Combo.Input("padding_method", options=["zero-pad", "interpolate"], default="zero-pad", tooltip="How images of different shapes are matched in size. Used only when fusion_config is off or disconnected."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the encoded prompt (1.0 is normal; higher is stronger)."),
                 io.Float.Input("image_strength", default=1.0, min=0.0, max=100.0, step=0.05, advanced=True, tooltip="Scales attention allocated to visual tokens encoded for reference image(s) via context_attention_bias (e.g. MOSS-Image): 0 ignores them, 1 is unchanged, above 1 emphasizes them."),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
-                VisualFusionImages.Input("fusion_images", display_name="fusion_images", optional=True, tooltip="Optional Visual Fusion Images container (from UC_VisualFusionImages) for visual component fusion. When connected, visual component fusion operates on these images while image_inputs supplies the native reference images."),
-                io.Boolean.Input("semantic_anchor", default=False, tooltip="Prefixes each encoded visual slot with its numbered <Picture N>: semantic anchor."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Multimodal images. Maps active inputs sequentially to variables (a, b, c, ...)."),
-                io.Combo.Input("fusion_method", options=["conds_fusion", "token_fusion", "disabled", "off"], default=cls.DEFAULT_FUSION_METHOD, optional=True, tooltip="Fuse visual conditioning after encoding, or visual features and DeepStack before joint encoding. Off/no-image behavior remains unchanged."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
+                VisualFusionImages.Input("fusion_images", display_name="fusion_images", optional=True, tooltip="Optional extra images (from Visual Fusion Images) used only for blending while image_inputs stay as normal reference images."),
+                io.Boolean.Input("semantic_anchor", default=False, tooltip="When on, adds a numbered '<Picture N>:' label before each image so the model can tell them apart."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Reference images connected in order, named a, b, c, ... for use in formulas."),
+                io.Combo.Input("fusion_method", options=["conds_fusion", "token_fusion", "disabled", "off"], default=cls.DEFAULT_FUSION_METHOD, optional=True, tooltip="Choose when images are blended: conds_fusion blends after reading each image; token_fusion blends before reading them together (faster)."),
             ],
-            outputs=[io.Conditioning.Output(id="conditioning", display_name="conditioning", is_output_list=True), io.Latent.Output(id="latent", display_name="latent", is_output_list=True, tooltip="VAE reference latent encoded from input images (None if VAE or images disconnected).")],
+            outputs=[io.Conditioning.Output(id="conditioning", display_name="conditioning", is_output_list=True, tooltip="Encoded prompt and image guidance ready for sampling."), io.Latent.Output(id="latent", display_name="latent", is_output_list=True, tooltip="Encoded reference image latent (empty if no VAE or images are connected).")],
         )
 
     @classmethod
@@ -2053,22 +2049,22 @@ class TextEncodeEditScaledAdv(io.ComfyNode):
             category="advanced/conditioning",
             inputs=[
                 # --- Primary Inputs ---
-                io.Clip.Input("clip", tooltip="CLIP/T5 dual text encoder reference."),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main user text prompt. Supports classical weight syntax: (prompt:weight), e.g. (sunset:1.2)."),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Equivalent-square VLM target from 256 to 4096. Values outside that range preserve original resolution."),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt and images."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt. Supports emphasis weights like (sunset:1.2)."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for the vision model to read images. Larger keeps more detail but uses more memory. Values outside 256-4096 keep the original size."),
                 # --- Modular Configurations ---
-                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional spatial visual fusion configuration from UC_VisualFusionConfig. Blends isolated visual blocks without coordinate blur."),
+                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional image-blending settings from Visual Component Fusion Configurator. Combines image pieces cleanly without smearing details."),
                 # --- Fallback Controls ---
-                io.String.Input("formula", default="", multiline=False, tooltip="Optional conditioning formula used only when visual fusion is off. Empty selects the first image pass."),
-                io.Combo.Input("padding_method", options=["zero-pad", "interpolate"], default="zero-pad", tooltip="Alignment method for images with different aspect ratios/resolutions. Active ONLY if visual_fusion_config is disconnected or set to 'off'."),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall multiplier applied to the final conditioning vector."),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Multimodal images. Maps active inputs sequentially to variables (a, b, c, ...)."),
+                io.String.Input("formula", default="", multiline=False, tooltip="Optional blend rule used only when visual fusion is off. Leave empty to use the first image."),
+                io.Combo.Input("padding_method", options=["zero-pad", "interpolate"], default="zero-pad", tooltip="How images of different shapes are matched in size. Used only when fusion_config is off or disconnected."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the encoded prompt (1.0 is normal; higher is stronger)."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Reference images connected in order, named a, b, c, ... for use in formulas."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -2180,14 +2176,14 @@ class UC_Krea2InputEmbeds(io.ComfyNode):
             display_name="Krea 2 Input Embeddings",
             category="advanced/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, default="", tooltip="Input text prompt. Important: skips any template wrapping."),
-                io.String.Input("image_paths", multiline=True, default="", placeholder="C:/paths/to/image1.png\nC:/paths/to/image2.png", tooltip="Line-separated list of paths to image files. Must map 1-to-1 with file_names."),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Equivalent-square VLM target from 256 to 4096. Values outside that range preserve original resolution."),
-                io.String.Input("file_names", multiline=True, default="", placeholder="bulbasaur\nivysaur", tooltip="Line-separated list of file names to save as (without .safetensors). Can include nested subfolders. Must map 1-to-1 with image_paths."),
-                io.Boolean.Input("slice_visual_tokens", default=False, tooltip="If True, extracts only the interior visual token span (stripping <|vision_start|>, <|vision_end|>, and text tokens). If False, preserves the full sequence."),
+                io.Clip.Input("clip", tooltip="Vision/text model used to turn images and text into saved embeddings."),
+                io.String.Input("prompt", multiline=True, default="", tooltip="Raw text prompt sent as-is without adding extra chat framing."),
+                io.String.Input("image_paths", multiline=True, default="", placeholder="C:/paths/to/image1.png\nC:/paths/to/image2.png", tooltip="One image file path per line. Must have the same number of lines as file_names."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for the vision model to read images. Larger keeps more detail but uses more memory. Values outside 256-4096 keep the original size."),
+                io.String.Input("file_names", multiline=True, default="", placeholder="bulbasaur\nivysaur", tooltip="One output file name per line (without .safetensors). You can include subfolders. Must match the order and count of image_paths."),
+                io.Boolean.Input("slice_visual_tokens", default=False, tooltip="When on, saves only the image data without start/end markers or prompt text. When off, saves everything together."),
             ],
-            outputs=[io.AnyType.Output("state_dict", display_name="state_dict", tooltip="Dictionary structure: {'qwen3vl_4b': tensor_2d} of shape [num_tokens, 2560]"), io.AnyType.Output("tensor_2d", display_name="embeddings", tooltip="Raw PyTorch 2D tensor of shape [num_tokens, 2560]")],
+            outputs=[io.AnyType.Output("state_dict", display_name="state_dict", tooltip="Saved embedding data packaged under its model key name."), io.AnyType.Output("tensor_2d", display_name="embeddings", tooltip="Raw saved embedding values for advanced custom nodes.")],
         )
 
     @classmethod
@@ -2326,14 +2322,14 @@ class UC_Qwen3VLInputEmbeds(io.ComfyNode):
             display_name="Qwen3-VL Unified Input Embeddings",
             category="advanced/conditioning",
             inputs=[
-                io.Clip.Input("clip"),
-                io.String.Input("prompt", multiline=True, default="", tooltip="Input text prompt. Important: skips any template wrapping."),
-                io.String.Input("image_paths", multiline=True, default="", placeholder="C:/paths/to/image1.png\nC:/paths/to/image2.png", tooltip="Line-separated list of paths to image files. Must map 1-to-1 with file_names."),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Equivalent-square VLM target from 256 to 4096. Values outside that range preserve original resolution."),
-                io.String.Input("file_names", multiline=True, default="", placeholder="bulbasaur\nivysaur", tooltip="Line-separated list of file names to save as (without .safetensors). Can include nested subfolders. Must map 1-to-1 with image_paths."),
-                io.Boolean.Input("slice_visual_tokens", default=False, tooltip="If True, extracts only the interior visual token span (stripping <|vision_start|>, <|vision_end|>, and text tokens). If False, preserves the full sequence."),
+                io.Clip.Input("clip", tooltip="Vision/text model used to turn images and text into saved embeddings."),
+                io.String.Input("prompt", multiline=True, default="", tooltip="Raw text prompt sent as-is without adding extra chat framing."),
+                io.String.Input("image_paths", multiline=True, default="", placeholder="C:/paths/to/image1.png\nC:/paths/to/image2.png", tooltip="One image file path per line. Must have the same number of lines as file_names."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for the vision model to read images. Larger keeps more detail but uses more memory. Values outside 256-4096 keep the original size."),
+                io.String.Input("file_names", multiline=True, default="", placeholder="bulbasaur\nivysaur", tooltip="One output file name per line (without .safetensors). You can include subfolders. Must match the order and count of image_paths."),
+                io.Boolean.Input("slice_visual_tokens", default=False, tooltip="When on, saves only the image data without start/end markers or prompt text. When off, saves everything together."),
             ],
-            outputs=[io.AnyType.Output("state_dict", display_name="state_dict", tooltip="Dictionary structure: {key_name: tensor_2d} of shape [num_tokens, hidden_size]"), io.AnyType.Output("tensor_2d", display_name="embeddings", tooltip="Raw PyTorch 2D tensor of shape [num_tokens, hidden_size]")],
+            outputs=[io.AnyType.Output("state_dict", display_name="state_dict", tooltip="Saved embedding data packaged under its model key name."), io.AnyType.Output("tensor_2d", display_name="embeddings", tooltip="Raw saved embedding values for advanced custom nodes.")],
         )
 
     @classmethod
@@ -2487,27 +2483,27 @@ class UC_Krea2TokenAttentionWeight(io.ComfyNode):
             category="advanced/conditioning",
             inputs=[
                 # --- Primary Inputs ---
-                io.Model.Input("model", tooltip="Diffusion model to apply the attention monkeypatch to."),
-                io.Clip.Input("clip", tooltip="CLIP/T5 dual text encoder reference."),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main prompt. Fusion accepts image_input_fusion or image_input_1 for its single visual slot. Numbered multi-image inline placement is intentionally unavailable in this attention node."),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="System prompt injected prior to user description."),
-                io.String.Input("attention_weights", multiline=False, default="", tooltip="Space-separated non-negative attention odds weights. Example: (arms:1.5) (painting:0) (photo:2)"),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Equivalent-square VLM target from 256 to 4096. Values outside that range preserve original resolution."),
-                io.Float.Input("strength", default=1.0, min=0.0, max=4.0, step=0.05, tooltip="Global multiplier on the weighting effect. Effect compounds over all blocks."),
+                io.Model.Input("model", tooltip="Generation model to adjust word-focus strength on."),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt and images."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main prompt. When fusion is on, use image_input_fusion or image_input_1 for the blended image. Numbered inline image tags are not supported here."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction placed before your main prompt."),
+                io.String.Input("attention_weights", multiline=False, default="", tooltip="Words to boost or weaken, separated by spaces. Example: (arms:1.5) (painting:0) (photo:2)."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for the vision model to read images. Larger keeps more detail but uses more memory. Values outside 256-4096 keep the original size."),
+                io.Float.Input("strength", default=1.0, min=0.0, max=4.0, step=0.05, tooltip="Overall strength of the word-focus adjustment. Higher values push harder across every model layer."),
                 # --- Modular Configurations ---
-                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional spatial visual fusion configuration from UC_VisualFusionConfig. Blends isolated visual blocks without coordinate blur."),
+                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional image-blending settings from Visual Component Fusion Configurator. Combines image pieces cleanly without smearing details."),
                 # --- Fallback Controls ---
-                io.String.Input("formula", default="", multiline=False, tooltip="Optional conditioning formula used only when visual fusion is off. Empty selects the first image pass."),
-                io.Combo.Input("padding_method", options=["zero-pad", "interpolate"], default="zero-pad", tooltip="Alignment method for images with different aspect ratios/resolutions. Active ONLY if visual_fusion_config is disconnected or set to 'off'."),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Reference latent encoding mode. 'single'/'multi' append latents; 'parallel-single'/'parallel-multi' run them in a separate conditioning stream to prevent semantic override."),
-                io.Vae.Input("vae", optional=True),
-                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall multiplier applied to the final conditioning vector."),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Pixel multiple used to align reference images before VAE encoding."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Multimodal images. Maps active inputs sequentially to variables (a, b, c, ...)."),
-                io.Combo.Input("fusion_method", options=["conds_fusion", "token_fusion", "disabled", "off"], default=cls.DEFAULT_FUSION_METHOD, optional=True, tooltip="Select pre- or post-encoding visual fusion. Experimental attention weighting and off/no-image behavior remain unchanged."),
+                io.String.Input("formula", default="", multiline=False, tooltip="Optional blend rule used only when visual fusion is off. Leave empty to use the first image."),
+                io.Combo.Input("padding_method", options=["zero-pad", "interpolate"], default="zero-pad", tooltip="How images of different shapes are matched in size. Used only when fusion_config is off or disconnected."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the encoded prompt (1.0 is normal; higher is stronger)."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Reference images connected in order, named a, b, c, ... for use in formulas."),
+                io.Combo.Input("fusion_method", options=["conds_fusion", "token_fusion", "disabled", "off"], default=cls.DEFAULT_FUSION_METHOD, optional=True, tooltip="Choose whether to blend images before or after reading them (conds_fusion or token_fusion)."),
             ],
-            outputs=[io.Model.Output(), io.Conditioning.Output()],
+            outputs=[io.Model.Output(tooltip="Model with word-focus weighting applied."), io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
             is_experimental=True,
         )
 
@@ -2865,7 +2861,7 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
             display_name="H3 Video Configurator",
             category="advanced/conditioning",
             is_input_list=True,
-            description="Configures reference video sampling, motion-guidance memory modes, reference video skipping, and optional video temporal fusion for MiniMax H3 encoders.",
+            description="Controls how MiniMax H3 reads reference videos, saves GPU memory on motion guidance, skips still areas, and blends nearby frames.",
             inputs=[
                 io.Int.Input(
                     "video_reference_resolution",
@@ -2874,19 +2870,19 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                     min=32,
                     step=32,
                     optional=True,
-                    tooltip="Equivalent-square resolution in pixels for the reference area (e.g. 128, 256, 384, 512) for pooled/refined modes. Matches vlm_resolution equivalent-square scaling. Default 256px.",
+                    tooltip="Target pixel size for reference videos in pooled/refined modes (default 256). Higher keeps more detail; lower saves GPU memory.",
                 ),
-                io.Float.Input("video_latent_fps", display_name="video_reference_fps", default=24.0, min=0.1, max=24.0, step=0.1, optional=True, tooltip="Sampling rate in FPS for the video reference on the latent side (used in 'pooled' mode). E.g. 1.0, 2.0, 4.0 FPS. Lower FPS saves substantial VRAM."),
-                io.Int.Input("video_fps", default=2, min=1, max=24, step=1, tooltip="VLM presentation sampling rate for the 24 fps Video input. Latent video usage is unchanged."),
+                io.Float.Input("video_latent_fps", display_name="video_reference_fps", default=24.0, min=0.1, max=24.0, step=0.1, optional=True, tooltip="Frames per second kept from the reference video in pooled mode (for example 1, 2, or 4). Lower values save a lot of GPU memory."),
+                io.Int.Input("video_fps", default=2, min=1, max=24, step=1, tooltip="Frames per second shown to the vision model when reading your reference video. Does not change the motion-guidance video frames."),
                 io.Combo.Input(
                     "video_latent_mode",
                     options=["full video", "pooled", "refined", "off"],
                     default="full video",
-                    tooltip="Controls Video motion guidance. Full Video uses uncompressed reference memory. Pooled compresses video references spatially and temporally on the latent side to save VRAM. Refined optimizes the compressed latent to preserve sharper features. Off sends Video only to Qwen.",
+                    tooltip="Controls how much memory reference-video motion uses. full_video keeps full quality; pooled shrinks video in size and time to save GPU memory; refined sharpens the shrunk version; off sends the video only to the text/vision encoder.",
                 ),
-                io.Int.Input("refine_steps", default=200, min=1, max=1000, step=1, optional=True, tooltip="Optimization steps for 'refined' mode. Trains the small reference latent to match source features."),
-                io.Int.Input("temporal_density", default=1, min=1, max=24, step=1, tooltip="Number of offset video frame samples blended together when temporal_fusion_mode is active (1 to 24). Default 1 uses normal single-pass sampling with no extra cost. Higher values blend more nearby frames for smoother temporal video guidance."),
-                io.Combo.Input("temporal_fusion_method", options=["consensus", "spatial"], default="consensus", tooltip="How offset video samples are combined when temporal_fusion_mode is active and temporal_density is above 1. consensus (default): blends agreement across offset samples (tunable via text_blend_config). spatial: spatially blends visual features across offset samples (requires visual_fusion_config with an active method)."),
+                io.Int.Input("refine_steps", default=200, min=1, max=1000, step=1, optional=True, tooltip="Number of polish steps used by 'refined' mode to keep sharper detail from the original video. More steps take longer."),
+                io.Int.Input("temporal_density", default=1, min=1, max=24, step=1, tooltip="How many slightly shifted video frames to blend together when temporal fusion is on (1 to 24). 1 is normal speed; higher values smooth motion across nearby frames."),
+                io.Combo.Input("temporal_fusion_method", options=["consensus", "spatial"], default="consensus", tooltip="How shifted video frames are mixed when temporal_density is above 1. consensus (default) blends what agrees across frames; spatial mixes frame pieces in a grid using fusion_config."),
                 io.Combo.Input(
                     "ref_video_size",
                     options=["core", "match"],
@@ -2899,7 +2895,7 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                     options=["off", "adaptive", "fixed_rate", "threshold"],
                     default="off",
                     optional=True,
-                    tooltip="Skips still, unchanged, or plain areas of a reference video to save GPU memory and run faster (moving subjects and fine details are kept). Works across full video, pooled, and refined video latent modes (pair with MiniMax H3 Reference Token Pruner on the model), and still prunes VLM video tokens when video_latent_mode is off. off: keep all (default). adaptive: skip at least the drop rate percent, or more on still video. fixed_rate: skip the exact drop rate percent. threshold: skip still or plain areas automatically.",
+                    tooltip="Skips still or plain parts of a reference video to save GPU memory and run faster while keeping moving subjects and details. Pair with MiniMax H3 Reference Token Pruner on the model. off: keep all; adaptive: skip at least drop_rate% (more on still clips); fixed_rate: skip exactly drop_rate%; threshold: skip still areas automatically.",
                 ),
                 io.Int.Input(
                     "prune_drop_rate",
@@ -2943,20 +2939,20 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
                     options=["off", "conds_fusion", "token_fusion"],
                     default="off",
                     optional=True,
-                    tooltip="Combines multiple offset frame samples from a reference video within the normal video token budget when temporal_density is above 1. off (default): normal single-sample video encoding. conds_fusion: blends completed text-encoder outputs across separate passes (strongest separation, slower). token_fusion: blends video visual features before a single text-encoder pass (much faster).",
+                    tooltip="Blends shifted video frames together when temporal_density is above 1. off: normal single pass; conds_fusion: blends after reading each pass (stronger, slower); token_fusion: blends before one shared pass (much faster).",
                 ),
                 TextBlendConfig.Input(
                     "text_blend_config",
                     optional=True,
-                    tooltip="Optional consensus blend settings from Text Consensus Blend Config when temporal_fusion_method is set to consensus. Leave disconnected for balanced default consensus.",
+                    tooltip="Optional blending settings from Text Consensus Blend Configurator when temporal_fusion_method is consensus. Leave unconnected for balanced defaults.",
                 ),
                 VisualFusionConfig.Input(
                     "visual_fusion_config",
                     optional=True,
-                    tooltip="Optional spatial blend settings from Visual Fusion Config when temporal_fusion_method is set to spatial. Ignored when temporal_fusion_method is consensus.",
+                    tooltip="Optional image-blending settings from Visual Component Fusion Configurator when temporal_fusion_method is spatial.",
                 ),
             ],
-            outputs=[MiniMaxH3MediaConfig.Output(display_name="media_config", tooltip="Runtime media configuration for the Advanced MiniMax H3 encoder nodes.")],
+            outputs=[MiniMaxH3MediaConfig.Output(display_name="media_config", tooltip="Video settings ready to connect to the media_config input of Advanced MiniMax H3 encoder nodes.")],
         )
 
     @classmethod
@@ -3017,14 +3013,14 @@ class UC_MiniMaxH3VLMGuide(io.ComfyNode):
             category="advanced/conditioning",
             is_experimental=True,
             inputs=[
-                io.Conditioning.Input("conditioning"),
-                io.Clip.Input("clip"),
-                io.Image.Input("image"),
+                io.Conditioning.Input("conditioning", tooltip="MiniMax H3 conditioning to add the guide image into."),
+                io.Clip.Input("clip", tooltip="MiniMax H3 text/vision encoder."),
+                io.Image.Input("image", tooltip="Guide image to insert before the prompt."),
                 io.Float.Input("timestamp", default=0.0, min=0.0, step=0.1, tooltip="Guide time in seconds."),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Equivalent-square Qwen target from 256 to 4096. Values outside that range preserve original resolution."),
-                io.Combo.Input("enable_caching", options=list(H3_CACHE_MODES), default="all", tooltip="Disk caching for this independently encoded image Guide. Images only/all cache its final guide section; video only does not."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for reading the guide image; values outside keep original size."),
+                io.Combo.Input("enable_caching", options=list(H3_CACHE_MODES), default="all", tooltip="Saves the encoded guide image on disk to reuse on later runs. 'images only' and 'all' save it; 'video only' skips saving."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Updated conditioning with the guide image added.")],
         )
 
     @classmethod
@@ -3039,12 +3035,12 @@ class UC_MiniMaxH3VLMFrameGuide(UC_MiniMaxH3VLMGuide):
         schema = super().define_schema()
         schema.node_id = "UC_MiniMaxH3VLMFrameGuide"
         schema.display_name = "MiniMax H3 VLM Frame Guide"
-        schema.description = "Experimentally inserts independently encoded frame-indexed image conditioning before an H3 prompt."
+        schema.description = "Experimental: adds a timed guide image before a MiniMax H3 prompt at a specific frame number."
         new_inputs = []
         for inp in schema.inputs:
             if inp.id == "timestamp":
                 new_inputs.append(io.Int.Input("frame_index", default=0, min=-9999, max=9999, step=1, tooltip="Guide target frame index (0 is first frame, 1 is second frame, -1 is last frame). Negative values count backward from the end."))
-                new_inputs.append(io.Latent.Input("latent", optional=True, tooltip="Optional MiniMax H3 AV latent to resolve negative frame indices when conditioning lacks frame count metadata."))
+                new_inputs.append(io.Latent.Input("latent", optional=True, tooltip="Optional empty video latent so negative frame numbers (like -1 for the last frame) know the total video length."))
             else:
                 new_inputs.append(inp)
         schema.inputs = new_inputs
@@ -3056,9 +3052,9 @@ class UC_MiniMaxH3VLMFrameGuide(UC_MiniMaxH3VLMGuide):
             elif inp.id == "image":
                 inp.tooltip = "Guide image to encode and insert before the prompt."
             elif inp.id == "vlm_resolution":
-                inp.tooltip = "Equivalent-square Qwen target from 256 to 4096. Values outside that range preserve original resolution."
+                inp.tooltip = "Target size (256 to 4096) for reading the guide image; values outside keep original size."
             elif inp.id == "enable_caching":
-                inp.tooltip = "Disk caching for this independently encoded image Guide. Images only/all cache its final guide section; video only does not."
+                inp.tooltip = "Saves the encoded guide image on disk to reuse on later runs. 'images only' and 'all' save it; 'video only' skips saving."
         for out in schema.outputs:
             out.tooltip = "Conditioning with the VLM frame guide inserted before the prompt."
         return schema
@@ -3073,37 +3069,34 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        reference_template = io.Autogrow.TemplateNames(io.Image.Input("reference_image", tooltip="Ordered native H3 image reference and separately numbered Qwen picture."), names=[f"reference_image_{index}" for index in range(1, 33)], min=0)
+        reference_template = io.Autogrow.TemplateNames(io.Image.Input("reference_image", tooltip="Reference image passed to both MiniMax H3 and its vision encoder in order."), names=[f"reference_image_{index}" for index in range(1, 33)], min=0)
         return io.Schema(
             node_id="UC_AdvancedMiniMaxH3ImageToVideo",
             display_name="Advanced MiniMax H3 Image to Video",
             category="advanced/conditioning",
             is_input_list=True,
-            description=("Creates coordinated MiniMax H3 Qwen conditioning from independent frame, reference, and fusion inputs together with native visual controls and the matching joint video/audio latent. Optional media configuration controls optional Picture timestamp syntax, Qwen Video sampling, and Video motion guidance."),
+            description=("Builds MiniMax H3 prompt, image, video, and audio guidance plus a matching blank video/audio canvas from your inputs and optional H3 Video Configurator."),
             inputs=[
-                io.Clip.Input("clip", tooltip="MiniMax H3 Qwen3-VL 32B text encoder (qwen3vl_32b)."),
-                io.Vae.Input("vae", optional=True, tooltip="Encodes first/last frames, reference images, and a complete Video. Not required when reference image size is none."),
-                io.Image.Input("first_frame", optional=True, tooltip="Optional frame-zero VAE anchor and the first numbered Qwen picture."),
-                io.Image.Input("last_frame", optional=True, tooltip="Optional final-frame VAE anchor and the next numbered Qwen picture."),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Raw MiniMax H3 prompt. Picture labels are supplied by Core from the connected image roles."),
-                io.Int.Input("width", default=1344, min=32, max=nodes.MAX_RESOLUTION, step=32),
-                io.Int.Input("height", default=768, min=32, max=nodes.MAX_RESOLUTION, step=32),
-                io.Int.Input("length", default=124, min=0, max=3600, step=1, tooltip="Frame count at 24 fps, snapped upward to MiniMax H3's 17k+5 temporal grid. Set to 0 to detect total duration automatically from a timestamped prompt timeline (falls back to 124 frames if no timeline is present)."),
+                io.Clip.Input("clip", tooltip="MiniMax H3 text and vision encoder (Qwen3-VL 32B)."),
+                io.Vae.Input("vae", optional=True, tooltip="Video VAE that encodes first/last frames, reference images, and video clips. Not needed if ref_image_size is 'none' and no video/frames are connected."),
+                io.Image.Input("first_frame", optional=True, tooltip="Optional starting image (first frame) for the generated video."),
+                io.Image.Input("last_frame", optional=True, tooltip="Optional ending image (last frame) for the generated video."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="MiniMax H3 prompt text. Picture numbers are added automatically based on which image inputs you connect."),
+                io.Int.Input("width", default=1344, min=32, max=nodes.MAX_RESOLUTION, step=32, tooltip="Output video width in pixels (steps of 32)."),
+                io.Int.Input("height", default=768, min=32, max=nodes.MAX_RESOLUTION, step=32, tooltip="Output video height in pixels (steps of 32)."),
+                io.Int.Input("length", default=124, min=0, max=3600, step=1, tooltip="Video length in frames at 24 fps (rounded up to the 17n+5 grid). Set to 0 to read the length from timestamps in your prompt (defaults to 124 if none found)."),
                 VisualFusionConfig.Input(
                     "visual_fusion_config",
                     display_name="fusion_config",
                     optional=True,
-                    tooltip=("Optional spatial method. With frame inputs, fusion_image_1 targets Picture 1 and fusion_image_2 targets Picture 2; disconnected or off keeps fusion images as separate numbered Qwen pictures outside native-reference mode. See fusion_images for the complete routing contract."),
+                    tooltip="Optional image-blending settings from Visual Component Fusion Configurator. When off or disconnected, fusion images stay separate.",
                 ),
-                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Scales the final Qwen conditioning and pooled output; does not alter VAE keyframes or the H3 latent."),
+                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the encoded prompt guidance (1.0 is normal). Does not change first/last frame images or video size."),
                 io.Combo.Input(
                     "ref_image_size",
                     options=["match", "max", "none"],
                     default="match",
-                    tooltip=("Match limits each native reference to the generation pixel area; max limits its short edge to "
-                             "2048 pixels. None keeps frame, reference, and Video inputs available to the text encoder but does not "
-                             "VAE-encode them. All image sizing preserves aspect ratio; final 32-pixel "
-                             "alignment can marginally enlarge a dimension."),
+                    tooltip="Controls reference image size while keeping aspect ratio (final rounding to 32 pixels may slightly enlarge an edge). match fits each image to the output video area; max keeps more detail up to a 2048-pixel short edge; none skips VAE encoding and sends images only to the text/vision encoder.",
                 ),
                 io.Combo.Input(
                     "ref_image_pruning",
@@ -3123,38 +3116,32 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                     advanced=True,
                     tooltip="Plain-area cutoff for reference image pruning. Flat background areas below this value are skipped while faces and fine details stay. Default 1.5. Higher = skips more background. Lower = keeps more soft shading.",
                 ),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip=("Equivalent-square Qwen3-VL target from 256 to 4096. Values outside that range preserve the original image resolution. This is independent of VAE frame and reference sizing.")),
-                io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32, tooltip=("Qwen3-VL resolution for Video frames. Higher values use more visual tokens. Values outside 256 to 4096 preserve the input resolution.")),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for reading images. Values outside keep original size."),
+                io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for reading video frames. Higher keeps more detail but uses more memory."),
                 io.Combo.Input(
                     "enable_caching",
                     options=list(H3_CACHE_MODES),
                     default="all",
-                    tooltip="All modes preserve joint Qwen encoding. Enabled modes cache the complete encoded presentation; prompt or media changes invalidate it. Images/video modes select matching VAE outputs; all includes audio VAE outputs. Raw tokens and DeepStack are never saved.",
+                    tooltip="Saves encoded prompt and media on disk so reruns skip re-encoding until you change the prompt or inputs. Pick images, video, or all (includes audio).",
                 ),
-                MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optional connection from H3 Video Configurator to control reference video sampling, motion-guidance memory mode, reference video skipping, Picture timestamps, and optional video temporal fusion."),
-                MiniMaxH3ContextConfig.Input("context_config", optional=True, tooltip="Optional connection from MiniMax H3 Context Patcher. When connected on a clip longer than one context window, automatically slices a single long timestamped MiniMax H3 prompt per window and packs window-aligned embeddings into positive."),
-                io.Image.Input("video", optional=True, tooltip="Complete Video frame batch at 24 fps. The configurator controls Qwen sampling and full, spaced, or disabled VAE motion guidance."),
+                MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optional settings from H3 Video Configurator to control reference video speed, memory use, skipping still areas, and frame blending."),
+                MiniMaxH3ContextConfig.Input("context_config", optional=True, tooltip="Optional link from MiniMax H3 Context Patcher. For long videos, automatically splits a timed prompt to match each sliding window."),
+                io.Image.Input("video", optional=True, tooltip="Reference video frames at 24 fps. Use H3 Video Configurator to adjust how many frames are read and how motion guidance works."),
                 io.Audio.Input("audio", optional=True, tooltip="Optional H3 reference audio. Connect one clip for Audio 1, or a batched audio output from List to Audio Batch for multiple sequential Audio 1..N references."),
-                io.Vae.Input("audio_vae", optional=True, lazy=True, tooltip="Required only when audio is present. When audio is absent, it skips resampling and encoding."),
+                io.Vae.Input("audio_vae", optional=True, lazy=True, tooltip="Audio VAE needed only when you connect an audio clip."),
                 io.Combo.Input(
                     "fusion_method",
                     options=["conds_fusion", "token_fusion", "disabled", "off"],
                     default=cls.DEFAULT_FUSION_METHOD,
                     optional=True,
-                    tooltip="conds_fusion blends visual conditioning after Qwen encoding. token_fusion blends visual tokens and DeepStack before a joint Qwen encode. The visual fusion config controls the blend itself.",
+                    tooltip="conds_fusion blends images after reading them; token_fusion blends them before reading together (faster). Choose the blend style in fusion_config.",
                 ),
-                io.Autogrow.Input("reference_images", template=reference_template, optional=True, tooltip=("Ordered native H3 references and numbered Qwen pictures. This mode cannot be combined with explicit first/last frame inputs. See fusion_images for supported reference-picture fusion.")),
+                io.Autogrow.Input("reference_images", template=reference_template, optional=True, tooltip="Reference images in order. Do not connect together with first_frame or last_frame."),
                 VisualFusionImages.Input(
                     "fusion_images",
                     display_name="fusion_images",
                     optional=True,
-                    tooltip=("Connect Visual Fusion Images to supply Qwen-only visual sources. Active method: with frames, socket N targets Picture N and every batch "
-                             "item is another source; an unmatched socket errors. With one native reference, all fusion images "
-                             "combine with that Picture. With multiple references, one image on fusion_image_1 broadcasts to "
-                             "every reference Picture; otherwise flattened fusion images pair by "
-                             "index and extras beyond the reference count are ignored. Without frames or references, all fusion "
-                             "images combine into Picture 1. Method off keeps them as separate Pictures, except native-reference "
-                             "mode ignores them. Video blocks are never fusion targets."),
+                    tooltip="Optional extra images from Visual Fusion Images used only by the text/vision encoder. When fusion is active: with first/last frames, socket N blends into Picture N (extras error); with one reference image, all combine into it; with multiple references, a single fusion_image_1 applies to all of them, otherwise they pair by order and extras are ignored; with no frames or references, all combine into Picture 1. When fusion is off, they stay separate (ignored in reference-image mode). Video clips are never blended.",
                 ),
             ],
             outputs=[
@@ -3276,11 +3263,11 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
         schema = super().define_schema()
         schema.node_id = "UC_MiniMaxH3ClipContinuationEncoder"
         schema.display_name = "MiniMax H3 Clip Continuation Encoder"
-        schema.description = "Encodes MiniMax H3 prompts and reference media while pinning a saved clip's ending (from latent or decoded frames/audio) so motion and sound continue seamlessly across clips."
+        schema.description = "Prepares MiniMax H3 prompt and media while locking in the end of a previous clip so motion and sound continue smoothly."
         video_index = next(index for index, value in enumerate(schema.inputs) if value.id == "video")
         schema.inputs.insert(
             video_index + 1,
-            MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip=("Optional output from MiniMax H3 Clip Continuation Load. When saved from a latent, pins both video and audio directly in latent space without re-encoding. Also outputs trim_frames for MiniMax H3 Clip Continuation Trim.")),
+            MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Optional ending from a previous clip (from MiniMax H3 Clip Continuation Load) so the new clip picks up smoothly from where it stopped."),
         )
         schema.inputs.append(io.Combo.Input(
             "audio_merge_mode",
@@ -3288,7 +3275,7 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
             default="replace",
             optional=True,
             advanced=True,
-            tooltip="How connected audio is handled when continuation_media replaces opening audio: 'replace' trims the overlapping opening duration from connected soundtrack audio (default), while 'keep_reference' keeps connected audio clips at full length as standalone Audio 1..N voice or sound references.",
+            tooltip="When continuing from a previous clip: 'replace' (default) trims the overlapping start of your connected soundtrack; 'keep_reference' keeps your connected audio clips full length as voice/sound references.",
         ))
         schema.outputs = [*schema.outputs, io.Int.Output("trim_frames", display_name="trim_frames", is_output_list=True, tooltip="Number of leading pinned frames to remove with MiniMax H3 Clip Continuation Trim after decoding (0 when no continuation is active).")]
         return schema
@@ -3416,22 +3403,22 @@ class UC_AdvancedVisConEncoder(io.ComfyNode):
             display_name=cls.DISPLAY_NAME,
             category="advanced/conditioning",
             inputs=[
-                io.Clip.Input("clip", tooltip="CLIP/T5 dual text encoder reference."),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default=""),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Equivalent-square VLM target. Values outside 256-4096 preserve Original resolution."),
+                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt and images."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing what to generate."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction guiding how the text encoder reads the prompt."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for the vision model to read images. Larger keeps more detail but uses more memory. Values outside 256-4096 keep the original size."),
                 VisualConsensusConfig.Input("visual_consensus_config", display_name="visual_consensus_configuration", tooltip=cls.CONFIG_TOOLTIP),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Resolution of the reference latent encoded by the VAE (0 = original resolution). Aligned to vae_dimension_multiple."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Generic reference-latent mode. MiniMax H3 requires off and uses Core's dedicated H3 reference conditioning instead."),
-                io.Vae.Input("vae", optional=True),
-                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. Leave on 'off' for MiniMax H3."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
+                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the encoded prompt (1.0 is normal)."),
                 io.Float.Input("image_strength", default=1.0, min=0.0, max=100.0, step=0.05, advanced=True, tooltip="Scales attention allocated to visual tokens encoded for reference image(s) via context_attention_bias (e.g. MOSS-Image): 0 ignores them, 1 is unchanged, above 1 emphasizes them."),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True),
-                io.Boolean.Input("semantic_anchor", default=False, tooltip="Prefixes each encoded visual slot with its numbered <Picture N>: semantic anchor."),
-                io.Combo.Input("fusion_method", options=["conds_fusion", "token_fusion", "disabled", "off"], default=cls.DEFAULT_FUSION_METHOD, optional=True, tooltip="Select pre- or post-encoding spatial fusion at each resolution and batch lane. Subsequent complete-conditioning consensus is unchanged."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="One batched socket equals separate visual sources. Multiple batched sockets form index-aligned lanes; singleton sockets broadcast."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
+                io.Boolean.Input("semantic_anchor", default=False, tooltip="When on, adds a numbered '<Picture N>:' label before each image so the model can tell them apart."),
+                io.Combo.Input("fusion_method", options=["conds_fusion", "token_fusion", "disabled", "off"], default=cls.DEFAULT_FUSION_METHOD, optional=True, tooltip="Choose whether images blend before or after reading them at each size. Final multi-size blending works the same either way."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Connect images to blend. One batch splits into separate images; multiple batches pair by position; a single image repeats across all pairs."),
             ],
-            outputs=[io.Conditioning.Output()],
+            outputs=[io.Conditioning.Output(tooltip="Encoded prompt guidance ready for sampling.")],
         )
 
     @classmethod
@@ -3451,7 +3438,7 @@ class UC_AdvancedVisConEncoderTokenFusion(UC_AdvancedVisConEncoder):
     def define_schema(cls):
         schema = super().define_schema()
         schema.is_deprecated = True
-        schema.description = "Deprecated: use Advanced Visual Consensus Encoder with fusion_method set to token_fusion. Existing workflows retain token_fusion by default."
+        schema.description = "Older node kept for saved workflows. Use Advanced Visual Consensus Encoder with fusion_method set to token_fusion instead."
         return schema
 
 
@@ -3526,7 +3513,7 @@ class UC_AdvancedVisualConditioningEncodeTokenFusion(UC_AdvancedVisualConditioni
         schema.node_id = cls.NODE_ID
         schema.display_name = cls.DISPLAY_NAME
         schema.is_deprecated = True
-        schema.description = "Deprecated: use Advanced Visual Conditioning Encode with fusion_method set to token_fusion. Existing workflows retain token_fusion by default."
+        schema.description = "Older node kept for saved workflows. Use Advanced Visual Conditioning Encode with fusion_method set to token_fusion instead."
         return schema
 
     @classmethod
@@ -3586,7 +3573,7 @@ class UC_Krea2TokenAttentionWeightTokenFusion(UC_Krea2TokenAttentionWeight):
         schema.display_name = cls.DISPLAY_NAME
         schema.is_deprecated = cls.DEPRECATED
         schema.is_experimental = True
-        schema.description = "Deprecated: use Krea2 Token Attention Weight with fusion_method set to token_fusion. Existing workflows retain token_fusion by default. Attention weighting remains experimental."
+        schema.description = "Older node kept for saved workflows. Use Krea2 Token Attention Weight with fusion_method set to token_fusion instead. Attention weighting remains experimental."
         return schema
 
 
@@ -3606,10 +3593,10 @@ class UC_AdvMiniMaxH3ImageToVideoTokenFusion(UC_AdvancedMiniMaxH3ImageToVideo):
         schema.node_id = "UC_AdvMiniMaxH3ImageToVideoTokenFusion"
         schema.display_name = "Adv MiniMax H3 Image to Video (TokenFusion)"
         schema.is_deprecated = True
-        schema.description = "Deprecated: use Advanced MiniMax H3 Image to Video with fusion_method set to token_fusion. Existing workflows retain token_fusion by default."
+        schema.description = "Older node kept for saved workflows. Use Advanced MiniMax H3 Image to Video with fusion_method set to token_fusion instead."
         for value in schema.inputs:
             if value.id == "enable_caching":
-                value.tooltip = "Preserves joint Qwen encoding and caches the complete post-Qwen result. Prompt or media changes invalidate it. Pre-Qwen tokens and DeepStack are never saved. VAE caching follows the selected media mode."
+                value.tooltip = "Saves encoded prompt and media on disk to reuse until your prompt or inputs change. Pick images, video, or all (includes audio)."
         return schema
 
 
@@ -3629,12 +3616,12 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
         schema.is_deprecated = True
         schema.is_experimental = False
         schema.display_name = "Adv MiniMax H3 Image to Video (Temporal Fusion)"
-        schema.description = "Deprecated: use Advanced MiniMax H3 Image to Video with temporal_fusion_mode configured on H3 Video Configurator. Existing workflows retain video temporal fusion."
+        schema.description = "Older node kept for saved workflows. Use Advanced MiniMax H3 Image to Video with temporal_fusion_mode on H3 Video Configurator instead."
         selector = next(value for value in schema.inputs if value.id == "fusion_method")
-        selector.tooltip = ("Temporal fusion target: corresponding video visual blocks. conds_fusion blends their conditioning after separate Qwen encodes. token_fusion blends their features and DeepStack before one Qwen encode per schedule. Temporal density and consensus/spatial settings remain in their existing configurators.")
+        selector.tooltip = "Chooses when nearby video frames blend: conds_fusion blends after reading them separately; token_fusion blends before one shared read (faster)."
         autogrow = [value for value in schema.inputs if value.id == "reference_images"]
         schema.inputs = [value for value in schema.inputs if value.id not in ("fusion_images", "fusion_method", "reference_images")]
-        schema.inputs.append(TextBlendConfig.Input("text_blend_config", optional=True, tooltip="Temporal consensus settings. Disconnected uses custom index consensus with norm rescaling."))
+        schema.inputs.append(TextBlendConfig.Input("text_blend_config", optional=True, tooltip="Optional frame-blending settings from Text Consensus Blend Configurator. Leave unconnected for default blending."))
         schema.inputs.append(selector)
         schema.inputs.extend(autogrow)
         return schema
@@ -3745,8 +3732,8 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalTokenFusion(UC_AdvMiniMaxH3ImageToVideo
         schema.is_experimental = False
         for value in schema.inputs:
             if value.id == "enable_caching":
-                value.tooltip = "Preserves joint Qwen encoding and caches the complete post-Qwen result. Prompt or media changes invalidate it. Pre-Qwen tokens and DeepStack are never saved. VAE caching follows the selected media mode."
-        schema.description = "Deprecated: use Advanced MiniMax H3 Image to Video with temporal_fusion_mode set to token_fusion on H3 Video Configurator. Existing workflows retain temporal token_fusion by default."
+                value.tooltip = "Saves encoded prompt and media on disk to reuse until your prompt or inputs change. Pick images, video, or all (includes audio)."
+        schema.description = "Older node kept for saved workflows. Use Advanced MiniMax H3 Image to Video with temporal_fusion_mode set to token_fusion on H3 Video Configurator instead."
         return schema
 
 
@@ -3761,26 +3748,26 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        reference_template = io.Autogrow.TemplateNames(io.Image.Input("reference_image", tooltip="Ordered native H3 image reference and separately numbered Qwen picture."), names=[f"reference_image_{index}" for index in range(1, 33)], min=0)
+        reference_template = io.Autogrow.TemplateNames(io.Image.Input("reference_image", tooltip="Reference image passed to both MiniMax H3 and its vision encoder in order."), names=[f"reference_image_{index}" for index in range(1, 33)], min=0)
         return io.Schema(
             node_id="UC_AdvancedMiniMaxH3RefMediaImageToVideo",
             display_name="Advanced MiniMax H3 Reference Media to Video",
             category="advanced/conditioning",
             is_input_list=True,
-            description="Encodes MiniMax H3 prompt conditioning, multi-video and audio references from a Reference Media container.",
+            description="Prepares MiniMax H3 prompt, reference videos, images, and audio clips from a Reference Media bundle.",
             inputs=[
-                io.Clip.Input("clip", tooltip="MiniMax H3 Qwen3-VL 32B text encoder (qwen3vl_32b)."),
-                io.Vae.Input("vae", optional=True, tooltip="Encodes reference videos and reference images."),
-                io.Image.Input("first_frame", optional=True, tooltip="Optional frame-zero VAE anchor and first Qwen picture."),
-                io.Image.Input("last_frame", optional=True, tooltip="Optional final-frame VAE anchor and next Qwen picture."),
+                io.Clip.Input("clip", tooltip="MiniMax H3 text and vision encoder (Qwen3-VL 32B)."),
+                io.Vae.Input("vae", optional=True, tooltip="Video VAE for encoding reference videos, frames, and images."),
+                io.Image.Input("first_frame", optional=True, tooltip="Optional starting image (first frame)."),
+                io.Image.Input("last_frame", optional=True, tooltip="Optional ending image (last frame)."),
                 io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="MiniMax H3 prompt."),
-                io.Int.Input("width", default=1344, min=32, max=nodes.MAX_RESOLUTION, step=32),
-                io.Int.Input("height", default=768, min=32, max=nodes.MAX_RESOLUTION, step=32),
+                io.Int.Input("width", default=1344, min=32, max=nodes.MAX_RESOLUTION, step=32, tooltip="Output video width in pixels (steps of 32)."),
+                io.Int.Input("height", default=768, min=32, max=nodes.MAX_RESOLUTION, step=32, tooltip="Output video height in pixels (steps of 32)."),
                 io.Int.Input("length", default=124, min=5, max=3600, step=17, tooltip="Frame count at 24 fps."),
-                MiniMaxH3ReferenceMedia.Input("reference_media", optional=True, tooltip="Connect MiniMax H3 Reference Media containing reference videos, paired video audios, and standalone audios."),
+                MiniMaxH3ReferenceMedia.Input("reference_media", optional=True, tooltip="Connect the bundle from MiniMax H3 Reference Media."),
                 io.Vae.Input("audio_vae", optional=True, lazy=True, tooltip="Audio VAE for encoding reference audio tracks."),
-                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1),
-                io.Combo.Input("ref_image_size", options=["match", "max", "none"], default="match"),
+                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the encoded prompt guidance (1.0 is normal). Does not change first/last frame images or video size."),
+                io.Combo.Input("ref_image_size", options=["match", "max", "none"], default="match", tooltip="Controls reference image size while keeping aspect ratio (final rounding to 32 pixels may slightly enlarge an edge). match fits each image to the output video area; max keeps more detail up to a 2048-pixel short edge; none skips VAE encoding and sends images only to the text/vision encoder."),
                 io.Combo.Input(
                     "ref_image_pruning",
                     options=list(H3_REF_IMAGE_PRUNE_MODES),
@@ -3799,15 +3786,15 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
                     advanced=True,
                     tooltip="Plain-area cutoff for reference image pruning. Flat background areas below this value are skipped while faces and fine details stay. Default 1.5. Higher = skips more background. Lower = keeps more soft shading.",
                 ),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32),
-                io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32),
-                io.Combo.Input("enable_caching", options=list(H3_CACHE_MODES), default="all"),
-                MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optional connection from H3 Video Configurator to control reference video sampling, motion-guidance memory mode, reference video skipping, and optional video temporal fusion across all bundled reference videos."),
-                io.Autogrow.Input("reference_images", template=reference_template, optional=True, tooltip="Ordered native H3 image references and separately numbered Qwen pictures (Picture 1, Picture 2, ...). Encoded by VAE and presented to Qwen VLM."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for reading images. Values outside keep original size."),
+                io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for reading video frames. Higher keeps more detail but uses more memory."),
+                io.Combo.Input("enable_caching", options=list(H3_CACHE_MODES), default="all", tooltip="Saves encoded prompt and media on disk so reruns skip re-encoding until you change the prompt or inputs. Pick images, video, or all (includes audio)."),
+                MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optional settings from H3 Video Configurator for reference video speed, memory use, skipping still areas, and frame blending."),
+                io.Autogrow.Input("reference_images", template=reference_template, optional=True, tooltip="Ordered reference images (Picture 1, Picture 2, ...) used by both the video model and text/vision encoder."),
             ],
             outputs=[
-                io.Conditioning.Output(display_name="positive", is_output_list=True, tooltip="Conditioning output containing MiniMax H3 prompt, VLM visual presentations, video and audio reference latents, and layout."),
-                io.Latent.Output(is_output_list=True, tooltip="Empty joint video/audio latent matching configured width, height, and length (at 24 fps)."),
+                io.Conditioning.Output(display_name="positive", is_output_list=True, tooltip="Encoded prompt, image, video, and audio guidance ready to connect to your sampler."),
+                io.Latent.Output(is_output_list=True, tooltip="Blank video and audio canvas sized to your chosen width, height, and length (24 fps)."),
             ],
         )
 
@@ -3927,17 +3914,17 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
         schema.is_deprecated = True
         schema.is_experimental = False
         schema.display_name = "Adv MiniMax H3 Reference Media to Video (Temporal Fusion)"
-        schema.description = "Deprecated: use Advanced MiniMax H3 Reference Media to Video with temporal_fusion_mode configured on H3 Video Configurator. Existing workflows retain video temporal fusion."
+        schema.description = "Older node kept for saved workflows. Use Advanced MiniMax H3 Reference Media to Video with temporal_fusion_mode on H3 Video Configurator instead."
         autogrow = [value for value in schema.inputs if value.id == "reference_images"]
         schema.inputs = [value for value in schema.inputs if value.id != "reference_images"]
-        schema.inputs.append(VisualFusionConfig.Input("visual_fusion_config", optional=True, display_name="fusion_config", tooltip="Optional spatial visual fusion configuration from UC_VisualFusionConfig when temporal_fusion_method is spatial."))
-        schema.inputs.append(TextBlendConfig.Input("text_blend_config", optional=True, tooltip="Temporal consensus settings. Disconnected uses custom index consensus with norm rescaling."))
+        schema.inputs.append(VisualFusionConfig.Input("visual_fusion_config", optional=True, display_name="fusion_config", tooltip="Optional image-blending settings from Visual Component Fusion Configurator when temporal_fusion_method is spatial."))
+        schema.inputs.append(TextBlendConfig.Input("text_blend_config", optional=True, tooltip="Optional frame-blending settings from Text Consensus Blend Configurator. Leave unconnected for default blending."))
         schema.inputs.append(io.Combo.Input(
             "fusion_method",
             options=["conds_fusion", "token_fusion"],
             default=cls.DEFAULT_FUSION_METHOD,
             optional=True,
-            tooltip="Temporal fusion target: corresponding video visual blocks. conds_fusion blends their conditioning after separate Qwen encodes. token_fusion blends their features and DeepStack before one Qwen encode per schedule. Temporal density and consensus/spatial settings remain in their existing configurators.",
+            tooltip="Chooses when nearby video frames blend: conds_fusion blends after reading them separately; token_fusion blends before one shared read (faster).",
         ))
         schema.inputs.extend(autogrow)
         return schema

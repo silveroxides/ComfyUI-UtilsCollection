@@ -5,8 +5,8 @@ from comfy_extras.nodes_ideogram4 import Ideogram4Scheduler
 
 from ..helpers.scheduler_helpers import BASE_SIGMA_POINTS, PIFLOW_PRESETS, discard_penultimate_sigma, dmad_scheduler, parse_float_list, piflow_scheduler, power_shift_scheduler, preview_sigmas, radiance_shift_scheduler, rescale_sigmas, sigma_curve_pchip_scheduler, sigma_curve_scheduler, sigmoid_offset_scheduler
 
-SIGMA_RESCALE_I2I_RECOMMENDATION = "For I2I, connect Sigma Rescale."
-SIGMA_DISCARD_RECOMMENDATION = "If required, connect Discard Penultimate Sigma."
+SIGMA_RESCALE_I2I_RECOMMENDATION = "For image-to-image edits, rescale the starting noise level so you keep more of the original image."
+SIGMA_DISCARD_RECOMMENDATION = "If the final image looks overcooked or unstable, drop the second-to-last step with Discard Penultimate Sigma."
 DEFAULT_SIGMA_POINTS_TEXT = ", ".join(str(value) for value in BASE_SIGMA_POINTS)
 
 
@@ -60,9 +60,13 @@ class Ideogram4SchedulerPreset(Ideogram4Scheduler):
             node_id="Ideogram4SchedulerPreset",
             display_name="Ideogram 4 Scheduler (Presets)",
             category="sampling/custom_sampling/schedulers",
-            description="Schedule Presets for Ideogram 4. They are as follows: Quality=48, High=34, Default=20, Fast=16, Turbo=12",
-            inputs=[io.Combo.Input("preset", display_name="ideogram4_scheduler_preset", options=[e.value for e in Ideogram4Enum], default=Ideogram4Enum.DEFAULT.value), io.Int.Input("width", default=1024, min=256, max=8192, step=16), io.Int.Input("height", default=1024, min=256, max=8192, step=16)],
-            outputs=[io.Sigmas.Output()],
+            description="Ready-made step presets for Ideogram 4: Quality (48 steps), High (34), Default (20), Fast (16), and Turbo (12).",
+            inputs=[
+                io.Combo.Input("preset", display_name="ideogram4_scheduler_preset", options=[e.value for e in Ideogram4Enum], default=Ideogram4Enum.DEFAULT.value, tooltip="Speed versus quality preset. Higher presets use more steps for better detail."),
+                io.Int.Input("width", default=1024, min=256, max=8192, step=16, tooltip="Target image width in pixels."),
+                io.Int.Input("height", default=1024, min=256, max=8192, step=16, tooltip="Target image height in pixels."),
+            ],
+            outputs=[io.Sigmas.Output(tooltip="Noise schedule ready to connect to a custom sampler.")],
         )
 
     @classmethod
@@ -82,9 +86,13 @@ class UC_SigmaRescale(io.ComfyNode):
             node_id="UC_SigmaRescale",
             display_name="Sigma Rescale",
             category="sampling/custom_sampling/schedulers",
-            description=("Rescales a sigma schedule to exact start and end noise levels without changing its shape or step count."),
-            inputs=[io.Sigmas.Input("sigmas"), io.Float.Input("start_sigma", default=1.0, min=0.0, max=5000.0, step=0.01, round=False), io.Float.Input("end_sigma", default=0.0, min=0.0, max=5000.0, step=0.01, round=False)],
-            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas")],
+            description=("Stretches a noise schedule to match exact start and end noise levels while keeping the same curve shape and number of steps."),
+            inputs=[
+                io.Sigmas.Input("sigmas", tooltip="Input noise schedule to rescale."),
+                io.Float.Input("start_sigma", default=1.0, min=0.0, max=5000.0, step=0.01, round=False, tooltip="Target starting noise level for the first step."),
+                io.Float.Input("end_sigma", default=0.0, min=0.0, max=5000.0, step=0.01, round=False, tooltip="Target ending noise level for the last step."),
+            ],
+            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas", tooltip="Rescaled noise schedule with the same step count.")],
         )
 
     @classmethod
@@ -100,9 +108,9 @@ class UC_DiscardPenultimateSigma(io.ComfyNode):
             node_id="UC_DiscardPenultimateSigma",
             display_name="Discard Penultimate Sigma",
             category="sampling/custom_sampling/schedulers",
-            description=("Removes the second-to-last sigma while preserving the terminal sigma."),
-            inputs=[io.Sigmas.Input("sigmas")],
-            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas")],
+            description=("Drops the second-to-last noise step while keeping the final end step. This often sharpens fine detail at the end of generation."),
+            inputs=[io.Sigmas.Input("sigmas", tooltip="Input noise schedule to shorten by one step.")],
+            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas", tooltip="Noise schedule with the second-to-last step removed.")],
         )
 
     @classmethod
@@ -118,14 +126,15 @@ class UC_SigmoidOffsetScheduler(io.ComfyNode):
             node_id="UC_SigmoidOffsetScheduler",
             display_name="Sigmoid Offset Scheduler",
             category="sampling/custom_sampling/schedulers",
+            description="Builds a smooth S-curve noise schedule that lets you control how fast generation moves from layout to fine detail.",
             inputs=[
-                io.Model.Input("model"),
-                io.Int.Input("steps", default=30, min=1, max=10000),
-                io.Float.Input("square_k", default=1.0, min=0.0, max=10.0, step=0.01, tooltip="Higher values make the denoising transition sharper."),
-                io.Float.Input("base_c", default=0.5, min=-5.0, max=5.0, step=0.01, tooltip="Move more denoising earlier or later."),
-                io.Float.Input("start_sigma", default=1.0, min=0.0, max=1.0, step=0.001, tooltip="Adjust initial denoising strength. 1 leaves it unchanged."),
+                io.Model.Input("model", tooltip="Model used to determine the valid noise range for this schedule."),
+                io.Int.Input("steps", default=30, min=1, max=10000, tooltip="Number of sampling steps to generate. More steps usually give cleaner detail but take longer."),
+                io.Float.Input("square_k", default=1.0, min=0.0, max=10.0, step=0.01, tooltip="Controls how sharply the schedule shifts from big layout changes to fine details. Higher values make that switch faster."),
+                io.Float.Input("base_c", default=0.5, min=-5.0, max=5.0, step=0.01, tooltip="Shifts where most of the image cleanup happens. Move it one way to spend more steps on early layout, or the other way for late details."),
+                io.Float.Input("start_sigma", default=1.0, min=0.0, max=1.0, step=0.001, tooltip="Sets how strong the starting noise is. 1 keeps full starting strength; lower values keep more of the input image."),
             ],
-            outputs=[io.Sigmas.Output()],
+            outputs=[io.Sigmas.Output(tooltip="Noise schedule ready to connect to a custom sampler.")],
         )
 
     @classmethod
@@ -148,12 +157,12 @@ class UC_PowerShiftScheduler(io.ComfyNode):
             node_id="UC_PowerShiftScheduler",
             display_name="Power Shift Scheduler",
             category="sampling/custom_sampling/schedulers",
-            description=(f"Builds a power-shaped sigma schedule. {SIGMA_RESCALE_I2I_RECOMMENDATION} {SIGMA_DISCARD_RECOMMENDATION}"),
+            description=(f"Builds a curved noise schedule where you can control how fast noise drops from start to finish. {SIGMA_RESCALE_I2I_RECOMMENDATION} {SIGMA_DISCARD_RECOMMENDATION}"),
             inputs=[
-                io.Model.Input("model"),
-                io.Int.Input("steps", default=20, min=3, max=1000),
-                io.Float.Input("power", default=2.0, min=0.0, max=5.0, step=0.001, tooltip="Changes how denoising steps are spread. Higher values make the change stronger."),
-                io.Float.Input("midpoint_shift", default=1.0, min=0.0, max=5.0, step=0.001, tooltip="Move more denoising toward the start or end of sampling."),
+                io.Model.Input("model", tooltip="Model used to determine the valid noise range for this schedule."),
+                io.Int.Input("steps", default=20, min=3, max=1000, tooltip="Number of sampling steps to generate. More steps usually give cleaner detail but take longer."),
+                io.Float.Input("power", default=2.0, min=0.0, max=5.0, step=0.001, tooltip="Controls how steeply steps are bunched toward the start or end. Higher values make the curve stronger."),
+                io.Float.Input("midpoint_shift", default=1.0, min=0.0, max=5.0, step=0.001, tooltip="Shifts the middle of the noise curve so more steps focus on early layout or on late fine detail."),
             ],
             outputs=[io.Sigmas.Output(tooltip=(f"{SIGMA_RESCALE_I2I_RECOMMENDATION} {SIGMA_DISCARD_RECOMMENDATION}"))],
         )
@@ -174,14 +183,14 @@ class UC_RadianceShiftScheduler(io.ComfyNode):
             node_id="UC_RadianceShiftScheduler",
             display_name="Radiance Shift Scheduler",
             category="sampling/custom_sampling/schedulers",
-            description=(f"Builds the Radiance power-shift schedule with its compensated step count and penultimate sigma removal. {SIGMA_RESCALE_I2I_RECOMMENDATION}"),
+            description=("Builds the Radiance step schedule with adjusted step spacing and the second-to-last step removed. For image-to-image edits, connect Sigma Rescale to lower the starting noise level."),
             inputs=[
-                io.Model.Input("model"),
-                io.Int.Input("steps", default=20, min=3, max=1000),
-                io.Float.Input("power", default=2.4, min=0.0, max=5.0, step=0.001, tooltip="Changes how Radiance denoising steps are spread. Higher values make the change stronger."),
-                io.Float.Input("midpoint_shift", default=0.98, min=0.0, max=5.0, step=0.001, tooltip="Move more Radiance denoising toward the start or end of sampling."),
+                io.Model.Input("model", tooltip="Model used to match the step schedule to its noise behavior."),
+                io.Int.Input("steps", default=20, min=3, max=1000, tooltip="Total number of generation steps. More steps take longer and can add detail."),
+                io.Float.Input("power", default=2.4, min=0.0, max=5.0, step=0.001, tooltip="Controls how sharply step sizes change from start to finish. Higher values concentrate more work into fewer steps."),
+                io.Float.Input("midpoint_shift", default=0.98, min=0.0, max=5.0, step=0.001, tooltip="Shifts where most of the change happens. Raise or lower to spend more steps on early layout or late fine detail."),
             ],
-            outputs=[io.Sigmas.Output(tooltip=SIGMA_RESCALE_I2I_RECOMMENDATION)],
+            outputs=[io.Sigmas.Output(tooltip="Radiance step schedule for your sampler. For image-to-image edits, pass it through Sigma Rescale to lower the starting noise.")],
         )
 
     @classmethod
@@ -200,9 +209,12 @@ class UC_SigmaCurveFromPointsScheduler(io.ComfyNode):
             node_id="UC_SigmaCurveFromPointsScheduler",
             display_name="From Points Scheduler",
             category="sampling/custom_sampling/schedulers",
-            description=(f"Interpolates a sigma schedule from configurable points. {SIGMA_RESCALE_I2I_RECOMMENDATION} {SIGMA_DISCARD_RECOMMENDATION}"),
-            inputs=[io.Int.Input("steps", default=8, min=1, max=1000), io.String.Input("custom_points", default=DEFAULT_SIGMA_POINTS_TEXT, multiline=False, optional=True, tooltip="Comma-separated points that shape the denoising schedule.")],
-            outputs=[io.Sigmas.Output(tooltip=(f"{SIGMA_RESCALE_I2I_RECOMMENDATION} {SIGMA_DISCARD_RECOMMENDATION}"))],
+            description=("Builds a custom step schedule by connecting the points you type in. For image-to-image, lower the start noise with Sigma Rescale; if results look harsh, try Discard Penultimate Sigma."),
+            inputs=[
+                io.Int.Input("steps", default=8, min=1, max=1000, tooltip="Total number of generation steps to build along your curve."),
+                io.String.Input("custom_points", default=DEFAULT_SIGMA_POINTS_TEXT, multiline=False, optional=True, tooltip="Comma-separated noise levels from start to finish that define the shape of your step schedule."),
+            ],
+            outputs=[io.Sigmas.Output(tooltip="Custom step schedule for your sampler. For image-to-image, pass through Sigma Rescale; drop the second-to-last step with Discard Penultimate Sigma if needed.")],
         )
 
     @classmethod
@@ -224,9 +236,12 @@ class UC_SigmaCurvePchipScheduler(io.ComfyNode):
             node_id="UC_SigmaCurvePchipScheduler",
             display_name="PCHIP Scheduler",
             category="sampling/custom_sampling/schedulers",
-            description=(f"Interpolates a monotonic PCHIP sigma schedule from configurable points. {SIGMA_RESCALE_I2I_RECOMMENDATION} {SIGMA_DISCARD_RECOMMENDATION}"),
-            inputs=[io.Int.Input("steps", default=8, min=1, max=2000), io.String.Input("custom_points", default=DEFAULT_SIGMA_POINTS_TEXT, multiline=False, optional=True, tooltip="Comma-separated points that shape the denoising schedule.")],
-            outputs=[io.Sigmas.Output(tooltip=(f"{SIGMA_RESCALE_I2I_RECOMMENDATION} {SIGMA_DISCARD_RECOMMENDATION}"))],
+            description=("Builds a smooth, steadily dropping step schedule from the points you type in without overshooting. For image-to-image, connect Sigma Rescale; try Discard Penultimate Sigma if needed."),
+            inputs=[
+                io.Int.Input("steps", default=8, min=1, max=2000, tooltip="Total number of generation steps to build along your curve."),
+                io.String.Input("custom_points", default=DEFAULT_SIGMA_POINTS_TEXT, multiline=False, optional=True, tooltip="Comma-separated noise levels from start to finish. Values are joined with a smooth curve that never bumps upward."),
+            ],
+            outputs=[io.Sigmas.Output(tooltip="Smooth custom step schedule for your sampler. For image-to-image, pass through Sigma Rescale; drop the second-to-last step with Discard Penultimate Sigma if needed.")],
         )
 
     @classmethod
@@ -248,9 +263,12 @@ class UC_DMADSchedule(io.ComfyNode):
             node_id="UC_DMADSchedule",
             display_name="DMAD Schedule",
             category="sampling/custom_sampling/schedulers",
-            description="Shifted linear sigma schedule for DMAD/DMD2 distilled models (e.g. 4-step MiniMax H3).",
-            inputs=[io.Int.Input("steps", default=4, min=1, max=1000, tooltip="Number of model evaluations (4 for DMAD student)."), io.Float.Input("shift", default=12.0, min=0.0, max=100.0, step=0.1, tooltip="Time shift for the sigma schedule (12.0 for H3 video).")],
-            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas")],
+            description="Creates a fast, few-step noise schedule for DMAD and DMD2 models (such as 4-step MiniMax H3).",
+            inputs=[
+                io.Int.Input("steps", default=4, min=1, max=1000, tooltip="Number of generation steps to run. Use 4 for the standard DMAD model."),
+                io.Float.Input("shift", default=12.0, min=0.0, max=100.0, step=0.1, tooltip="Shifts how steps are spaced between early layout and late detail. Use 12.0 for MiniMax H3 video."),
+            ],
+            outputs=[io.Sigmas.Output("sigmas", display_name="sigmas", tooltip="Step schedule ready to connect to your sampler.")],
         )
 
     @classmethod
@@ -270,7 +288,7 @@ class UC_PiFlowScheduler(io.ComfyNode):
             key="custom",
             inputs=[
                 io.Int.Input("steps", default=4, min=1, max=4096, tooltip="Number of generation steps. Typically 2 or 4 for pi-H3 adapters."),
-                io.Float.Input("min_raw_t", default=0.0, min=0.0, max=1.0, step=0.001, tooltip="Lowest step level before the final clean output. Leave at 0.0 (default) for pi-H3."),
+                io.Float.Input("min_raw_t", default=0.0, min=0.0, max=1.0, step=0.001, tooltip="Lowest noise level before the final step finishes the output. Leave at 0.0 for pi-H3."),
                 io.Float.Input("max_raw_t", default=1.0, min=0.0, max=1.0, step=0.001, tooltip="Starting noise level before the model shift is applied. 1.0 matches pi-H3 v1.5; 0.96/0.93 match pi-H3 v1 4-step/2-step."),
                 io.Float.Input("final_step_size_scale", default=0.5, min=0.01, max=10.0, step=0.01, tooltip="Size of the final step to the clean output compared to earlier steps. 0.5 matches pi-H3 v1.5; 0.6 matches pi-H3 v1. Smaller makes the last step gentler."),
             ],
@@ -281,7 +299,7 @@ class UC_PiFlowScheduler(io.ComfyNode):
             category="sampling/custom_sampling/schedulers",
             description="Creates a few-step noise schedule for pi-H3 and pi-Flow models with a shorter final step matched to the connected model.",
             inputs=[
-                io.Model.Input("model", tooltip="Model used to match the schedule to its flow shift. Connect after MiniMaxH3SigmaShift if you changed the default shift."),
+                io.Model.Input("model", tooltip="Model used to match step spacing to its timing shift. Connect this after MiniMaxH3SigmaShift if you changed the default shift."),
                 io.DynamicCombo.Input(
                     "preset",
                     options=preset_options,
@@ -316,14 +334,14 @@ class UC_SigmasPreview(io.ComfyNode):
             node_id="UC_SigmasPreview",
             display_name="Sigmas Preview",
             category="sampling/custom_sampling/schedulers",
-            description=("Renders a graph preview of a sigma schedule and optionally prints a step-by-step table breakdown."),
+            description=("Draws a chart of a step schedule so you can inspect how steps are spaced, and can optionally print the numbers as a table."),
             is_output_node=True,
             inputs=[
-                io.Sigmas.Input("sigmas", tooltip="Sigma schedule to plot and preview."),
-                io.Boolean.Input("print_as_list", default=False, tooltip="When true, prints step numbers, sigma values, normalized progress, and step sizes to console."),
+                io.Sigmas.Input("sigmas", tooltip="Step schedule to draw on the chart."),
+                io.Boolean.Input("print_as_list", default=False, tooltip="When enabled, prints each step number, noise level, overall progress, and step size in the terminal log."),
                 io.String.Input("line_color", default="blue", tooltip="Color of plotted curve and step points on graph (e.g. 'blue', 'red', '#1f77b4')."),
             ],
-            outputs=[io.Image.Output("image", display_name="image", tooltip="Plotted sigma curve preview image as a standard image tensor.")],
+            outputs=[io.Image.Output("image", display_name="image", tooltip="Preview chart image showing the step schedule curve and step points.")],
         )
 
     @classmethod

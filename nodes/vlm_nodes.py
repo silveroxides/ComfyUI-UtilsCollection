@@ -1,14 +1,16 @@
 from comfy_api.latest import io
+
 from ..helpers.text_helpers import get_vlm_preset_response_schema
-from ..vlm_presets import additional_instructions_vlm, system_instructions_vlm, system_query_additional_vlm, system_query_raw_vlm
-from ..vlm_legacy_presets import legacy_system_instructions_vlm
 from ..vlm_experimental_presets import system_instructions_vlm_experimental
+from ..vlm_legacy_presets import legacy_system_instructions_vlm
 from ..vlm_motion_presets import motion_system_instructions_vlm
+from ..vlm_presets import additional_instructions_vlm, system_instructions_vlm, system_query_additional_vlm, system_query_raw_vlm
 
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
 
 
 class UC_VLMSysInstrPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         return system_instructions_vlm
@@ -22,10 +24,10 @@ class UC_VLMSysInstrPresets(io.ComfyNode):
             node_id="UC_VLMSysInstrPresets",
             display_name="VLM System Instruction Presets",
             category="advanced/text",
-            inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_preset", options=options, default=default, tooltip="Select the system instruction preset. JSON layout presets also output a paired Gemini response_schema.")],
+            inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_preset", options=options, default=default, tooltip="Pick a ready-made instruction for the text/vision model. JSON layout presets also output a matching format rule for structured replies.")],
             outputs=[
                 io.String.Output(display_name="system_instruction", tooltip="Selected VLM system instruction text."),
-                ResponseSchema.Output("response_schema", display_name="response_schema", tooltip="Paired Gemini response schema for JSON presets (moss_image_json_instruction* and ideogram_4_json_instruction*). Connect to the Gemini node's Response format input."),
+                ResponseSchema.Output("response_schema", display_name="response_schema", tooltip="Matching format rule for JSON presets so the model replies in the exact required fields. Connect to the response_schema or Response format input."),
             ],
         )
 
@@ -37,6 +39,7 @@ class UC_VLMSysInstrPresets(io.ComfyNode):
 
 
 class UC_VLMSysInstrPresetsExperimental(UC_VLMSysInstrPresets):
+
     @classmethod
     def get_presets(cls):
         return system_instructions_vlm_experimental
@@ -50,8 +53,8 @@ class UC_VLMSysInstrPresetsExperimental(UC_VLMSysInstrPresets):
             node_id="UC_VLMSysInstrPresetsExperimental",
             display_name="VLM System Instruction Presets Experimental",
             category="advanced/text",
-            inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_preset_experimental", options=options, default=default)],
-            outputs=[io.String.Output(display_name="system_instruction")],
+            inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_preset_experimental", options=options, default=default, tooltip="Pick an experimental instruction preset for the vision/text model.")],
+            outputs=[io.String.Output(display_name="system_instruction", tooltip="The selected instruction text to guide how the model writes its reply.")],
         )
 
     @classmethod
@@ -61,6 +64,7 @@ class UC_VLMSysInstrPresetsExperimental(UC_VLMSysInstrPresets):
 
 
 class UC_VLMSysInstrLegacyPresets(UC_VLMSysInstrPresets):
+
     @classmethod
     def get_presets(cls):
         return legacy_system_instructions_vlm
@@ -70,9 +74,7 @@ class UC_VLMSysInstrLegacyPresets(UC_VLMSysInstrPresets):
         presets = cls.get_presets()
         options = sorted(presets)
         default = options[0] if options else ""
-        return io.Schema(
-            node_id="UC_VLMSysInstrLegacyPresets", display_name="VLM System Instruction Legacy Presets", category="advanced/text", inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_legacy_preset", options=options, default=default)], outputs=[io.String.Output(display_name="system_instruction")]
-        )
+        return io.Schema(node_id="UC_VLMSysInstrLegacyPresets", display_name="VLM System Instruction Legacy Presets", category="advanced/text", inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_legacy_preset", options=options, default=default, tooltip="Pick an older saved instruction preset for the vision/text model.")], outputs=[io.String.Output(display_name="system_instruction", tooltip="The selected instruction text to guide how the model writes its reply.")])
 
     @classmethod
     def execute(cls, preset) -> io.NodeOutput:
@@ -81,6 +83,7 @@ class UC_VLMSysInstrLegacyPresets(UC_VLMSysInstrPresets):
 
 
 class UC_VLMSysInstrMotionPresets(UC_VLMSysInstrPresets):
+
     @classmethod
     def get_presets(cls):
         return motion_system_instructions_vlm
@@ -90,9 +93,7 @@ class UC_VLMSysInstrMotionPresets(UC_VLMSysInstrPresets):
         presets = cls.get_presets()
         options = sorted(presets)
         default = options[0] if options else ""
-        return io.Schema(
-            node_id="UC_VLMSysInstrMotionPresets", display_name="VLM System Instruction Motion Presets", category="advanced/text", inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_motion_preset", options=options, default=default)], outputs=[io.String.Output(display_name="system_instruction")]
-        )
+        return io.Schema(node_id="UC_VLMSysInstrMotionPresets", display_name="VLM System Instruction Motion Presets", category="advanced/text", inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_motion_preset", options=options, default=default, tooltip="Pick a motion-focused instruction preset for describing video movement.")], outputs=[io.String.Output(display_name="system_instruction", tooltip="The selected instruction text to guide how the model describes motion.")])
 
     @classmethod
     def execute(cls, preset) -> io.NodeOutput:
@@ -101,6 +102,7 @@ class UC_VLMSysInstrMotionPresets(UC_VLMSysInstrPresets):
 
 
 class UC_VLMSysQueryAddPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         base_names = set()
@@ -116,8 +118,8 @@ class UC_VLMSysQueryAddPresets(io.ComfyNode):
             node_id="UC_VLMSysQueryAddPresets",
             display_name="VLM System Query Add Presets",
             category="advanced/text",
-            inputs=[io.Combo.Input("preset", display_name="vlm_system_query_add_preset", options=options, default=default), io.String.Input("text", multiline=True, default="")],
-            outputs=[io.String.Output(display_name="system_instruction")],
+            inputs=[io.Combo.Input("preset", display_name="vlm_system_query_add_preset", options=options, default=default, tooltip="Pick extra instructions to add onto your existing text."), io.String.Input("text", multiline=True, default="", tooltip="Existing instruction text that the selected extra rules will be added to.")],
+            outputs=[io.String.Output(display_name="system_instruction", tooltip="Combined instruction text with the chosen extra rules added.")],
         )
 
     @classmethod
@@ -128,11 +130,12 @@ class UC_VLMSysQueryAddPresets(io.ComfyNode):
 
 
 class UC_VLMSysQueryRawPresets(io.ComfyNode):
+
     @classmethod
     def define_schema(cls):
         options = sorted(system_query_raw_vlm)
         default = options[0] if options else ""
-        return io.Schema(node_id="UC_VLMSysQueryRawPresets", display_name="VLM System Query Raw Presets", category="advanced/text", inputs=[io.Combo.Input("preset", display_name="vlm_system_query_raw_preset", options=options, default=default)], outputs=[io.String.Output(display_name="system_query")])
+        return io.Schema(node_id="UC_VLMSysQueryRawPresets", display_name="VLM System Query Raw Presets", category="advanced/text", inputs=[io.Combo.Input("preset", display_name="vlm_system_query_raw_preset", options=options, default=default, tooltip="Pick a ready-made extra rule text to output on its own.")], outputs=[io.String.Output(display_name="system_query", tooltip="The selected extra rule text.")])
 
     @classmethod
     def execute(cls, preset) -> io.NodeOutput:
@@ -140,6 +143,7 @@ class UC_VLMSysQueryRawPresets(io.ComfyNode):
 
 
 class UC_VLMSysInstrAdvPresets(io.ComfyNode):
+
     @classmethod
     def get_presets(cls):
         return system_instructions_vlm
@@ -158,14 +162,14 @@ class UC_VLMSysInstrAdvPresets(io.ComfyNode):
             display_name="VLM System Instruction Advanced Presets",
             category="advanced/text",
             inputs=[
-                io.Combo.Input("preset", display_name="vlm_system_instruction_advanced_preset", options=options, default=default, tooltip="Select the system instruction preset. JSON layout presets also output a paired Gemini response_schema."),
-                io.Boolean.Input("jailbreak", default=False, tooltip="Wrap the system instruction with the configured jailbreak prefix and suffix."),
-                io.String.Input("system_query", multiline=True, default="", tooltip="Optional high-priority system query instructions appended to the preset."),
-                io.String.Input("user_query", multiline=True, default="", tooltip="Optional user query instructions appended to the preset."),
+                io.Combo.Input("preset", display_name="vlm_system_instruction_advanced_preset", options=options, default=default, tooltip="Pick a ready-made instruction for the text/vision model. JSON layout presets also output a matching format rule for structured replies."),
+                io.Boolean.Input("jailbreak", default=False, tooltip="When on, adds extra wording before and after the instruction to reduce unnecessary refusals."),
+                io.String.Input("system_query", multiline=True, default="", tooltip="Optional extra must-follow rules added after the preset instruction."),
+                io.String.Input("user_query", multiline=True, default="", tooltip="Optional extra request details added after the preset instruction."),
             ],
             outputs=[
                 io.String.Output(display_name="system_instruction", tooltip="Assembled VLM system instruction text."),
-                ResponseSchema.Output("response_schema", display_name="response_schema", tooltip="Paired Gemini response schema for JSON presets (moss_image_json_instruction* and ideogram_4_json_instruction*). Connect to the Gemini node's Response format input."),
+                ResponseSchema.Output("response_schema", display_name="response_schema", tooltip="Matching format rule for JSON presets so the model replies in the exact required fields. Connect to the response_schema or Response format input."),
             ],
         )
 
@@ -215,6 +219,7 @@ class UC_VLMSysInstrAdvPresets(io.ComfyNode):
 
 
 class UC_VLMSysInstrAdvPresetsExperimental(UC_VLMSysInstrAdvPresets):
+
     @classmethod
     def get_presets(cls):
         return system_instructions_vlm_experimental
@@ -228,8 +233,8 @@ class UC_VLMSysInstrAdvPresetsExperimental(UC_VLMSysInstrAdvPresets):
             node_id="UC_VLMSysInstrAdvPresetsExperimental",
             display_name="VLM System Instruction Advanced Presets Experimental",
             category="advanced/text",
-            inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_advanced_preset_experimental", options=options, default=default), io.Boolean.Input("jailbreak", default=False), io.String.Input("system_query", multiline=True, default=""), io.String.Input("user_query", multiline=True, default="")],
-            outputs=[io.String.Output(display_name="system_instruction")],
+            inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_advanced_preset_experimental", options=options, default=default, tooltip="Pick an experimental instruction preset for the vision/text model."), io.Boolean.Input("jailbreak", default=False, tooltip="When on, adds extra wording before and after the instruction to reduce unnecessary refusals."), io.String.Input("system_query", multiline=True, default="", tooltip="Optional extra must-follow rules added after the preset instruction."), io.String.Input("user_query", multiline=True, default="", tooltip="Optional extra request details added after the preset instruction.")],
+            outputs=[io.String.Output(display_name="system_instruction", tooltip="Combined instruction text ready to send to your vision/text model.")],
         )
 
     @classmethod
@@ -238,6 +243,7 @@ class UC_VLMSysInstrAdvPresetsExperimental(UC_VLMSysInstrAdvPresets):
 
 
 class UC_VLMSysInstrAdvMotionPresets(UC_VLMSysInstrAdvPresets):
+
     @classmethod
     def get_presets(cls):
         return motion_system_instructions_vlm
@@ -251,8 +257,8 @@ class UC_VLMSysInstrAdvMotionPresets(UC_VLMSysInstrAdvPresets):
             node_id="UC_VLMSysInstrAdvMotionPresets",
             display_name="VLM System Instruction Advanced Motion Presets",
             category="advanced/text",
-            inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_advanced_motion_preset", options=options, default=default), io.Boolean.Input("jailbreak", default=False), io.String.Input("system_query", multiline=True, default=""), io.String.Input("user_query", multiline=True, default="")],
-            outputs=[io.String.Output(display_name="system_instruction")],
+            inputs=[io.Combo.Input("preset", display_name="vlm_system_instruction_advanced_motion_preset", options=options, default=default, tooltip="Pick a motion-focused instruction preset for describing video movement."), io.Boolean.Input("jailbreak", default=False, tooltip="When on, adds extra wording before and after the instruction to reduce unnecessary refusals."), io.String.Input("system_query", multiline=True, default="", tooltip="Optional extra must-follow rules added after the preset instruction."), io.String.Input("user_query", multiline=True, default="", tooltip="Optional extra request details added after the preset instruction.")],
+            outputs=[io.String.Output(display_name="system_instruction", tooltip="Combined motion instruction text ready to send to your vision/text model.")],
         )
 
     @classmethod

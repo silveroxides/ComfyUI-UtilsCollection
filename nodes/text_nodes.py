@@ -10,7 +10,7 @@ class UC_BoldFrakturTextStyle(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="UC_BoldFrakturTextStyle", display_name="Bold Fraktur Text style", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text to style...")], outputs=[io.String.Output(display_name="fraktur_text")])
+        return io.Schema(node_id="UC_BoldFrakturTextStyle", display_name="Bold Fraktur Text style", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text to style...", tooltip="Plain text to turn into bold Gothic-style letters.")], outputs=[io.String.Output(display_name="fraktur_text", tooltip="Text converted into bold Gothic-style letters.")])
 
     @classmethod
     def execute(cls, text: str) -> io.NodeOutput:
@@ -22,7 +22,7 @@ class UC_UnBoldFrakturTextStyle(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="UC_UnBoldFrakturTextStyle", display_name="UnBoldFrakturTextStyle", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter styled text to convert back...")], outputs=[io.String.Output(display_name="plain_text")])
+        return io.Schema(node_id="UC_UnBoldFrakturTextStyle", display_name="UnBoldFrakturTextStyle", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter styled text to convert back...", tooltip="Bold Gothic-style text to turn back into normal letters.")], outputs=[io.String.Output(display_name="plain_text", tooltip="Text converted back to normal plain letters.")])
 
     @classmethod
     def execute(cls, text: str) -> io.NodeOutput:
@@ -34,7 +34,7 @@ class UC_WordJoiner(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="UC_WordJoiner", display_name="Word Joiner", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text to join...")], outputs=[io.String.Output(display_name="joined_text")])
+        return io.Schema(node_id="UC_WordJoiner", display_name="Word Joiner", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text to join...", tooltip="Text to add invisible spacers between characters so words stay glued together.")], outputs=[io.String.Output(display_name="joined_text", tooltip="Text with invisible word-joining characters added.")])
 
     @classmethod
     def execute(cls, text: str) -> io.NodeOutput:
@@ -46,7 +46,7 @@ class UC_UnWordJoiner(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="UC_UnWordJoiner", display_name="Remove Word Joiners", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text with joiners...")], outputs=[io.String.Output(display_name="unjoined_text")])
+        return io.Schema(node_id="UC_UnWordJoiner", display_name="Remove Word Joiners", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter text with joiners...", tooltip="Text that has invisible word-joining characters you want to remove.")], outputs=[io.String.Output(display_name="unjoined_text", tooltip="Text with invisible word-joining characters removed.")])
 
     @classmethod
     def execute(cls, text: str) -> io.NodeOutput:
@@ -58,7 +58,7 @@ class UC_JSONMinifyRepair(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="UC_JSONMinifyRepair", display_name="JSON Minify and Repair", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter prettified or malformed JSON here...")], outputs=[io.String.Output(display_name="json_text")])
+        return io.Schema(node_id="UC_JSONMinifyRepair", display_name="JSON Minify and Repair", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter prettified or malformed JSON here...", tooltip="Structured JSON text to clean up, fix small mistakes in, and shrink onto one line.")], outputs=[io.String.Output(display_name="json_text", tooltip="Cleaned and shortened JSON text on a single line.")])
 
     @classmethod
     def execute(cls, text: str) -> io.NodeOutput:
@@ -70,7 +70,7 @@ class UC_StringUnescape(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="UC_StringUnescape", display_name="String Unescape", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter string with escaped characters...")], outputs=[io.String.Output(display_name="unescaped_text")])
+        return io.Schema(node_id="UC_StringUnescape", display_name="String Unescape", category="advanced/text", inputs=[io.String.Input("text", multiline=True, default="", placeholder="Enter string with escaped characters...", tooltip="Text containing typed escape codes like \\n or \\t to turn into real line breaks and tabs.")], outputs=[io.String.Output(display_name="unescaped_text", tooltip="Text with escape codes replaced by real characters like line breaks and quotes.")])
 
     @classmethod
     def execute(cls, text: str) -> io.NodeOutput:
@@ -82,13 +82,13 @@ class UC_TextConcatenateAutogrow(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        text_template = io.Autogrow.TemplateNames(io.AnyType.Input("text", optional=True), names=[f"text_{index}" for index in range(1, 101)], min=0)
+        text_template = io.Autogrow.TemplateNames(io.AnyType.Input("text", optional=True, tooltip="Piece of text to join with the other connected pieces."), names=[f"text_{index}" for index in range(1, 101)], min=0)
         return io.Schema(
             node_id="UC_TextConcatenateAutogrow",
             display_name="Concatenate Text (Autogrow)",
             category="advanced/text",
             inputs=[io.AnyType.Input("delimiter", optional=True, tooltip="Text placed between each connected input."), io.Autogrow.Input("text_inputs", template=text_template, optional=True, tooltip="Values joined in their input order.")],
-            outputs=[io.String.Output(display_name="concatenated_text")],
+            outputs=[io.String.Output(display_name="concatenated_text", tooltip="All connected text pieces joined into one string.")],
         )
 
     @classmethod
@@ -102,14 +102,14 @@ class UC_TextConcatenateListsAutogrow(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        text_template = io.Autogrow.TemplateNames(io.AnyType.Input("text", optional=True), names=[f"text_{index}" for index in range(1, 101)], min=0)
+        text_template = io.Autogrow.TemplateNames(io.AnyType.Input("text", optional=True, tooltip="Text value or list of text values to join in order."), names=[f"text_{index}" for index in range(1, 101)], min=0)
         return io.Schema(
             node_id="UC_TextConcatenateListsAutogrow",
             display_name="Concatenate Text Lists (Autogrow)",
             category="advanced/text",
             is_input_list=True,
             inputs=[io.AnyType.Input("delimiter", optional=True, tooltip="Use one delimiter for every output, or one delimiter per output."), io.Autogrow.Input("text_inputs", template=text_template, optional=True, tooltip="Use one value for every output, or one value per output.")],
-            outputs=[io.String.Output("concatenated_text", display_name="concatenated_text", is_output_list=True)],
+            outputs=[io.String.Output("concatenated_text", display_name="concatenated_text", is_output_list=True, tooltip="List of joined text strings created from the connected values.")],
         )
 
     @classmethod
@@ -121,7 +121,7 @@ class UC_Newline(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        return io.Schema(node_id="UC_Newline", display_name=r"\n", category="advanced/text", inputs=[], outputs=[io.String.Output(display_name=r"\n")])
+        return io.Schema(node_id="UC_Newline", display_name=r"\n", category="advanced/text", inputs=[], outputs=[io.String.Output(display_name=r"\n", tooltip="Outputs a single blank line break character to use as a separator.")])
 
     @classmethod
     def execute(cls) -> io.NodeOutput:
@@ -138,11 +138,11 @@ class UC_LoadTextFilePath(io.ComfyNode):
             category="advanced/text",
             description="Loads any file as text from a path and outputs entries split by the chosen delimiter as a list.",
             inputs=[
-                io.String.Input("file_path", multiline=False, placeholder="path/to/file.txt or X:/path/to/file.txt", tooltip="Path to the file. Must stay inside ComfyUI's input, output, or temp directory. Supports absolute or relative paths with any OS slash format."),
-                io.Combo.Input("delimiter", options=TEXT_FILE_DELIMITER_OPTIONS, default="Newline [\n] or [\r\n]", tooltip="Delimiter used to split the file content into list entries."),
+                io.String.Input("file_path", multiline=False, placeholder="path/to/file.txt or X:/path/to/file.txt", tooltip="Path to the text file inside ComfyUI's input, output, or temp folder. Works with full or relative paths and either / or \\ slashes."),
+                io.Combo.Input("delimiter", options=TEXT_FILE_DELIMITER_OPTIONS, default="Newline [\n] or [\r\n]", tooltip="Character or text that breaks the file into separate items in the output list."),
                 io.String.Input("custom_delimiter", multiline=False, default="", optional=True, tooltip="Custom delimiter string used when 'Custom' is selected."),
-                io.Boolean.Input("trim_entries", default=True, tooltip="Strip leading and trailing whitespace from each split entry."),
-                io.Boolean.Input("skip_empty", default=True, tooltip="Omit empty entries produced by splitting."),
+                io.Boolean.Input("trim_entries", default=True, tooltip="When on, removes extra spaces and blank lines from the start and end of each item."),
+                io.Boolean.Input("skip_empty", default=True, tooltip="When on, leaves out blank items created when splitting the file."),
             ],
             outputs=[io.String.Output("text_list", display_name="text_list", is_output_list=True, tooltip="List of text entries separated by the selected delimiter.")],
         )
@@ -181,12 +181,12 @@ class UC_LoadTextDirectory(io.ComfyNode):
             node_id="UC_LoadTextDirectory",
             display_name="Load Texts (Directory)",
             category="advanced/text",
-            description="Loads .txt files from a directory in alphabetical order as a list of full file strings.",
+            description="Reads .txt files from a folder in A-to-Z order and outputs each file as a full text item.",
             search_aliases=["load texts directory", "text folder", "import text directory", "batch text loader"],
             inputs=[
-                io.String.Input("directory_path", multiline=False, placeholder="path/to/text-directory", tooltip="Directory containing .txt files. Must stay inside ComfyUI's input, output, or temp directory. Files are sorted alphabetically."),
-                io.Int.Input("start_index", default=0, min=0, step=1, tooltip="Zero-based index of the first .txt file to load in sorted order."),
-                io.Int.Input("load_count", default=1, min=1, max=1024, step=1, tooltip="Maximum number of .txt files to load starting from start_index."),
+                io.String.Input("directory_path", multiline=False, placeholder="path/to/text-directory", tooltip="Folder containing your .txt files inside ComfyUI's input, output, or temp folder. Files are read in A-to-Z order."),
+                io.Int.Input("start_index", default=0, min=0, step=1, tooltip="Which file to start from in A-to-Z order. 0 starts at the first file, 1 starts at the second file."),
+                io.Int.Input("load_count", default=1, min=1, max=1024, step=1, tooltip="How many .txt files to load starting from start_index."),
             ],
             outputs=[io.String.Output("text_list", display_name="text_list", is_output_list=True, tooltip="List of file contents with one full text entry per loaded .txt file.")],
         )

@@ -46,24 +46,24 @@ class UC_MiniMaxH3RefVid(io.ComfyNode):
             node_id="UC_MiniMaxH3RefVid",
             display_name="H3 Reference Video Components",
             category="advanced/video",
-            description="Prepares video frames, audio, and matching generation dimensions for MiniMax H3 reference video workflows.",
+            description="Turns a video clip into ready-to-use frames, audio, width, height, and frame count for MiniMax H3 reference video generation.",
             search_aliases=["minimax", "h3", "reference", "video", "components", "24 fps"],
             inputs=[
-                io.Video.Input("video", tooltip="Reference clip. Its original frame rate is used to preserve playback speed when preparing 24 fps frames."),
-                MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Optional output from MiniMax H3 Clip Continuation Load. When connected, continuation frames and audio replace or prepend the opening segment frames before reference preparation and Whisper transcription."),
+                io.Video.Input("video", tooltip="The video clip to use as a reference. Keeps its original playback speed when converted to 24 frames per second."),
+                MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Optional previous-clip audio and video from MiniMax H3 Clip Continuation Load. When connected, it replaces or goes before the start of your clip before frames are prepared and speech is turned into text."),
                 io.Float.Input(
                     "megapixels",
                     default=0.5625,
                     min=0.0,
                     max=4.0,
                     step=0.0125,
-                    tooltip="Target frame size. Set to 0.0 to preserve the original aspect ratio without cropping (capped at 1.0 MP). Otherwise matches the video to the nearest standard aspect ratio from Video Resolution Selector, chooses its preferred resolution, and center-crops to fit.",
+                    tooltip="Target size for the output frames in megapixels. Leave at 0.0 to keep the video's original shape without cropping (up to 1.0 megapixel). Higher values pick the closest standard video shape, resize to that target size, and crop evenly from the edges if needed.",
                 ),
-                io.Float.Input("duration_seconds", default=0.0, min=0.0, step=0.70833, tooltip="Maximum reference duration after the start offset. 0.0 uses the remaining clip. Positive values step by 17 frames (~0.708s) on the MiniMax H3 5+17k grid at 24 fps."),
-                io.Float.Input("start_at_timestamp", default=0.0, min=0.0, step=0.1, tooltip="Seconds to skip at the start, for both video and audio. 0 skips nothing; positive values use the same H3 frame-count rounding as duration. Preview frame numbers are zero-based and the end frame is inclusive."),
-                io.Custom("WHISPER_MODEL").Input("whisper_model", optional=True, tooltip="Optional native Whisper Loader output. Transcribes the selected audio in its original language; disconnected skips transcription."),
-                io.Combo.Input("timestamp_format", options=list(VIDEO_FRAME_TIMESTAMP_FORMATS), default="00.000s", optional=True, tooltip="Timestamp formatting for transcribed audio, matching the timeline nodes."),
-                io.Boolean.Input("enable_whisper", default=True, optional=True, tooltip="When false, skips Whisper transcription and returns an empty transcript. Video and audio outputs are unchanged."),
+                io.Float.Input("duration_seconds", default=0.0, min=0.0, step=0.70833, tooltip="Longest clip length (in seconds) to keep after the start point. Leave at 0.0 to use the rest of the video. Any value above 0 rounds to a valid MiniMax H3 clip length (steps of about 0.7 seconds at 24 frames per second)."),
+                io.Float.Input("start_at_timestamp", default=0.0, min=0.0, step=0.1, tooltip="How many seconds to skip from the beginning of both video and audio. Leave at 0 to start from the very beginning. Higher values snap to a valid MiniMax H3 frame step. Frame numbers in the preview start at 0 and include the last frame."),
+                io.Custom("WHISPER_MODEL").Input("whisper_model", optional=True, tooltip="Optional speech-to-text model from Whisper Loader. When connected, writes out spoken words from the selected audio in their original language. Leave disconnected to skip speech-to-text."),
+                io.Combo.Input("timestamp_format", options=list(VIDEO_FRAME_TIMESTAMP_FORMATS), default="00.000s", optional=True, tooltip="How timestamps are written next to each spoken line in the text output (for example, 00.000s)."),
+                io.Boolean.Input("enable_whisper", default=True, optional=True, tooltip="Turn off to skip turning speech into text and output an empty text box. Your video and audio outputs stay the same."),
                 io.Int.Input(
                     "segment_count",
                     display_name="segment_count",
@@ -71,21 +71,21 @@ class UC_MiniMaxH3RefVid(io.ComfyNode):
                     min=0,
                     step=1,
                     optional=True,
-                    tooltip="0 = manual (uses duration/start controls). A positive count divides the source into sequential H3-sized segments (5 + 17k frames). Non-final segments contain continuous source video and audio with zero padding, and each following segment starts on the exact next frame. Only the final segment may add padding.",
+                    tooltip="0 uses the start time and length controls manually. Set to 1 or more to split the video into back-to-back MiniMax H3 chunks of valid length. Every chunk except the last uses real video and audio with no extra filler, starting right on the next frame. Only the last chunk may pad the end if the clip runs short.",
                 ),
-                io.Int.Input("segment_index", display_name="segment_index", default=0, min=0, step=1, optional=True, tooltip="Zero-based segment index: select 0 for the first segment, 1 for the second, through segment_count minus 1. Used only when segment_count is positive."),
-                io.Boolean.Input("cache_large_clips", default=False, optional=True, tooltip="Caches prepared 24 fps clips above the 2 GB threshold (~55s at 0.5 MP or ~28s at 1.0 MP) to disk. Disabled by default so larger clips stream in memory with a warning; enable for fast repeat reads on 1–2 minute clips."),
+                io.Int.Input("segment_index", display_name="segment_index", default=0, min=0, step=1, optional=True, tooltip="Which chunk to pick when segment_count is 1 or more. 0 is the first chunk, 1 is the second, and so on up to segment_count minus 1."),
+                io.Boolean.Input("cache_large_clips", default=False, optional=True, tooltip="Saves prepared clips larger than 2 GB (about 55 seconds at 0.5 MP or 28 seconds at 1.0 MP) to your hard drive so reruns are faster. Off by default to save disk space; turn on if you run 1–2 minute clips repeatedly."),
             ],
             outputs=[
                 io.Image.Output("frames", tooltip="Prepared 24 fps frames. Connect to H3 Reference to Video's reference-video input."),
-                io.Audio.Output("audio", tooltip="Soundtrack matched to the prepared video and adjusted for H3. Missing audio at the end is filled with silence; a tiny silent tail may be added to prevent Core from cutting the start. Leave disconnected if no audio reference is wanted."),
+                io.Audio.Output("audio", tooltip="Audio matched to the prepared video length. If the clip runs out of audio early, the end is filled with silence. A tiny bit of silence may also be added at the end so ComfyUI does not accidentally clip the start of the audio. Leave disconnected if you do not want an audio reference."),
                 io.Int.Output("width", tooltip="Matching generation width in pixels."),
                 io.Int.Output("height", tooltip="Matching generation height in pixels."),
-                io.Int.Output("length", tooltip="Matching generation length in frames at 24 fps, including the H3 length adjustment."),
+                io.Int.Output("length", tooltip="Video length in frames at 24 frames per second, rounded to a valid length for MiniMax H3."),
                 io.Video.Output("video", tooltip="24 fps video built from the exact frames and audio returned by this node, including the selected resolution, crop, and duration."),
                 io.String.Output(
                     "transcribed_audio",
-                    tooltip="Word-timed phrases split before uppercase words and after commas or sentence punctuation. A lone uppercase word with a comma stays with following speech until another boundary. Countable English phrases target 4–6 dictionary syllables; unknown or ambiguous counts keep text boundaries only. Phrases averaging over one second of aligned duration per word are omitted as suspected hallucinations, including genuinely slow speech. Gaps between words do not count toward that duration. Retained words appear once. Times start at the selected clip's beginning. Empty when Whisper is disconnected or no speech/audio is available, or all phrases are filtered.",
+                    tooltip="Spoken lines with timestamps starting at 0 for the selected clip. Lines split at commas, sentence endings, and capital letters (aiming for short 4–6 syllable phrases in English). Very slow or stuck phrases averaging over 1 second per word are left out to avoid bad guesses from Whisper. Empty when no speech model is connected, there is no speech, or every line was skipped.",
                 ),
                 io.Float.Output("duration", tooltip="Matching generation duration in seconds at 24 fps (length / 24.0)."),
             ],
@@ -151,16 +151,16 @@ class UC_MiniMaxH3ClipContinuationSave(io.ComfyNode):
             node_id="UC_MiniMaxH3ClipContinuationSave",
             display_name="MiniMax H3 Clip Continuation Save",
             category="advanced/conditioning",
-            description="Saves the ending of a generated clip (latent or decoded frames/audio) so the next clip in your sequence can pick up seamlessly where it left off.",
+            description="Saves the end of a video clip (raw generator data, or images and sound) so your next clip can pick up right where this one ended.",
             inputs=[
-                io.Image.Input("images", optional=True, tooltip="Optional decoded frames from the video clip you just made. Can be left disconnected when latent is connected."),
+                io.Image.Input("images", optional=True, tooltip="Optional video frames from the clip you just made. Leave this empty if you connect latent instead."),
                 io.Audio.Input("audio", optional=True, tooltip="Optional sound track from the same clip. Can be left disconnected when latent is connected."),
-                io.Latent.Input("latent", optional=True, tooltip="Optional sampler output latent (recommended). Saves both video and audio streams directly in latent space so the next clip continues without decoding or re-encoding."),
+                io.Latent.Input("latent", optional=True, tooltip="Optional raw video and sound data straight from the sampler (best quality). Saves both video and sound directly without converting to images and back."),
                 io.Combo.Input("tail_frames", options=["5", "22", "39", "56", "73", "90"], default="22", tooltip="How many ending frames to keep for the next clip to follow (default 22 = ~0.9s)."),
-                io.String.Input("filename_prefix", default="h3_clip_continuation/clip", tooltip="Name or folder for this continuation sequence. Keep this the same on both Save and Load."),
+                io.String.Input("filename_prefix", default="h3_clip_continuation/clip", tooltip="Name or folder for the saved clip endings. Use the exact same name on both the Save and Load nodes."),
                 io.Int.Input("clip_index", default=1, min=0, max=99999, step=1, tooltip="Manual clip number. Start with 1, then increase by 1 for each new clip. Ignored when auto_index is enabled."),
-                io.Boolean.Input("auto_index", default=False, label_on="Auto (next clip number)", label_off="Manual", tooltip="When enabled, automatically numbers this clip as the next one in sequence (latest + 1). Eliminates the need for integer counters or math nodes."),
-                io.Int.Input("padded_frames", default=0, min=0, max=99999, step=1, optional=True, tooltip="Optional extra frames at the very end to skip before extracting the tail (leave at 0 if already trimmed)."),
+                io.Boolean.Input("auto_index", default=False, label_on="Auto (next clip number)", label_off="Manual", tooltip="When turned on, automatically gives this clip the next number after the last saved clip. You do not need a counter or math node."),
+                io.Int.Input("padded_frames", default=0, min=0, max=99999, step=1, optional=True, tooltip="Optional number of extra frames at the very end to skip before saving the clip ending. Leave at 0 if your clip has no extra padding."),
             ],
             outputs=[io.String.Output("path", tooltip="File path of the saved continuation data.")],
             is_output_node=True,
@@ -184,13 +184,13 @@ class UC_MiniMaxH3ClipContinuationLoad(io.ComfyNode):
             node_id="UC_MiniMaxH3ClipContinuationLoad",
             display_name="MiniMax H3 Clip Continuation Load",
             category="advanced/conditioning",
-            description="Loads a saved clip ending so your next clip continues characters, motion, and sound seamlessly.",
+            description="Loads a saved clip ending so your next clip continues characters, motion, and sound smoothly.",
             inputs=[
-                io.String.Input("filename_prefix", default="h3_clip_continuation/clip", tooltip="Name or folder for this continuation sequence. Keep this the same on both Save and Load."),
+                io.String.Input("filename_prefix", default="h3_clip_continuation/clip", tooltip="Name or folder for the saved clip endings. Use the exact same name on both the Save and Load nodes."),
                 io.Int.Input("clip_index", default=0, min=0, max=99999, step=1, tooltip="Which earlier clip to continue from. Use 0 for your first clip (nothing is loaded). Ignored when auto_index is enabled."),
-                io.Boolean.Input("auto_index", default=False, label_on="Auto (latest saved clip)", label_off="Manual", tooltip="When enabled, automatically loads the previous clip's ending. On your first run, it loads nothing so generation starts fresh. Eliminates the need for math nodes or counter primitives."),
-                io.Combo.Input("media_type", options=["video+audio", "video only", "audio only"], default="video+audio", tooltip="Select which continuation components to load. Video only ignores saved audio; audio only ignores saved video frames."),
-                io.Combo.Input("video_merge_mode", options=["replace", "prepend", "temporal fusion"], default="replace", tooltip="How previous frames blend with your prompt: 'replace' swaps opening context, 'prepend' shifts reference video later, 'temporal fusion' smoothly blends overlapping frames.", advanced=True),
+                io.Boolean.Input("auto_index", default=False, label_on="Auto (latest saved clip)", label_off="Manual", tooltip="When turned on, automatically loads the latest saved clip ending. On your first run, nothing is loaded so the video starts fresh. You do not need a counter or math node."),
+                io.Combo.Input("media_type", options=["video+audio", "video only", "audio only"], default="video+audio", tooltip="Choose what to load from the saved clip ending: both video and sound, video only, or sound only."),
+                io.Combo.Input("video_merge_mode", options=["replace", "prepend", "temporal fusion"], default="replace", tooltip="How the previous clip ending connects to your new clip: 'replace' uses it directly as the start, 'prepend' places it before your reference video, and 'temporal fusion' smoothly blends overlapping frames together.", advanced=True),
             ],
             outputs=[MiniMaxH3ClipContinuationMedia.Output("continuation_media", tooltip="Continuation data ready to connect to your clip encoder.")],
         )
@@ -245,12 +245,12 @@ class UC_MiniMaxH3ClipContinuationUnpack(io.ComfyNode):
             node_id="UC_MiniMaxH3ClipContinuationUnpack",
             display_name="MiniMax H3 Clip Continuation Unpack",
             category="advanced/conditioning",
-            description="Extracts raw images and audio directly from continuation_media, or loads them from a saved file.",
+            description="Pulls the video frames and sound track out of saved clip-ending data, either from the Load node or straight from a saved file.",
             inputs=[
-                MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Connect continuation_media from MiniMax H3 Clip Continuation Load."),
-                io.String.Input("filename_prefix", default="h3_clip_continuation/clip", optional=True, tooltip="File name used by Save. Used when continuation_media is disconnected."),
+                MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Saved clip-ending data from the Load node. Leave empty to load directly from filename_prefix and clip_index below."),
+                io.String.Input("filename_prefix", default="h3_clip_continuation/clip", optional=True, tooltip="Folder and name used when saving clip endings. Only used when continuation_media is not connected."),
                 io.Int.Input("clip_index", default=0, min=0, max=99999, step=1, optional=True, tooltip="Which clip to load directly when continuation_media is disconnected. 0 returns nothing."),
-                io.Combo.Input("media_type", options=["video+audio", "video only", "audio only"], default="video+audio", optional=True, tooltip="Select which continuation components to output."),
+                io.Combo.Input("media_type", options=["video+audio", "video only", "audio only"], default="video+audio", optional=True, tooltip="Choose what to output from the saved clip ending: both video and sound, video only, or sound only."),
             ],
             outputs=[io.Image.Output("images", tooltip="Continuation video frames."), io.Audio.Output("audio", tooltip="Continuation audio track.")],
         )
@@ -306,7 +306,7 @@ class UC_MiniMaxH3ClipContinuationTrim(io.ComfyNode):
                 io.Int.Input("trim_leading_frames", default=0, min=0, max=99999, step=1, tooltip="How many beginning frames to remove. Connect trim_frames from the continuation encoder, motion context node, or continuation sampler."),
                 io.Int.Input("trim_trailing_frames", default=0, min=0, max=99999, step=1, tooltip="How many ending frames to remove."),
                 io.Float.Input("fps", default=24.0, min=1.0, max=240.0, step=0.001, optional=True, tooltip="Frame rate used to convert trimmed frames into exact audio duration (default 24 fps)."),
-                io.Boolean.Input("match_tail", default=True, optional=True, tooltip="Matches audio duration to frames/fps exactly by trimming any 8ms H3 audio grid overhang or padding a short tail with silence so timing never drifts across clips."),
+                io.Boolean.Input("match_tail", default=True, optional=True, tooltip="Adjusts the sound length to match the video length exactly by cutting tiny extra sound or adding silence at the end, keeping picture and sound in sync across joined clips."),
             ],
             outputs=[io.Image.Output("images", tooltip="Trimmed video frames."), io.Audio.Output("audio", tooltip="Trimmed and duration-matched audio track.")],
         )
@@ -329,7 +329,7 @@ class UC_MiniMaxH3ClipContinuationAccumulate(io.ComfyNode):
             inputs=[
                 io.Image.Input("images", tooltip="Frames from the clip you just made."),
                 io.Audio.Input("audio", optional=True, tooltip="Optional audio from the same clip."),
-                MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Connect the same Load output used by this clip's encoder. Saved pixels support temporal alignment without requiring exact equality or limiting either search window. Weak or ambiguous saved context is reported, not used as a rejection gate."),
+                MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Optional saved clip ending from the Load node used for this clip. Helps line up the cut between clips even when frames changed slightly. If the hint is weak or unclear, the node warns you instead of stopping."),
                 io.Int.Input("target_batches", default=2, min=1, max=99999, step=1, tooltip="How many clips to collect before making one combined clip."),
                 io.Float.Input(
                     "overlap_threshold",
@@ -338,7 +338,7 @@ class UC_MiniMaxH3ClipContinuationAccumulate(io.ComfyNode):
                     min=0.0,
                     max=100.0,
                     step=0.1,
-                    tooltip="Advanced: minimum aggregate visual similarity (%) for a sequence of at least two frames. Individual frames may score lower. Silent, short, or unavailable audio does not reject a visual match.",
+                    tooltip="Advanced: how similar overlapping frames must look on average (%) to count as a repeat (needs at least 2 matching frames). Single frames can score lower, and missing or quiet sound will not block a match.",
                     advanced=True,
                 ),
                 io.Int.Input(
@@ -348,9 +348,9 @@ class UC_MiniMaxH3ClipContinuationAccumulate(io.ComfyNode):
                     min=1,
                     max=99999,
                     step=1,
-                    tooltip="Search this many ending frames of the preceding output and beginning frames of the new clip. Saved-tail length does not reduce these windows. Large windows require more matching work.",
+                    tooltip="How many frames at the end of the last clip and start of the new clip to check for repeats. Larger numbers check further back but take longer to run.",
                 ),
-                io.Float.Input("continuation_prune_range", display_name="continuation_prune_range", default=0.0, min=0.0, max=100.0, step=1.0, tooltip="Initial frames removed from both clip boundaries = saved continuation frames × this percentage ÷ 200. Alignment can remove additional frames."),
+                io.Float.Input("continuation_prune_range", display_name="continuation_prune_range", default=0.0, min=0.0, max=100.0, step=1.0, tooltip="Percentage of the saved clip ending to trim off the meeting edges before looking for matching frames (half from the end of the last clip, half from the start of the new clip). Matching may trim more frames afterward."),
                 io.Float.Input(
                     "near_identical_tolerance",
                     display_name="near_identical_tolerance",
@@ -358,7 +358,7 @@ class UC_MiniMaxH3ClipContinuationAccumulate(io.ComfyNode):
                     min=0.0,
                     max=5.0,
                     step=0.1,
-                    tooltip="Advanced: percentage score margin for competitive alignments and saved-context ambiguity. Prefer longer sequences at one offset; unresolved competing offsets leave clips unchanged with a warning. The cut minimizes seam error, not a fixed midpoint.",
+                    tooltip="Advanced: how close two possible overlap positions (%) can be before they count as a tie. Longer matching stretches win; if two positions still tie, both clips stay uncut with a warning. The cut is placed at the smoothest matching frame.",
                     advanced=True,
                 ),
                 io.Boolean.Input("first_batch_reset", default=False, label_on="Start new batch", label_off="Continue batch", tooltip="Enable for the first clip of a new combined batch, then disable for each clip that follows."),
@@ -413,15 +413,15 @@ class UC_MiniMaxH3ClipContinuationAccumulateList(io.ComfyNode):
             display_name="MiniMax H3 Clip Continuation Accumulate (List)",
             category="advanced/conditioning",
             is_input_list=True,
-            description="Automatically cuts out repeated overlapping frames between continued clips and seamlessly stitches them into one complete video and soundtrack.",
+            description="Automatically cuts out repeated overlapping frames between continued clips and smoothly joins them into one video and soundtrack.",
             inputs=[
                 io.Image.Input("images", tooltip="Connect the list of video clips generated from your continuation run."),
                 io.Audio.Input("audio", optional=True, tooltip="Optional list of audio tracks from the same clips."),
-                MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Optional continuation data from your Load node to help guide frame alignment."),
+                MiniMaxH3ClipContinuationMedia.Input("continuation_media", optional=True, tooltip="Optional saved clip ending from your Load node to help line up the cut between clips."),
                 io.Float.Input("overlap_threshold", display_name="duplicate_boundary_threshold", default=88.0, min=0.0, max=100.0, step=0.1, tooltip="How closely frames must look alike (%) to count as repeated. 88% works for most scenes.", advanced=True),
                 io.Int.Input("maximum_overlap_frames", display_name="maximum_duplicate_frames", default=56, min=1, max=99999, step=1, tooltip="Maximum number of frames to search for repeated motion between clips."),
-                io.Float.Input("continuation_prune_range", display_name="continuation_prune_range", default=0.0, min=0.0, max=100.0, step=1.0, tooltip="Percentage of saved continuation frames to safely remove from the boundary before matching."),
-                io.Float.Input("near_identical_tolerance", display_name="near_identical_tolerance", default=1.0, min=0.0, max=5.0, step=0.1, tooltip="Percentage match strictness when selecting the smoothest transition point.", advanced=True),
+                io.Float.Input("continuation_prune_range", display_name="continuation_prune_range", default=0.0, min=0.0, max=100.0, step=1.0, tooltip="Percentage of the saved clip ending to trim off the meeting edges before looking for repeated frames."),
+                io.Float.Input("near_identical_tolerance", display_name="near_identical_tolerance", default=1.0, min=0.0, max=5.0, step=0.1, tooltip="How close two possible overlap positions (%) can be when choosing the smoothest cut point.", advanced=True),
             ],
             outputs=[io.Image.Output("images", tooltip="The final stitched video frames without duplicate or jumpy transitions."), io.Audio.Output("audio", tooltip="The matching continuous soundtrack.")],
         )
@@ -482,7 +482,7 @@ class UC_ListToAudioBatch(io.ComfyNode):
             is_input_list=True,
             description="Combines a list of audio clips into a single batch for nodes that process audio in batches.",
             inputs=[io.Audio.Input("audio", tooltip="List of audio clips to stack into a batch.")],
-            outputs=[io.Audio.Output(display_name="audio", tooltip="Batched audio clips padded to a shared tensor length while recording each clip's original duration for MiniMax H3 multi-audio encoding.")],
+            outputs=[io.Audio.Output(display_name="audio", tooltip="Batched audio clips made the same length by adding silence where needed, while remembering each clip's real length for MiniMax H3 multi-audio encoding.")],
         )
 
     @classmethod
@@ -518,14 +518,14 @@ class UC_SeedCluster(io.ComfyNode):
             node_id="UC_SeedCluster",
             display_name="SeedCluster",
             category="utils/primitive",
-            description="Generates an incremented list of seeds starting from a main seed.",
+            description="Creates a list of seeds that count up from your starting seed.",
             search_aliases=["seed list", "seed cluster", "generate seeds", "incremented seeds", "random seeds"],
             inputs=[
-                io.Int.Input("seed", default=0, min=0, max=_MAX_SEED, control_after_generate=True, tooltip="Main seed using ComfyUI's generation-time seed control."),
-                io.Int.Input("increment", default=1, min=1, max=_MAX_SEED, step=1, tooltip="Amount added between consecutive seeds; values wrap within ComfyUI's seed range."),
+                io.Int.Input("seed", default=0, min=0, max=_MAX_SEED, control_after_generate=True, tooltip="Starting seed number. You can randomize, step, or lock it like any normal ComfyUI seed."),
+                io.Int.Input("increment", default=1, min=1, max=_MAX_SEED, step=1, tooltip="How much to add for each next seed in the list. Numbers wrap back around if they pass the maximum seed value."),
                 io.Int.Input("count", default=8, min=1, max=999999, step=1, tooltip="Number of seeds to generate in the cluster list."),
             ],
-            outputs=[io.Int.Output("seeds", display_name="seeds", is_output_list=True, tooltip="List of incremented seeds generated starting from the main seed.")],
+            outputs=[io.Int.Output("seeds", display_name="seeds", is_output_list=True, tooltip="List of seed numbers counting up from your starting seed.")],
         )
 
     @classmethod
@@ -546,8 +546,8 @@ class UC_FromSeedCluster(io.ComfyNode):
             display_name="FromSeedCluster",
             category="utils/primitive",
             is_deprecated=True,
-            description="Deprecated: use From List (UC_FromList) to extract items from a seed list.",
-            inputs=[io.AnyType.Input("seed_cluster", display_name="cluster", tooltip="Seed list produced by SeedCluster.")],
+            description="Old node - use From List (UC_FromList) instead to pick items from a seed list.",
+            inputs=[io.AnyType.Input("seed_cluster", display_name="cluster", tooltip="The list of seed numbers to pick from.")],
             outputs=[io.Int.Output(f"seed_{index}", display_name=f"seed_{index}") for index in range(1, 9)],
         )
 
@@ -578,13 +578,13 @@ class UC_FromList(io.ComfyNode):
             node_id="UC_FromList",
             display_name="From List",
             category="utils/list",
-            description="Returns a consecutive range from any ComfyUI list.",
+            description="Picks one item or a run of items in a row from any list.",
             is_input_list=True,
             search_aliases=["List Slice", "Get List Items", "Select From List"],
             inputs=[
-                io.MatchType.Input("items", template=item_type, tooltip="Input list retained in its existing order."),
-                io.Int.Input("start_index", default=0, min=0, step=1, tooltip="Zero-based index of the first item returned."),
-                io.Int.Input("number_of_entries", default=1, min=1, step=1, tooltip="Maximum consecutive items returned from the start index; stops at the end of the list."),
+                io.MatchType.Input("items", template=item_type, tooltip="The list to pick items from. Items stay in their original order."),
+                io.Int.Input("start_index", default=0, min=0, step=1, tooltip="Position of the first item to pick. Counting starts at 0 (0 is the first item, 1 is the second)."),
+                io.Int.Input("number_of_entries", default=1, min=1, step=1, tooltip="How many items in a row to pick starting from start_index. Stops automatically at the end of the list."),
             ],
             outputs=[io.MatchType.Output(item_type, id="items", display_name="items", is_output_list=True)],
         )
@@ -604,7 +604,7 @@ class UC_CreateListOfSame(io.ComfyNode):
             node_id="UC_CreateListOfSame",
             display_name="Create List of Same",
             category="utils/list",
-            description="Creates a list containing the same input item repeated a specified number of times.",
+            description="Repeats any single input to make a list of copies.",
             search_aliases=["Create List of Same", "Repeat Item", "List of Same", "Duplicate Item", "List Duplicator"],
             inputs=[io.AnyType.Input("item", tooltip="Input item of any type to repeat in the list."), io.Int.Input("count", default=2, min=1, max=999999, step=1, tooltip="Number of times to repeat the item in the output list.")],
             outputs=[io.AnyType.Output(id="list", display_name="list", is_output_list=True, tooltip="List containing the repeated item.")],
@@ -673,13 +673,13 @@ class UC_GetJsonValue(io.ComfyNode):
             display_name="Get JSON Value",
             category="utils/primitive",
             inputs=[
-                io.String.Input("json_path", default="./input/values.json", multiline=False, tooltip="Path to a JSON file inside ComfyUI's input, output, or temp directory containing a top-level object of named values."),
-                io.Combo.Input("selection_mode", options=["key", "random", "index"], default="key", tooltip="Select a value by its key, a deterministic random choice, or its insertion-order index."),
-                io.String.Input("key", default="", multiline=False, tooltip="Top-level JSON key to use when selection mode is key."),
-                io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Zero-based insertion-order index to use when selection mode is index."),
-                io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, control_after_generate=True, tooltip="Seed used for deterministic random selection."),
+                io.String.Input("json_path", default="./input/values.json", multiline=False, tooltip="Path to a JSON file inside ComfyUI's input, output, or temp folder that holds key-and-value pairs."),
+                io.Combo.Input("selection_mode", options=["key", "random", "index"], default="key", tooltip="How to pick a value: by name ('key'), by repeatable random pick using the seed ('random'), or by position in the file ('index')."),
+                io.String.Input("key", default="", multiline=False, tooltip="Name of the entry to read from the JSON file when selection_mode is set to 'key'."),
+                io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Position of the entry to read when selection_mode is set to 'index'. Counting starts at 0 (0 is the first entry)."),
+                io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, control_after_generate=True, tooltip="Seed number for repeatable random picks when selection_mode is set to 'random'."),
             ],
-            outputs=[io.AnyType.Output(display_name="value", tooltip="The selected JSON value in its original JSON type.")],
+            outputs=[io.AnyType.Output(display_name="value", tooltip="The chosen value, kept in its original format (text, number, true/false, list, or object).")],
         )
 
     @classmethod
@@ -725,7 +725,7 @@ class UC_MiniMaxH3DynamicPromptBuilder(io.ComfyNode):
             node_id="UC_MiniMaxH3DynamicPromptBuilder",
             display_name="MiniMax H3 Dynamic Prompt Builder",
             category="advanced/text",
-            description="Interactive button-driven prompt builder for MiniMax H3 adhering to Principle 4 structure.",
+            description="Build structured MiniMax H3 video prompts using guided buttons and sections.",
             inputs=[MiniMaxH3PromptBuilderState.Input("prompt_state", extra_dict={
                 "socketless": True,
                 "default": json.dumps(default_h3_prompt_state()),
@@ -747,7 +747,7 @@ class UC_MiniMaxH3BasePromptBuilder(io.ComfyNode):
             node_id="UC_MiniMaxH3BasePromptBuilder",
             display_name="MiniMax H3 Base Prompt Builder",
             category="advanced/text",
-            description="Interactive button-driven base prompt builder for MiniMax H3 (T2VA, I2VA, FL2VA, L2VA) adhering to Base Guide and Principle 4 structure.",
+            description="Build starting MiniMax H3 video prompts using guided buttons for text-to-video, image-to-video, first/last-frame, and last-frame workflows.",
             inputs=[MiniMaxH3BasePromptBuilderState.Input("prompt_state", extra_dict={
                 "socketless": True,
                 "default": json.dumps(default_h3_base_prompt_state()),
@@ -769,18 +769,18 @@ class UC_MiniMaxH3JSONToPrompt(io.ComfyNode):
             node_id="UC_MiniMaxH3JSONToPrompt",
             display_name="H3 JSON to Prompt",
             category="advanced/text",
-            description="Converts structured MiniMax H3 JSON output from a VLM into a clean, formatted MiniMax H3 prompt with validated reference media tags and rectified timeline timestamps.",
+            description="Turns structured JSON from an image/video AI helper (VLM) into a ready-to-use MiniMax H3 prompt, checking media tags and cleaning up scene timestamps.",
             inputs=[
-                io.String.Input("vlm_json", multiline=True, dynamic_prompts=False, default="", tooltip="Structured JSON text produced by a VLM or Gemini node using H3 VLM Schema Presets. Extra markdown fences or surrounding text are stripped automatically."),
-                MiniMaxH3CoordinatorConfig.Input("coordinator_config", tooltip="Settings output from H3 VLM Schema Presets. Supplies the active preset envelope (3-field standalone, 5-field standalone, runtime 5-or-6-field ANY2VA, or 6-field reference), declared Picture/Video/Audio limits, and preset-specific validation rules."),
-                io.Combo.Input("tag_validation_policy", options=list(MINIMAX_H3_TAG_VALIDATION_POLICIES), default="raise_error", tooltip="What to do if the JSON cites a reference media tag beyond the limits declared in coordinator_config. 'raise_error' stops the run with an explanation, 'sanitize_and_warn' removes undeclared tags and logs a warning, and 'ignore' keeps all tags unchanged."),
+                io.String.Input("vlm_json", multiline=True, dynamic_prompts=False, default="", tooltip="JSON text from a Gemini or vision-language node using H3 VLM Schema Presets. Extra code-block marks or surrounding text are removed automatically."),
+                MiniMaxH3CoordinatorConfig.Input("coordinator_config", tooltip="Settings connected from H3 VLM Schema Presets. Tells this node which prompt layout to expect, how many images/videos/audio clips are allowed, and which checks to run."),
+                io.Combo.Input("tag_validation_policy", options=list(MINIMAX_H3_TAG_VALIDATION_POLICIES), default="raise_error", tooltip="What to do if the JSON mentions more images, videos, or audio clips than coordinator_config allows: 'raise_error' stops and explains why, 'sanitize_and_warn' removes the extra tags and shows a warning, and 'ignore' leaves all tags as they are."),
                 io.Int.Input("time_precision", default=2, min=2, max=3, step=1, tooltip="Number of decimal places for timeline timestamps: 2 formats times as 00.00s and 3 formats times as 00.000s."),
                 io.Float.Input("fallback_segment_duration", default=2.5, min=0.5, max=10.0, step=0.1, tooltip="Default segment length in seconds used only when a timeline entry is missing valid start or end timestamps. Defaults to 2.5 seconds."),
             ],
             outputs=[
-                io.String.Output("prompt", display_name="prompt", tooltip="Compiled MiniMax H3 prompt formatted in the exact sections and syntax required by the active preset. Connect directly to MiniMax H3 video encoding nodes."),
-                io.String.Output("prompt_state", display_name="prompt_state", tooltip="Normalized prompt builder JSON state matching MiniMax H3 Base or Dynamic Prompt Builder's format for inspection, saving, or reuse."),
-                io.String.Output("validation_report", display_name="validation_report", tooltip="Structured JSON report summarizing whether the compiled prompt passed preset-specific MiniMax H3 checks along with any errors or warnings."),
+                io.String.Output("prompt", display_name="prompt", tooltip="Finished MiniMax H3 prompt formatted to match the active preset. Connect this straight to your MiniMax H3 video encoder node."),
+                io.String.Output("prompt_state", display_name="prompt_state", tooltip="Cleaned-up prompt builder JSON you can inspect, save, or load back into the MiniMax H3 Base or Dynamic Prompt Builder nodes."),
+                io.String.Output("validation_report", display_name="validation_report", tooltip="JSON report showing whether the finished prompt passed all checks for the active preset, plus any errors or warnings."),
             ],
         )
 
@@ -804,10 +804,10 @@ class UC_ImageToVideoPrompt(io.ComfyNode):
             node_id="UC_ImageToVideoPrompt",
             display_name="Image Prompt to Video Prompt",
             category="advanced/text",
-            description=("Converts image-editing prompt language into role-aware video generation instructions while preserving visual style, identity, and content requirements."),
+            description=("Rewrites an image-editing prompt into a video prompt while keeping the style, subject, and details the same."),
             inputs=[
-                io.String.Input("text", multiline=True, dynamic_prompts=True, default="", tooltip="Image-oriented prompt text to convert into video-oriented guidance."),
-                io.Combo.Input("prompt_role", options=["general", "system", "instruction", "bonus"], default="general", tooltip=("Selects general, system, instruction, or bonus conversion behavior without changing the node interface.")),
+                io.String.Input("text", multiline=True, dynamic_prompts=True, default="", tooltip="The image prompt text you want to rewrite for video."),
+                io.Combo.Input("prompt_role", options=["general", "system", "instruction", "bonus"], default="general", tooltip=("Chooses what kind of prompt you are rewriting: 'general' for normal prompts, 'system' for assistant rules, 'instruction' for step-by-step directions, or 'bonus' for extra detail notes.")),
             ],
             outputs=[io.String.Output("text", display_name="text")],
         )
@@ -829,7 +829,7 @@ class UC_TagNormalizeCombine(io.ComfyNode):
             node_id="UC_TagNormalizeCombine",
             display_name="Tag Normalize and Combine",
             category="advanced/text",
-            inputs=[io.String.Input("tags_1", multiline=True, default=""), io.String.Input("tags_2", multiline=True, default=""), io.AnyType.Input("scores_1", tooltip="Dictionary of scores for tags_1", optional=True), io.AnyType.Input("scores_2", tooltip="Dictionary of scores for tags_2", optional=True)],
+            inputs=[io.String.Input("tags_1", multiline=True, default="", tooltip="First set of tags to clean up and combine."), io.String.Input("tags_2", multiline=True, default="", tooltip="Second set of tags to clean up and combine."), io.AnyType.Input("scores_1", tooltip="Optional score values for tags_1 so stronger tags can be ranked or combined properly.", optional=True), io.AnyType.Input("scores_2", tooltip="Optional score values for tags_2 so stronger tags can be ranked or combined properly.", optional=True)],
             outputs=[io.String.Output(display_name="deduped_tags"), io.AnyType.Output(display_name="normalized_scores")],
         )
 
@@ -992,17 +992,17 @@ class UC_ColorConvertNode(io.ComfyNode):
                     "from_mode",
                     options=["auto", "Manual Hex #FFFFFF", "Int 0-16777215", "Comma separated 255,255,255"],
                     default="auto",
-                    tooltip="Select how to interpret the color input. 'Auto' will use the color picker input unless one of the other fields is filled in, in which case it will use the filled-in field based on the other options. The other modes will take precedence over the color picker input when their respective fields are filled in.",
+                    tooltip="Choose where the color comes from. 'Auto' uses the color picker unless you fill in one of the text or number boxes below. Any other mode uses its matching box first when filled in.",
                 ),
                 io.Color.Input(
                     "color_hex",
                     default="#FFFFFF",
                     display_name="color_hex",
-                    tooltip="Select a color using the color picker swatch to the right. This input is used when 'from_mode' is set to 'auto' and no other manual inputs are provided. The selected color will be converted to hex, int, and string formats for output.",
+                    tooltip="Pick a color with the swatch. Used when from_mode is 'auto' and the manual boxes are empty. Outputs this color as hex, whole number, and RGB text.",
                 ),
-                io.String.Input("manual_hex", multiline=False, optional=True, display_name="manual_hex_input", tooltip="Enter a hex color code manually, e.g. #FF00FF. Takes precedence over the color picker input if 'from_mode' is set to 'Manual Hex #FFFFFF'."),
-                io.Int.Input("color_int", min=-1, max=16777215, default=-1, optional=True, display_name="color_int_input", tooltip="Enter a color as an integer (0-16777215). Interpreted as 0xRRGGBB. Takes precedence over the color picker input if 'from_mode' is set to 'Int 0-16777215'."),
-                io.String.Input("comma_separated", multiline=False, optional=True, display_name="comma_separated_input", tooltip="Enter a color as comma-separated RGB values (0-255), e.g. 255,0,255. Takes precedence over the color picker input if 'from_mode' is set to 'Comma separated 255,255,255'."),
+                io.String.Input("manual_hex", multiline=False, optional=True, display_name="manual_hex_input", tooltip="Type a hex color code such as #FF00FF. Used instead of the color picker when from_mode is set to 'Manual Hex #FFFFFF'."),
+                io.Int.Input("color_int", min=-1, max=16777215, default=-1, optional=True, display_name="color_int_input", tooltip="Type a color as a single whole number from 0 to 16777215. Used instead of the color picker when from_mode is set to 'Int 0-16777215'."),
+                io.String.Input("comma_separated", multiline=False, optional=True, display_name="comma_separated_input", tooltip="Type red, green, and blue values from 0 to 255 separated by commas (for example, 255,0,255). Used instead of the color picker when from_mode is set to 'Comma separated 255,255,255'."),
             ],
             outputs=[io.String.Output(display_name="hex"), io.Int.Output(display_name="int"), io.String.Output(display_name="RGB")],
         )
@@ -1117,7 +1117,7 @@ class UC_ExtractBoundingBox(io.ComfyNode):
             node_id="UC_ExtractBoundingBox",
             display_name="Extract Bounding Box",
             category="utils/primitive",
-            inputs=[io.AnyType.Input("input_data", tooltip="Input data containing bounding boxes (JSON string, list, dict, or nested structure)"), io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Index of the bounding box to extract")],
+            inputs=[io.AnyType.Input("input_data", tooltip="Data holding box coordinates (such as JSON text, a list, or grouped data from a detection node)."), io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Which box to pick from the list. Counting starts at 0 (0 is the first box).")],
             outputs=[io.Int.Output(display_name="x"), io.Int.Output(display_name="y"), io.Int.Output(display_name="width"), io.Int.Output(display_name="height"), io.BoundingBox.Output("bounding_box")],
         )
 
@@ -1176,7 +1176,7 @@ class UC_ExtractMask(io.ComfyNode):
             node_id="UC_ExtractMask",
             display_name="Extract Mask",
             category="utils/primitive",
-            inputs=[io.Mask.Input("masks", tooltip="Mask batch ordered by the producing node, such as compositor layer order."), io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Index of the mask to extract.")],
+            inputs=[io.Mask.Input("masks", tooltip="Set of masks to pick from, in the order they were created (for example, layer order)."), io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Which mask to pick from the set. Counting starts at 0 (0 is the first mask).")],
             outputs=[io.Mask.Output("mask")],
         )
 
@@ -1197,8 +1197,8 @@ class UC_ExtractImage(io.ComfyNode):
             node_id="UC_ExtractImage",
             display_name="Extract Image",
             category="utils/image",
-            inputs=[io.Image.Input("images", tooltip="Image list ordered by compositor layer order."), io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Index of the image to extract.")],
-            outputs=[io.Image.Output("image")],
+            inputs=[io.Image.Input("images", tooltip="List of images arranged in layer order, from bottom to top."), io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Which image to pick from the list (0 is the first image, 1 is the second, and so on).")],
+            outputs=[io.Image.Output("image", tooltip="The chosen image.")],
             is_input_list=True,
         )
 
@@ -1224,8 +1224,8 @@ class UC_Ideogram4BoundingBoxCrop(io.ComfyNode):
             node_id="UC_Ideogram4BoundingBoxCrop",
             display_name="Ideogram 4 Bounding Box Crop",
             category="utils/image",
-            inputs=[io.Image.Input("image"), io.BoundingBox.Input("bboxes", force_input=True), io.Int.Input("index", default=0, min=0, max=sys.maxsize)],
-            outputs=[io.Image.Output("image"), io.String.Output("ig4_bbox", display_name="ig4_box"), io.BoundingBox.Output("bounding_box", display_name="box")],
+            inputs=[io.Image.Input("image", tooltip="The image to crop."), io.BoundingBox.Input("bboxes", force_input=True, tooltip="List of boxes around objects in the image."), io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Which box to use for cropping (0 is the first box).")],
+            outputs=[io.Image.Output("image", tooltip="The cropped area of the image."), io.String.Output("ig4_bbox", display_name="ig4_box", tooltip="The box coordinates written as text in Ideogram 4 format."), io.BoundingBox.Output("bounding_box", display_name="box", tooltip="The chosen box ready to connect to other box nodes.")],
         )
 
     @staticmethod
@@ -1261,13 +1261,13 @@ class UC_AdjustBoundingBox(io.ComfyNode):
             display_name="Adjust Bounding Box",
             category="utils/primitive",
             inputs=[
-                io.AnyType.Input("input_data", tooltip="Bounding-box data accepted by Extract Bounding Box: a native box, JSON string, list, dict, or nested structure."),
-                io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Index of the bounding box to adjust."),
+                io.AnyType.Input("input_data", tooltip="The box data to adjust. Works with a standard box, a text box value, or a list of boxes."),
+                io.Int.Input("index", default=0, min=0, max=sys.maxsize, tooltip="Which box to adjust (0 is the first box, 1 is the second, and so on)."),
                 io.Int.Input("pixel_expansion", default=0, min=0, max=sys.maxsize, tooltip="Pixels added to each selected edge. Both adds this value on all four sides."),
-                io.Combo.Input("expansion_axis", options=["both", "horizontal", "vertical"], default="both", tooltip="Choose which axes receive the explicit pixel expansion."),
-                io.Combo.Input("size_multiple", options=["0", "8", "16", "32"], default="0", tooltip="Round width and height upward to this multiple while keeping the box centered. Zero disables alignment."),
+                io.Combo.Input("expansion_axis", options=["both", "horizontal", "vertical"], default="both", tooltip="Which sides of the box to grow: left and right (horizontal), top and bottom (vertical), or all four sides (both)."),
+                io.Combo.Input("size_multiple", options=["0", "8", "16", "32"], default="0", tooltip="Rounds the box width and height up to evenly divide by this number while keeping the box centered. Leave at 0 to keep the exact size."),
             ],
-            outputs=[io.BoundingBox.Output("bounding_box")],
+            outputs=[io.BoundingBox.Output("bounding_box", tooltip="The resized box.")],
         )
 
     @staticmethod
@@ -1319,7 +1319,7 @@ class UC_EncoderNodesGuide(io.ComfyNode):
                 default="node_catalog",
                 tooltip="Select the topic you would like to view documentation for.",
             )],
-            outputs=[io.String.Output(display_name="markdown")],
+            outputs=[io.String.Output(display_name="markdown", tooltip="Guide text formatted in Markdown, ready to connect to Preview as Markdown.")],
         )
 
     @classmethod
@@ -1527,7 +1527,7 @@ class UC_CompositeNodesGuide(io.ComfyNode):
                 default="node_catalog",
                 tooltip="Select the composite documentation topic.",
             )],
-            outputs=[io.String.Output(display_name="markdown")],
+            outputs=[io.String.Output(display_name="markdown", tooltip="Guide text formatted in Markdown, ready to connect to Preview as Markdown.")],
         )
 
     @classmethod
@@ -1646,7 +1646,7 @@ class UC_HighResolutionTilingGuide(io.ComfyNode):
             node_id="UC_HighResolutionTilingGuide",
             display_name="High Resolution Tiling Guide",
             category="utils/documentation",
-            description="Returns workflow documentation for splitting, sampling, and recombining high-resolution image tiles and MiniMax H3 latent video upscaling.",
+            description="Shows step-by-step guides for splitting large images into tiles, generating details, putting them back together, and upscaling MiniMax H3 videos.",
             inputs=[io.Combo.Input("topic", options=["workflow", "split_settings", "overlap_masks", "depth_structure_mask", "visual_conditioning", "sampling", "accumulation", "minimax_h3_latent_upscale"], default="workflow", tooltip="Select the high-resolution tiled workflow topic.")],
             outputs=[io.String.Output(display_name="markdown", tooltip="Markdown workflow guide ready for Preview as Markdown.")],
         )
@@ -1727,9 +1727,9 @@ class UC_MarkdownPreview(io.ComfyNode):
             node_id="UC_MarkdownPreview",
             display_name="Preview as Markdown",
             category="utils/documentation",
-            description="Displays a connected value using the Core Markdown renderer.",
-            inputs=[io.AnyType.Input("source", tooltip="Text or another serializable value to render as Markdown.")],
-            outputs=[io.String.Output("text", display_name="text")],
+            description="Shows connected text with headings, lists, and formatting right inside the node.",
+            inputs=[io.AnyType.Input("source", tooltip="Text or any value you want to display with Markdown formatting.")],
+            outputs=[io.String.Output("text", display_name="text", tooltip="The original text passed through unchanged.")],
             is_output_node=True,
         )
 
@@ -1758,9 +1758,9 @@ class UC_MermaidNote(io.ComfyNode):
             node_id="UC_MermaidNote",
             display_name="Mermaid Note",
             category="utils/documentation",
-            description="Editable workflow note that renders Mermaid diagrams and plain text or Markdown notes in a lightweight panel.",
+            description="A note box where you can write plain text, formatted Markdown, or Mermaid flowcharts.",
             inputs=[io.String.Input("text", multiline=True, default=DEFAULT_MERMAID_NOTE_TEXT, tooltip="Markdown text containing ```mermaid ... ``` code blocks or raw Mermaid code.")],
-            outputs=[io.String.Output("text", display_name="text", tooltip="Note text content for chaining to downstream nodes.")],
+            outputs=[io.String.Output("text", display_name="text", tooltip="The note text, ready to connect to other nodes.")],
             is_output_node=True,
         )
 
@@ -1777,9 +1777,9 @@ class UC_MermaidPreview(io.ComfyNode):
             node_id="UC_MermaidPreview",
             display_name="Preview as Mermaid",
             category="utils/documentation",
-            description="Displays connected Mermaid diagram code or plain text in a lightweight preview panel and passes the text through.",
-            inputs=[io.AnyType.Input("source", tooltip="Text or serializable value containing Mermaid diagrams or Markdown.")],
-            outputs=[io.String.Output("text", display_name="text", tooltip="Passthrough of source text.")],
+            description="Draws connected Mermaid diagrams or shows plain text in the node, and sends the same text out.",
+            inputs=[io.AnyType.Input("source", tooltip="Text or any value containing a Mermaid diagram or formatted note.")],
+            outputs=[io.String.Output("text", display_name="text", tooltip="The same text sent into this node, unchanged.")],
             is_output_node=True,
         )
 
