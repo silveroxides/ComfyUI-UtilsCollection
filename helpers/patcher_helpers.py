@@ -2834,11 +2834,14 @@ def _spark_chunked_rope_ineligible_reason(rope_freqs: torch.Tensor, head_dim: in
     """Validate comfy-kitchen #392 chunked RoPE alignment and split-half constraints before calling."""
     if not rope_split_half and (head_dim // 32) % 2:
         return f"chunked Spark-Attn head_dim {head_dim} requires split-half RoPE pairs"
-    if rope_freqs.ndim >= 3 and head_dim >= 16:
-        rot = int(rope_freqs.shape[-3]) * 2
-        step = head_dim // 16
-        if rot <= 0 or rot > head_dim or (step > 0 and rot % step != 0):
-            return f"chunked Spark-Attn rot_dim {rot} is not a multiple of {step} in (0, {head_dim}]"
+    if rope_freqs.ndim < 3:
+        return f"chunked Spark-Attn expects rope_freqs with at least 3 dims, got {rope_freqs.ndim}"
+    if head_dim < 16:
+        return f"chunked Spark-Attn head_dim {head_dim} is smaller than minimum RoPE stride 16"
+    rot = int(rope_freqs.shape[-3]) * 2
+    step = head_dim // 16
+    if rot <= 0 or rot > head_dim or (step > 0 and rot % step != 0):
+        return f"chunked Spark-Attn rot_dim {rot} is not a multiple of {step} in (0, {head_dim}]"
     return None
 
 
@@ -2968,28 +2971,31 @@ class _SparkAttnRuntime:
         head_dim = int(qk_norm_weights[0].shape[-1])
         pooled = self.pooled.get(key)
         first = pooled is None or pooled[0].device != freqs.device or pooled[0].shape != (heads, head_dim)
-        if first:
-            with _pause_malloc_graph():
+        with _pause_malloc_graph():
+            if first:
                 pooled = (
                     torch.empty((heads, head_dim), dtype=torch.float32, device=freqs.device),
                     torch.empty((heads, head_dim), dtype=torch.float32, device=freqs.device),
                 )
-        out, kmean, vscale = ck.sol_attn_chunked(
-            chunks,
-            n,
-            heads,
-            freqs,
-            qk_norm_weights,
-            kmean=None if first else pooled[0],
-            vscale=None if first else pooled[1],
-            tau=1.3,
-            topk_ratio=self.topk_ratio,
-            token_aug=0,
-            **kwargs,
-        )
-        pooled[0].copy_(kmean)
-        pooled[1].copy_(vscale)
-        self.pooled[key] = pooled
+            out, kmean, vscale = ck.sol_attn_chunked(
+                chunks,
+                n,
+                heads,
+                freqs,
+                qk_norm_weights,
+                kmean=None if first else pooled[0],
+                vscale=None if first else pooled[1],
+                tau=1.3,
+                topk_ratio=self.topk_ratio,
+                token_aug=0,
+                **kwargs,
+            )
+        if torch.isfinite(kmean).all() and torch.isfinite(vscale).all():
+            pooled[0].copy_(kmean)
+            pooled[1].copy_(vscale)
+            self.pooled[key] = pooled
+        else:
+            self.pooled.pop(key, None)
         return out
 
 
@@ -3164,6 +3170,7 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
                 sink_blocks=list(sink),
                 sink_q=list(sink_q),
                 rope_eps=attn.q_norm.eps,
+                rope_split_half=True,
                 key_order_from=_spark_key_order_from(sink, n_tokens),
             )
             runtime.report_active_once("chunked_h3", n_tokens)
