@@ -62,7 +62,6 @@ const normalizePickerBrushSettings = (raw = {}) => {
     shape: raw?.shape,
     opacity: raw?.opacity,
     hardness: raw?.hardness,
-    erasing: Boolean(raw?.erasing),
   });
   const radiusNum = Number(raw?.radius);
   const radius = Number.isFinite(radiusNum)
@@ -73,7 +72,6 @@ const normalizePickerBrushSettings = (raw = {}) => {
     radius,
     opacity: base.opacity,
     hardness: base.hardness,
-    erasing: base.erasing,
   };
 };
 
@@ -279,9 +277,13 @@ class SegmentPickerController {
     this.sidePanel = element("div", {
       display: "flex",
       flexDirection: "column",
-      gap: "6px",
-      width: "196px",
-      flex: "0 0 196px",
+      gap: "3px",
+      width: "220px",
+      flex: "0 0 220px",
+      padding: "2px",
+      boxSizing: "border-box",
+      minHeight: "0",
+      alignItems: "stretch",
       alignSelf: "flex-start",
     });
 
@@ -304,8 +306,8 @@ class SegmentPickerController {
       ["select", "Select", "Click objects to toggle selection."],
       ["points", "+ Points", "Left-click keep points, right-click exclude points."],
       ["cutout_points", "- Points", "Define a cutout mask subtracted from selected objects."],
-      ["brush", "Brush", "Paint to expand selected mask or add a freehand mask (hold Shift to erase)."],
-      ["eraser", "Eraser", "Paint a cutout hole subtracted from selected masks (hold Shift to paint back)."],
+      ["brush", "Brush", "Paint to expand the selected mask or add a freehand mask. Hold Shift to erase."],
+      ["eraser", "Cutout", "Paint a cutout hole subtracted from selected masks. Hold Shift to paint back."],
     ];
     for (const [key, label, title] of modeDefs) {
       this.modeButtons.set(key, createStagedAction(label, title, () => this.setMode(key)));
@@ -364,7 +366,7 @@ class SegmentPickerController {
 
     this.findButton = createStagedAction("Find", "Segment a new text prompt on the current frame.", () => this.submitTextPrompt());
     this.applyPointsButton = createStagedAction("Apply Points", "Segment current points now.", () => this.submitPoints());
-    this.undoPointButton = createStagedAction("Undo Pt", "Remove the last placed point.", () => {
+    this.undoPointButton = createStagedAction("Undo Pt", "Remove the last unapplied prompt point.", () => {
       this.draftPoints.pop();
       this.syncControls();
       this.requestDraw();
@@ -373,7 +375,7 @@ class SegmentPickerController {
     this.promptBar.append(this.textInput, this.findButton, this.applyPointsButton, this.undoPointButton);
 
     this.brushToolbar = element("div", {
-      display: "none",
+      display: "flex",
       boxSizing: "border-box",
       width: "100%",
       flex: "0 0 auto",
@@ -417,15 +419,23 @@ class SegmentPickerController {
       return control;
     };
 
-    this.brushActionsRow = element("div", {
+    this.historyRow = element("div", {
       display: "flex",
       flex: "0 0 auto",
       gap: "3px",
       padding: "2px 3px",
     });
-    this.undoButton = createStagedAction("Undo", "Undo last state change (Ctrl/Cmd+Z).", () => this.undoState());
-    this.redoButton = createStagedAction("Redo", "Redo last undone state change (Ctrl/Cmd+Shift+Z or Ctrl+Y).", () => this.redoState());
-    this.brushActionsRow.append(this.undoButton, this.redoButton);
+    this.undoButton = createStagedAction("Undo", "Undo last selection, brush, or cutout change (Ctrl/Cmd+Z).", () => this.undoState());
+    this.redoButton = createStagedAction("Redo", "Redo last undone change (Ctrl/Cmd+Shift+Z or Ctrl+Y).", () => this.redoState());
+    this.undoButton.style.flex = "1 1 0";
+    this.redoButton.style.flex = "1 1 0";
+    this.historyRow.append(this.undoButton, this.redoButton);
+
+    const brushCaption = element(
+      "div",
+      { opacity: ".78", padding: "4px 3px", overflowWrap: "anywhere" },
+      { textContent: "Brush" },
+    );
 
     const { root: shapeRow, caption: shapeCaption } = createStagedControlRow("Shape", "Brush shape");
     shapeCaption.style.flex = "1 1 auto";
@@ -471,31 +481,19 @@ class SegmentPickerController {
       2,
     );
 
-    const { root: eraserRow, caption: eraserCaption } = createStagedControlRow(
-      "Eraser",
-      "Toggle eraser stroke mode (Shift temporarily inverts).",
+    const brushShiftHint = element(
+      "div",
+      { opacity: ".65", fontSize: "11px", padding: "2px 3px", overflowWrap: "anywhere" },
+      { textContent: "Hold Shift to invert Brush / Cutout." },
     );
-    eraserCaption.style.flex = "1 1 auto";
-    eraserRow.style.width = "100%";
-    this.brushEraserCheckbox = document.createElement("input");
-    this.brushEraserCheckbox.type = "checkbox";
-    this.brushEraserCheckbox.checked = Boolean(this.brushSettings.erasing);
-    Object.assign(this.brushEraserCheckbox.style, STAGED_INPUT_STYLE, { width: "16px", accentColor: "#65c9ff" });
-    this.brushEraserCheckbox.setAttribute("aria-label", "Brush eraser");
-    this.brushEraserCheckbox.addEventListener("input", () => {
-      this.brushSettings.erasing = Boolean(this.brushEraserCheckbox.checked);
-      saveBrushSettings(this.brushSettings);
-      this.requestDraw();
-    });
-    eraserRow.append(this.brushEraserCheckbox);
 
     this.brushToolbar.append(
-      this.brushActionsRow,
+      brushCaption,
       shapeRow,
       this.brushRadiusControl.root,
       this.brushOpacityControl.root,
       this.brushHardnessControl.root,
-      eraserRow,
+      brushShiftHint,
     );
 
     this.objectListGroup = element("div", {
@@ -527,11 +525,25 @@ class SegmentPickerController {
     });
     this.objectListGroup.append(this.caption, this.objectList);
 
-    this.sidePanel.append(this.brushToolbar, this.toolbar);
+    const panelDivider = element("div", {
+      flex: "0 0 1px",
+      background: "rgba(255,255,255,.14)",
+      margin: "2px 0",
+    });
+
+    this.sidePanel.append(this.toolbar, this.historyRow, panelDivider, this.brushToolbar);
     this.stageRow.append(this.stage, this.sidePanel);
     this.root.append(this.stageRow, this.promptBar, this.objectListGroup);
 
+    this.onWindowBlur = () => {
+      if (this.shiftHeld) {
+        this.shiftHeld = false;
+        if (this.isBrushMode() && this.pointerCursor) this.requestDraw();
+      }
+    };
+    window.addEventListener("blur", this.onWindowBlur);
     this.root.addEventListener("keydown", (event) => this.onKeyDown(event));
+    this.root.addEventListener("keyup", (event) => this.onKeyUp(event));
     for (const eventName of ["pointerdown", "pointermove", "pointerup", "click", "dblclick"]) {
       this.root.addEventListener(eventName, (event) => event.stopPropagation());
     }
@@ -542,6 +554,7 @@ class SegmentPickerController {
     this.canvas.addEventListener("pointercancel", () => this.onPointerEnd());
     this.canvas.addEventListener("pointerleave", () => {
       this.pointerCursor = null;
+      if (!this.painting) this.shiftHeld = false;
       if (this.hoveredId !== null) this.hoveredId = null;
       this.requestDraw();
     });
@@ -648,6 +661,7 @@ class SegmentPickerController {
     if (this.drawFrame) cancelAnimationFrame(this.drawFrame);
     if (this.layoutFrame) cancelAnimationFrame(this.layoutFrame);
     this.resizeObserver?.disconnect();
+    window.removeEventListener("blur", this.onWindowBlur);
     api.removeEventListener("execution_success", this.onExecutionDone);
     api.removeEventListener("execution_error", this.onExecutionDone);
   }
@@ -705,7 +719,7 @@ class SegmentPickerController {
       overlayWidths: [340],
       chromeWidth: rootHorizontalChrome + widgetMargins,
     });
-    const panelLayout = inlinePanelLayout(Math.max(requiredWidth, this.manualNodeSize[0] || 0), rootHorizontalChrome + widgetMargins, 196, gap);
+    const panelLayout = inlinePanelLayout(Math.max(requiredWidth, this.manualNodeSize[0] || 0), rootHorizontalChrome + widgetMargins, 220, gap);
     this.layoutPanelWidth = panelLayout.extraWidth;
     this.layoutMinWidth = requiredWidth + panelLayout.extraWidth;
     const nodeWidth = panelLayout.nodeWidth;
@@ -775,33 +789,65 @@ class SegmentPickerController {
     this.node.graph?.setDirtyCanvas?.(true);
   }
 
+  captureHistorySnapshot() {
+    return {
+      state: parsePickerState(serializePickerState(this.state)),
+      objects: Array.isArray(this.panelData?.objects) ? this.panelData.objects.map((obj) => ({ ...obj })) : null,
+    };
+  }
+
+  restoreHistorySnapshot(snapshot) {
+    if (!snapshot) return;
+    this.state = snapshot.state ? parsePickerState(serializePickerState(snapshot.state)) : parsePickerState(serializePickerState(snapshot));
+    if (this.panelData && Array.isArray(snapshot.objects)) {
+      const nextObjects = snapshot.objects.map((obj) => ({ ...obj }));
+      const prevById = new Map((this.panelData.objects || []).map((obj) => [obj.id, obj]));
+      const nextById = new Map(nextObjects.map((obj) => [obj.id, obj]));
+      for (const [id, cached] of [...this.loadedMasks.entries()]) {
+        const prev = prevById.get(id);
+        const next = nextById.get(id);
+        if (!next || cached?.url !== next.mask_url || prev?.mask_url !== next.mask_url || prev?.entry !== next.entry) {
+          this.loadedMasks.delete(id);
+        }
+      }
+      this.panelData = { ...this.panelData, objects: nextObjects };
+    }
+    this.saveState();
+    this.syncControls();
+    this.requestDraw();
+    void this.ensureMaskAssets();
+  }
+
   pushUndoSnapshot() {
-    this.history.undo.push(parsePickerState(serializePickerState(this.state)));
+    this.history.undo.push(this.captureHistorySnapshot());
     if (this.history.undo.length > MAX_UNDO_STEPS) this.history.undo.shift();
     this.history.redo = [];
   }
 
   undoState() {
     if (!this.history.undo.length) return;
-    this.history.redo.push(parsePickerState(serializePickerState(this.state)));
+    this.history.redo.push(this.captureHistorySnapshot());
     if (this.history.redo.length > MAX_UNDO_STEPS) this.history.redo.shift();
-    this.state = this.history.undo.pop();
-    this.saveState();
-    this.syncControls();
-    this.requestDraw();
+    this.restoreHistorySnapshot(this.history.undo.pop());
   }
 
   redoState() {
     if (!this.history.redo.length) return;
-    this.history.undo.push(parsePickerState(serializePickerState(this.state)));
+    this.history.undo.push(this.captureHistorySnapshot());
     if (this.history.undo.length > MAX_UNDO_STEPS) this.history.undo.shift();
-    this.state = this.history.redo.pop();
-    this.saveState();
-    this.syncControls();
-    this.requestDraw();
+    this.restoreHistorySnapshot(this.history.redo.pop());
   }
 
   onKeyDown(event) {
+    const target = event.target;
+    if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return;
+    if (event.key === "Shift") {
+      if (!this.shiftHeld) {
+        this.shiftHeld = true;
+        if (this.isBrushMode() && this.pointerCursor) this.requestDraw();
+      }
+      return;
+    }
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     const key = event.key.toLowerCase();
     if (key === "z" && !event.shiftKey) {
@@ -812,6 +858,13 @@ class SegmentPickerController {
       event.preventDefault();
       event.stopPropagation();
       this.redoState();
+    }
+  }
+
+  onKeyUp(event) {
+    if (event.key === "Shift" && this.shiftHeld) {
+      this.shiftHeld = false;
+      if (this.isBrushMode() && this.pointerCursor) this.requestDraw();
     }
   }
 
@@ -974,8 +1027,8 @@ class SegmentPickerController {
         }
       }
       if (this.pointerCursor) {
-        const effectiveErase = this.isCutMode() !== (Boolean(this.brushSettings.erasing) !== Boolean(this.shiftHeld));
-        const rPx = this.brushSettings.radius * fit.w;
+        const effectiveErase = this.isCutMode() !== Boolean(this.shiftHeld);
+        const rPx = Math.max(1, this.brushSettings.radius * fit.w);
         const cx = fit.x + this.pointerCursor.x * fit.w;
         const cy = fit.y + this.pointerCursor.y * fit.h;
         ctx.lineWidth = Math.max(1, fit.w / 500);
@@ -1008,14 +1061,14 @@ class SegmentPickerController {
     this.undoPointButton.disabled = !this.draftPoints.length;
 
     const showBrush = this.isBrushMode();
-    this.brushToolbar.style.display = showBrush ? "flex" : "none";
     this.brushShapeSelect.value = this.brushSettings.shape === "square" ? "square" : "circle";
     this.brushRadiusControl.input.value = String(this.brushSettings.radius);
     this.brushOpacityControl.input.value = String(this.brushSettings.opacity);
     this.brushHardnessControl.input.value = String(this.brushSettings.hardness);
-    this.brushEraserCheckbox.checked = Boolean(this.brushSettings.erasing);
     this.undoButton.disabled = !this.history.undo.length;
+    this.undoButton.style.opacity = this.undoButton.disabled ? ".35" : "1";
     this.redoButton.disabled = !this.history.redo.length;
+    this.redoButton.style.opacity = this.redoButton.disabled ? ".35" : "1";
     this.clearButton.disabled = !this.state.selected.length;
     this.canvas.style.cursor = showBrush ? "crosshair" : showPoints ? "crosshair" : "pointer";
 
@@ -1130,18 +1183,19 @@ class SegmentPickerController {
     return body;
   }
 
-  async addEntry(entry) {
-    if (!this.panelData) return;
+  async addEntry(entry, { recordUndo = true } = {}) {
+    if (!this.panelData) return false;
     this.busyMessage = entry.text ? `Finding "${entry.text}"...` : "Segmenting...";
     this.errorMessage = "";
     this.syncControls();
+    let committed = false;
     try {
       const res = await this.postJson("/uc/api/segment_picker/add", { session: this.panelData.session, entry });
       if (!res.objects?.length) {
         this.errorMessage = entry.text ? `Nothing found for "${entry.text}".` : "Empty mask produced.";
-        return;
+        return false;
       }
-      this.pushUndoSnapshot();
+      if (recordUndo) this.pushUndoSnapshot();
       this.state.added = [...this.state.added.filter((item) => item.id !== entry.id), entry];
       const numMatch = entry.id.match(/(\d+)$/);
       this.state.next = Math.max(this.state.next, Number(numMatch?.[1] || 0) + 1);
@@ -1154,6 +1208,7 @@ class SegmentPickerController {
       }
       this.saveState();
       await this.ensureMaskAssets();
+      committed = true;
     } catch (err) {
       this.errorMessage = String(err.message || err);
     } finally {
@@ -1162,6 +1217,7 @@ class SegmentPickerController {
       this.scheduleLayout();
       this.requestDraw();
     }
+    return committed;
   }
 
   async applyTargetEdit(targetId, strokes) {
@@ -1282,6 +1338,27 @@ class SegmentPickerController {
       return;
     }
     const { keep, cut } = partitionPaintStrokes(allStrokes, this.isCutMode());
+    if (keep.length && cut.length) {
+      const beforeSplit = this.captureHistorySnapshot();
+      const keepOk = await this.addEntry(
+        { id: allocateEntryId(this.state, "b"), image: this.panelData.image_key, strokes: keep },
+        { recordUndo: false },
+      );
+      if (!keepOk) return;
+      const cutOk = await this.addEntry(
+        { id: allocateEntryId(this.state, "e"), remove: true, image: this.panelData.image_key, strokes: cut },
+        { recordUndo: false },
+      );
+      if (!cutOk) {
+        this.restoreHistorySnapshot(beforeSplit);
+        return;
+      }
+      this.history.undo.push(beforeSplit);
+      if (this.history.undo.length > MAX_UNDO_STEPS) this.history.undo.shift();
+      this.history.redo = [];
+      this.syncControls();
+      return;
+    }
     if (keep.length) await this.addEntry({ id: allocateEntryId(this.state, "b"), image: this.panelData.image_key, strokes: keep });
     if (cut.length) await this.addEntry({ id: allocateEntryId(this.state, "e"), remove: true, image: this.panelData.image_key, strokes: cut });
   }
@@ -1326,7 +1403,7 @@ class SegmentPickerController {
       this.painting = true;
       this.shiftHeld = event.shiftKey;
       this.canvas.setPointerCapture?.(event.pointerId);
-      const isErasing = Boolean(this.brushSettings.erasing) !== Boolean(event.shiftKey);
+      const isErasing = Boolean(event.shiftKey);
       this.draftStrokes.push({
         r: this.brushSettings.radius,
         shape: this.brushSettings.shape,
@@ -1372,11 +1449,16 @@ class SegmentPickerController {
       this.syncControls();
       return;
     }
-    if (this.panelData?.session !== payload.session) {
+    const sessionChanged = this.panelData?.session !== payload.session;
+    const imageChanged = this.panelData && this.panelData.image_key !== payload.image_key;
+    if (sessionChanged) {
       this.loadedMasks.clear();
     }
-    if (this.panelData && this.panelData.image_key !== payload.image_key) {
+    if (imageChanged) {
       this.draftStrokes = [];
+    }
+    if (sessionChanged || imageChanged) {
+      this.history = { undo: [], redo: [] };
     }
     this.panelData = payload;
     const nextUrl = api.apiURL(payload.image_url);
