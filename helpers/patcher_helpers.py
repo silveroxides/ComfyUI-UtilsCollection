@@ -6076,7 +6076,23 @@ def build_pruned_minimax_h3_layout(
     text_rows: torch.Tensor | None,
     ref_keeps: list[torch.Tensor | None],
 ) -> _PrunedPackedLayout:
-    """Build a pruned MiniMax H3 PackedLayout retaining original 3D RoPE coordinates for all kept tokens."""
+    """Build a pruned MiniMax H3 PackedLayout retaining original 3D RoPE coordinates for all kept tokens.
+
+    Contract: `lay.signature[0]` and the `"text"` segment span must both equal `text_len_kept`.
+    If `text_rows` kept count disagrees with `text_len_kept`, falls back to sequential text RoPE
+    (`text_rows = None`) so `_embed_and_pack` never fails with a tensor size mismatch.
+    """
+    if text_rows is not None:
+        tr_check = text_rows.to(torch.bool).reshape(-1)
+        kept_count = int(tr_check.sum().item())
+        if kept_count != int(text_len_kept):
+            logging.warning(
+                "[MiniMax H3 Ref Prune] Ignoring stale uc_ref_prune_text_rows (kept=%d != context_len=%d); falling back to sequential text RoPE.",
+                kept_count,
+                int(text_len_kept),
+            )
+            text_rows = None
+
     full_text = text_len_kept if text_rows is None else int(text_rows.numel())
     full = minimax_model.PackedLayout(full_text, latent_t, lat_h, lat_w, audio_t, keyframes=keyframes, refs=refs)
     keep = torch.ones(full.seq_len, dtype=torch.bool)
