@@ -196,6 +196,7 @@ export class SegmentPickerController {
     this.baseComputeSize = null;
     this.layoutSignature = "";
     this.disposed = false;
+    this.mutationEpoch = 0;
 
     this.createDom();
     this.installWidget();
@@ -543,9 +544,9 @@ export class SegmentPickerController {
     };
     this.onWindowShiftKey = (event) => {
       if (event.key !== "Shift") return;
-      const held = event.type === "keydown";
-      if (this.shiftHeld !== held) {
-        this.shiftHeld = held;
+      const next = typeof event.shiftKey === "boolean" ? event.shiftKey : event.type === "keydown";
+      if (this.shiftHeld !== next) {
+        this.shiftHeld = next;
         if (this.isBrushMode() && this.pointerCursor) this.requestDraw();
       }
     };
@@ -621,7 +622,7 @@ export class SegmentPickerController {
           Math.abs(resized[0] - this.lastAppliedSize[0]) <= 2 &&
           Math.abs(resized[1] - this.lastAppliedSize[1]) <= 2;
         if (!this.applyingLayoutSize && !matchesApplied) {
-          this.manualNodeSize = [Math.max(0, resized[0] - this.layoutPanelWidth), resized[1]];
+          this.manualNodeSize = [resized[0], resized[1]];
         }
       }
       const result = originalResize?.call(this.node, resized);
@@ -670,6 +671,7 @@ export class SegmentPickerController {
 
   dispose() {
     this.disposed = true;
+    this.mutationEpoch += 1;
     for (const stop of this.stopRepeat || []) stop();
     this.stopRepeat = [];
     if (this.drawFrame) cancelAnimationFrame(this.drawFrame);
@@ -737,6 +739,8 @@ export class SegmentPickerController {
     const toolbarWidth = this.measuredFlexWidth(this.promptBar, promptOverrides);
     const rootStyle = getComputedStyle(this.root);
     const gap = Number.parseFloat(rootStyle.rowGap || rootStyle.gap) || 0;
+    const stageStyle = getComputedStyle(this.stageRow);
+    const stageGap = Number.parseFloat(stageStyle.columnGap || stageStyle.gap || "6") || 6;
 
     const requiredWidth = naturalEditorWidth({
       coreWidth: Math.max(computed[0], 540),
@@ -744,7 +748,9 @@ export class SegmentPickerController {
       overlayWidths: [340],
       chromeWidth: rootHorizontalChrome + widgetMargins,
     });
-    const panelLayout = inlinePanelLayout(Math.max(requiredWidth, this.manualNodeSize[0] || 0), rootHorizontalChrome + widgetMargins, 220, gap);
+    const panelExtra = 220 + stageGap;
+    const manualBaseWidth = Math.max(0, (this.manualNodeSize[0] || 0) - panelExtra);
+    const panelLayout = inlinePanelLayout(Math.max(requiredWidth, manualBaseWidth), rootHorizontalChrome + widgetMargins, 220, stageGap);
     this.layoutPanelWidth = panelLayout.extraWidth;
     this.layoutMinWidth = requiredWidth + panelLayout.extraWidth;
     const nodeWidth = panelLayout.nodeWidth;
@@ -823,6 +829,8 @@ export class SegmentPickerController {
 
   restoreHistorySnapshot(snapshot) {
     if (!snapshot) return;
+    this.mutationEpoch += 1;
+    this.busyMessage = "";
     this.state = snapshot.state ? parsePickerState(serializePickerState(snapshot.state)) : parsePickerState(serializePickerState(snapshot));
     if (this.panelData && Array.isArray(snapshot.objects)) {
       const nextObjects = snapshot.objects.map((obj) => ({ ...obj }));
@@ -1189,19 +1197,22 @@ export class SegmentPickerController {
   }
 
   async ensureMaskAssets() {
+    if (this.disposed) return;
     const objs = this.objects();
     await Promise.all(
       objs.map(async (obj, index) => {
-        if (this.loadedMasks.get(obj.id)?.url === obj.mask_url) return;
+        if (this.disposed || this.loadedMasks.get(obj.id)?.url === obj.mask_url) return;
         const color = obj.remove ? CUTOUT_COLOR : PICKER_PALETTE[index % PICKER_PALETTE.length];
         try {
           const buffers = await loadMaskBuffers(obj.mask_url, color);
+          if (this.disposed) return;
           this.loadedMasks.set(obj.id, { url: obj.mask_url, ...buffers });
         } catch {
           /* ignore transient asset errors */
         }
       }),
     );
+    if (this.disposed) return;
     this.requestDraw();
   }
 
@@ -1218,12 +1229,14 @@ export class SegmentPickerController {
 
   async addEntry(entry, { recordUndo = true } = {}) {
     if (!this.panelData) return false;
+    const epoch = this.mutationEpoch;
     this.busyMessage = entry.text ? `Finding "${entry.text}"...` : "Segmenting...";
     this.errorMessage = "";
     this.syncControls();
     let committed = false;
     try {
       const res = await this.postJson("/uc/api/segment_picker/add", { session: this.panelData.session, entry });
+      if (this.disposed || epoch !== this.mutationEpoch) return false;
       if (!res.objects?.length) {
         this.errorMessage = entry.text ? `Nothing found for "${entry.text}".` : "Empty mask produced.";
         return false;
@@ -1243,18 +1256,23 @@ export class SegmentPickerController {
       await this.ensureMaskAssets();
       committed = true;
     } catch (err) {
-      this.errorMessage = String(err.message || err);
+      if (!this.disposed && epoch === this.mutationEpoch) {
+        this.errorMessage = String(err.message || err);
+      }
     } finally {
-      this.busyMessage = "";
-      this.syncControls();
-      this.scheduleLayout();
-      this.requestDraw();
+      if (!this.disposed && epoch === this.mutationEpoch) {
+        this.busyMessage = "";
+        this.syncControls();
+        this.scheduleLayout();
+        this.requestDraw();
+      }
     }
     return committed;
   }
 
   async applyTargetEdit(targetId, strokes) {
     if (!this.panelData) return;
+    const epoch = this.mutationEpoch;
     const entry = {
       id: allocateEntryId(this.state, "g"),
       image: this.panelData.image_key,
@@ -1274,6 +1292,7 @@ export class SegmentPickerController {
         target: targetId,
         edits: targetEdits,
       });
+      if (this.disposed || epoch !== this.mutationEpoch) return;
       this.pushUndoSnapshot();
       this.state.added = nextAdded;
       this.state.next += 1;
@@ -1284,16 +1303,21 @@ export class SegmentPickerController {
       this.saveState();
       await this.ensureMaskAssets();
     } catch (err) {
-      this.errorMessage = String(err.message || err);
+      if (!this.disposed && epoch === this.mutationEpoch) {
+        this.errorMessage = String(err.message || err);
+      }
     } finally {
-      this.busyMessage = "";
-      this.syncControls();
-      this.requestDraw();
+      if (!this.disposed && epoch === this.mutationEpoch) {
+        this.busyMessage = "";
+        this.syncControls();
+        this.requestDraw();
+      }
     }
   }
 
   async resetObjectEdits(targetId) {
     if (!this.panelData) return;
+    const epoch = this.mutationEpoch;
     this.pushUndoSnapshot();
     const editIds = new Set(this.state.added.filter((item) => item.target === targetId).map((item) => item.id));
     this.state.added = this.state.added.filter((item) => !editIds.has(item.id));
@@ -1303,17 +1327,22 @@ export class SegmentPickerController {
     this.syncControls();
     try {
       const res = await this.postJson("/uc/api/segment_picker/edit", { session: this.panelData.session, target: targetId, edits: [] });
+      if (this.disposed || epoch !== this.mutationEpoch) return;
       const restored = res.objects?.[0];
       if (restored) {
         this.panelData = { ...this.panelData, objects: this.panelData.objects.map((obj) => (obj.id === targetId ? restored : obj)) };
       }
       await this.ensureMaskAssets();
     } catch (err) {
-      this.errorMessage = String(err.message || err);
+      if (!this.disposed && epoch === this.mutationEpoch) {
+        this.errorMessage = String(err.message || err);
+      }
     } finally {
-      this.busyMessage = "";
-      this.syncControls();
-      this.requestDraw();
+      if (!this.disposed && epoch === this.mutationEpoch) {
+        this.busyMessage = "";
+        this.syncControls();
+        this.requestDraw();
+      }
     }
   }
 
@@ -1350,6 +1379,7 @@ export class SegmentPickerController {
 
   async commitStrokes() {
     if (!this.draftStrokes.length || !this.panelData) return;
+    const epoch = this.mutationEpoch;
     const allStrokes = this.draftStrokes;
     this.draftStrokes = [];
     if (this.mode === "eraser") {
@@ -1366,6 +1396,7 @@ export class SegmentPickerController {
           ...existingEraser,
           strokes: [...(existingEraser.strokes || []), ...allStrokes],
         });
+        if (this.disposed || epoch !== this.mutationEpoch) return;
         if (!ok) {
           for (const [id, cached] of savedMasks) this.loadedMasks.set(id, cached);
           this.requestDraw();
@@ -1385,11 +1416,12 @@ export class SegmentPickerController {
         { id: allocateEntryId(this.state, "b"), image: this.panelData.image_key, strokes: keep },
         { recordUndo: false },
       );
-      if (!keepOk) return;
+      if (this.disposed || epoch !== this.mutationEpoch || !keepOk) return;
       const cutOk = await this.addEntry(
         { id: allocateEntryId(this.state, "e"), remove: true, image: this.panelData.image_key, strokes: cut },
         { recordUndo: false },
       );
+      if (this.disposed || epoch !== this.mutationEpoch) return;
       if (!cutOk) {
         this.restoreHistorySnapshot(beforeSplit);
         return;
@@ -1532,6 +1564,8 @@ export class SegmentPickerController {
   }
 
   reloadFromWidget() {
+    this.mutationEpoch += 1;
+    this.busyMessage = "";
     this.state = parsePickerState(this.stateWidget?.value || "{}");
     this.syncControls();
     this.requestDraw();

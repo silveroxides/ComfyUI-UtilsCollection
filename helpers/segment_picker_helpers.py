@@ -32,6 +32,16 @@ _ROUTES_REGISTERED = False
 
 def parse_picker_state(raw_text: str | None) -> dict:
     """Parse serialized picker JSON state tolerantly."""
+
+    def _finite_float(value) -> float | None:
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
+
     try:
         parsed = json.loads(raw_text) if raw_text and raw_text.strip() else {}
     except (TypeError, ValueError):
@@ -39,8 +49,9 @@ def parse_picker_state(raw_text: str | None) -> dict:
     if not isinstance(parsed, dict):
         parsed = {}
 
+    raw_added = parsed.get("added") if isinstance(parsed.get("added"), list) else []
     added = []
-    for raw_entry in parsed.get("added") or []:
+    for raw_entry in raw_added:
         if not isinstance(raw_entry, dict) or not raw_entry.get("id"):
             continue
         before_count = len(added)
@@ -48,25 +59,51 @@ def parse_picker_state(raw_text: str | None) -> dict:
         text = str(raw_entry.get("text") or "").strip()
         if text:
             added.append({"id": entry_id, "text": text})
-        elif raw_entry.get("points"):
-            points = [{"x": float(pt["x"]), "y": float(pt["y"]), "label": 1 if pt.get("label", 1) else 0} for pt in raw_entry["points"] if isinstance(pt, dict) and "x" in pt and "y" in pt]
+        elif isinstance(raw_entry.get("points"), list) and raw_entry["points"]:
+            points = []
+            for pt in raw_entry["points"]:
+                if not isinstance(pt, dict):
+                    continue
+                px = _finite_float(pt.get("x"))
+                py = _finite_float(pt.get("y"))
+                if px is None or py is None:
+                    continue
+                points.append({"x": px, "y": py, "label": 1 if pt.get("label", 1) else 0})
             if any(pt["label"] for pt in points):
                 added.append({"id": entry_id, "points": points})
-        elif raw_entry.get("strokes"):
+        elif isinstance(raw_entry.get("strokes"), list) and raw_entry["strokes"]:
             strokes = []
             for st in raw_entry["strokes"]:
-                if not isinstance(st, dict) or not st.get("pts"):
+                if not isinstance(st, dict) or not isinstance(st.get("pts"), list):
+                    continue
+                radius = _finite_float(st.get("r"))
+                if radius is None or radius <= 0.0:
+                    continue
+                pts = []
+                for pair in st["pts"]:
+                    if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                        continue
+                    sx = _finite_float(pair[0])
+                    sy = _finite_float(pair[1])
+                    if sx is None or sy is None:
+                        continue
+                    pts.append([sx, sy])
+                if not pts:
                     continue
                 normalized_stroke = {
-                    "r": float(st["r"]),
-                    "pts": [[float(x), float(y)] for x, y in st["pts"]],
+                    "r": radius,
+                    "pts": pts,
                 }
                 if st.get("erase"):
                     normalized_stroke["erase"] = True
                 if "opacity" in st:
-                    normalized_stroke["opacity"] = max(0.0, min(1.0, float(st["opacity"])))
+                    opacity = _finite_float(st["opacity"])
+                    if opacity is not None:
+                        normalized_stroke["opacity"] = max(0.0, min(1.0, opacity))
                 if "hardness" in st:
-                    normalized_stroke["hardness"] = max(0.0, min(1.0, float(st["hardness"])))
+                    hardness = _finite_float(st["hardness"])
+                    if hardness is not None:
+                        normalized_stroke["hardness"] = max(0.0, min(1.0, hardness))
                 if "shape" in st:
                     normalized_stroke["shape"] = "square" if str(st["shape"]).lower() == "square" else "circle"
                 strokes.append(normalized_stroke)
@@ -78,8 +115,11 @@ def parse_picker_state(raw_text: str | None) -> dict:
         if raw_entry.get("remove") and len(added) > before_count:
             added[-1]["remove"] = True
 
-    selected = [str(item) for item in (parsed.get("selected") or []) if isinstance(item, (str, int))]
-    return {"selected": list(dict.fromkeys(selected)), "added": added, "next": int(parsed.get("next") or len(added) + 1)}
+    raw_selected = parsed.get("selected") if isinstance(parsed.get("selected"), list) else []
+    selected = [str(item) for item in raw_selected if isinstance(item, (str, int))]
+    raw_next = _finite_float(parsed.get("next"))
+    next_id = int(raw_next) if raw_next is not None and raw_next >= 1 else len(added) + 1
+    return {"selected": list(dict.fromkeys(selected)), "added": added, "next": next_id}
 
 
 def split_concepts(text: str | None) -> list[str]:
@@ -467,7 +507,8 @@ def picker_required_lazy_inputs(
     frame, _ = _extract_picker_frame(image, frame_index)
     spec = _build_picker_spec(concepts, threshold, max_per_concept, min_area_ratio, tiling, refine_iterations)
     session_id = _session_cache_key(frame, spec, model=model, dynprompt=dynprompt, unique_id=unique_id)
-    session = _PICKER_SESSIONS.get(session_id)
+    with _SESSION_LOCK:
+        session = _PICKER_SESSIONS.get(session_id)
     if session is None:
         return [name for name, val in (("model", model), ("clip", clip)) if val is None]
 
@@ -477,7 +518,8 @@ def picker_required_lazy_inputs(
     for entry in state["added"]:
         if entry.get("target") or entry.get("strokes"):
             continue
-        cached = session["entries"].get(entry["id"])
+        with _SESSION_LOCK:
+            cached = session["entries"].get(entry["id"])
         if cached is None or cached["key"] != entry_cache_key(entry):
             need_model = True
             if entry.get("text"):
@@ -493,9 +535,11 @@ def picker_required_lazy_inputs(
 def get_or_create_session(model, clip, frame: torch.Tensor, spec: dict, dynprompt=None, unique_id: str | None = None) -> tuple[str, dict]:
     """Return cached session or run initial concept segmentation on CPU frame."""
     session_id = _session_cache_key(frame, spec, model=model, dynprompt=dynprompt, unique_id=unique_id)
-    if session_id in _PICKER_SESSIONS:
-        _PICKER_SESSIONS.move_to_end(session_id)
-        session = _PICKER_SESSIONS[session_id]
+    with _SESSION_LOCK:
+        session = _PICKER_SESSIONS.get(session_id)
+        if session is not None:
+            _PICKER_SESSIONS.move_to_end(session_id)
+    if session is not None:
         if model is not None:
             session["model"] = model
         if clip is not None:
@@ -514,11 +558,13 @@ def get_or_create_session(model, clip, frame: torch.Tensor, spec: dict, dynpromp
 def ensure_entry_objects(session: dict, entry: dict) -> list[dict]:
     """Segment or rasterize one added entry once per cache key."""
     key = entry_cache_key(entry)
-    cached = session["entries"].get(entry["id"])
+    with _SESSION_LOCK:
+        cached = session["entries"].get(entry["id"])
     if cached is None or cached["key"] != key:
         objs = _segment_entry(session["model"], session["clip"], session["frame"], entry, session["spec"])
         cached = {"key": key, "objects": objs}
-        session["entries"][entry["id"]] = cached
+        with _SESSION_LOCK:
+            session["entries"][entry["id"]] = cached
     return cached["objects"]
 
 
@@ -599,9 +645,13 @@ def _store_session_asset(session: dict, asset_id: str, image: Image.Image) -> st
 def serialize_panel_object(session_id: str, session: dict, obj: dict, preview_size: tuple[int, int], height: int, width: int) -> dict:
     """Convert object entry into JSON metadata and cached mask asset URL."""
     x, y, bw, bh = mask_bbox_xywh(obj["mask"])
-    if "_asset_id" not in obj:
-        mask_u8 = np.rint(np.clip(obj["mask"].detach().cpu().numpy(), 0.0, 1.0) * 255.0).astype(np.uint8)
-        alpha = Image.fromarray(mask_u8).resize(preview_size, Image.BILINEAR)
+    with _SESSION_LOCK:
+        asset_id = obj.get("_asset_id")
+        has_asset = bool(asset_id) and asset_id in session.get("_assets", {})
+    if not has_asset:
+        mask_np = np.nan_to_num(obj["mask"].detach().cpu().numpy(), nan=0.0, posinf=1.0, neginf=0.0)
+        mask_u8 = np.rint(np.clip(mask_np, 0.0, 1.0) * 255.0).astype(np.uint8)
+        alpha = Image.fromarray(mask_u8).resize(preview_size, Image.Resampling.BILINEAR)
         rgba = Image.new("RGBA", preview_size, (255, 255, 255, 0))
         rgba.putalpha(alpha)
         asset_id = f"m_{obj['id']}_{uuid.uuid4().hex[:8]}"
@@ -688,14 +738,23 @@ async def handle_segment_picker_add(request):
     """HTTP handler for POST /uc/api/segment_picker/add."""
     from aiohttp import web
 
-    body = await request.json()
-    session_id = str(body.get("session") or "")
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise TypeError("Expected JSON object")
+        session_id = str(body.get("session") or "")
+    except (ValueError, TypeError, KeyError):
+        return web.json_response({"error": "Invalid request payload"}, status=400)
+
     with _SESSION_LOCK:
         session = _PICKER_SESSIONS.get(session_id)
     if session is None:
         return web.json_response({"error": "Image session expired. Run the node once, then add again."}, status=404)
 
-    state = parse_picker_state(json.dumps({"added": [body.get("entry") or {}]}))
+    try:
+        state = parse_picker_state(json.dumps({"added": [body.get("entry") or {}]}))
+    except (ValueError, TypeError, KeyError):
+        return web.json_response({"error": "Invalid request payload"}, status=400)
     if not state["added"]:
         return web.json_response({"error": "Provide a text prompt, positive point, or brush stroke."}, status=400)
 
@@ -714,19 +773,31 @@ async def handle_segment_picker_edit(request):
     """HTTP handler for POST /uc/api/segment_picker/edit."""
     from aiohttp import web
 
-    body = await request.json()
-    session_id = str(body.get("session") or "")
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise TypeError("Expected JSON object")
+        session_id = str(body.get("session") or "")
+        target = str(body.get("target") or "")
+        raw_edits = body.get("edits") or []
+        if not isinstance(raw_edits, list):
+            raise TypeError("Expected edits list")
+    except (ValueError, TypeError, KeyError):
+        return web.json_response({"error": "Invalid request payload"}, status=400)
+
     with _SESSION_LOCK:
         session = _PICKER_SESSIONS.get(session_id)
     if session is None:
         return web.json_response({"error": "Image session expired. Run the node once, then edit again."}, status=404)
 
-    target = str(body.get("target") or "")
     base_obj = find_base_object(session, target)
     if base_obj is None:
         return web.json_response({"error": f"Object {target} is not in this frame session."}, status=404)
 
-    edits = [entry for entry in parse_picker_state(json.dumps({"added": body.get("edits") or []}))["added"] if entry.get("target") == target and (not entry["image"] or entry["image"] == session["image_key"])]
+    try:
+        edits = [entry for entry in parse_picker_state(json.dumps({"added": raw_edits}))["added"] if entry.get("target") == target and (not entry["image"] or entry["image"] == session["image_key"])]
+    except (ValueError, TypeError, KeyError):
+        return web.json_response({"error": "Invalid request payload"}, status=400)
     session.pop("_last_render", None)
     height, width = session["frame"].shape[1:3]
     preview_size = _preview_dimensions(height, width)

@@ -271,11 +271,20 @@ test("canvas spill containment keeps stageRow shrinkable and sidePanel bounded i
   node.onResize([node.size[0] + 2, node.size[1] - 1]);
   assert.deepEqual(controller.manualNodeSize, beforeManual);
 
-  // Real user resize subtracts layoutPanelWidth.
+  // Real user resize stores full node size without subtracting layoutPanelWidth.
   node.onResize([900, 500]);
-  assert.equal(controller.manualNodeSize[0], 900 - controller.layoutPanelWidth);
+  assert.equal(controller.manualNodeSize[0], 900);
   assert.equal(controller.manualNodeSize[1], 500);
   controller.dispose();
+
+  // Reloading an already-expanded saved node size must not grow node.size[0] by +226px.
+  const saved = await createController();
+  saved.node.size = [860, 560];
+  saved.controller.manualNodeSize = [860, 560];
+  saved.controller.layoutSignature = "";
+  saved.controller.updateLayout();
+  assert.equal(saved.node.size[0], 860);
+  saved.controller.dispose();
 });
 
 test("side panel stays visible across modes with single Brush/Cutout model and no legacy erasing flag", async () => {
@@ -432,6 +441,16 @@ test("undo/redo restores state and objects without ghost masks and restores cuto
   assert.deepEqual(controller.panelData.objects.map((o) => o.id), ["a1", "b1"]);
   assert.deepEqual(controller.state.selected, ["b1"]);
 
+  // Stale in-flight applyTargetEdit resolving after undoState() is discarded via mutationEpoch.
+  let resolveEdit;
+  controller.postJson = () => new Promise((resolve) => { resolveEdit = resolve; });
+  const pendingEdit = controller.applyTargetEdit("a1", [{ r: 0.02, pts: [[0.5, 0.5]] }]);
+  controller.undoState();
+  resolveEdit({ objects: [{ id: "a1", entry: "auto", mask_url: "/m/a1_stale", area: 0.9, box: [0, 0, 1, 1] }] });
+  await pendingEdit;
+  assert.equal(controller.panelData.objects[0].mask_url, "/m/a1");
+  assert.deepEqual(controller.state.added, []);
+
   // Changing image_key clears history stacks.
   controller.setOutput({ session: "s1", image_key: "img2", image_url: "/img2", width: 1024, height: 576, objects: [] });
   assert.equal(controller.history.undo.length, 0);
@@ -455,5 +474,14 @@ test("undo/redo restores state and objects without ghost masks and restores cuto
   await controller.commitStrokes();
   assert.equal(controller.loadedMasks.get("e1"), cachedEraser);
 
+  // Stale in-flight addEntry resolving after dispose() is discarded via mutationEpoch.
+  delete controller.addEntry;
+  let resolveAdd;
+  controller.postJson = () => new Promise((resolve) => { resolveAdd = resolve; });
+  const addedBeforeDispose = [...controller.state.added];
+  const pendingAdd = controller.addEntry({ id: "t99", text: "cat" });
   controller.dispose();
+  resolveAdd({ objects: [{ id: "t99", entry: "t99", mask_url: "/m/t99", area: 0.2, box: [0, 0, 0.2, 0.2] }] });
+  assert.equal(await pendingAdd, false);
+  assert.deepEqual(controller.state.added, addedBeforeDispose);
 });

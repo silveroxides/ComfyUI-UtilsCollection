@@ -214,3 +214,20 @@ def test_segment_picker_eraser_and_brush_refinements():
     frame = torch.zeros((1, 40, 40, 3), dtype=torch.float32)
     overlay = picker_helpers.render_numbered_overlay(frame, [{"id": "b1", "mask": square_soft}], {"b1"})
     assert overlay.shape == (1, 40, 40, 3) and float(overlay.max()) > 0.0
+
+    tolerant_state = picker_helpers.parse_picker_state('{"added": [{"id": "p1", "points": [{"x": NaN, "y": 0.5, "label": 1}, {"x": 0.2, "y": Infinity, "label": 1}, {"x": 0.4, "y": 0.6, "label": 1}]}, '
+                                                       '{"id": "b1", "strokes": [{"pts": [[0.1, 0.2]]}, {"r": 0.0, "pts": [[0.1, 0.2]]}, {"r": 0.1, "pts": [[NaN, 0.2], [0.5, 0.5]], "opacity": null, "hardness": null}]}], "next": "bad"}')
+    assert len(tolerant_state["added"]) == 2
+    assert tolerant_state["added"][0]["points"] == [{"x": 0.4, "y": 0.6, "label": 1}]
+    assert tolerant_state["added"][1]["strokes"] == [{"r": 0.1, "pts": [[0.5, 0.5]]}]
+    assert tolerant_state["next"] == 3
+
+    session = {"_assets": {}}
+    obj = {"id": "o1", "label": "brush", "source": "brush", "score": 1.0, "mask": square_soft}
+    first_meta = picker_helpers.serialize_panel_object("sess1", session, obj, (40, 40), 40, 40)
+    first_asset_id = obj["_asset_id"]
+    assert first_asset_id in session["_assets"] and first_meta["mask_url"].endswith(first_asset_id)
+    session["_assets"].pop(first_asset_id)
+    second_meta = picker_helpers.serialize_panel_object("sess1", session, obj, (40, 40), 40, 40)
+    assert obj["_asset_id"] != first_asset_id
+    assert obj["_asset_id"] in session["_assets"] and second_meta["mask_url"].endswith(obj["_asset_id"])
