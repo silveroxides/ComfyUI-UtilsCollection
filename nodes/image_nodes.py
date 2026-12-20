@@ -446,6 +446,36 @@ class UC_Image_Color_Noise(io.ComfyNode):
         return Image.fromarray(noise_array, "RGB")
 
 
+class UC_LoadImage(io.ComfyNode):
+    """Core Load Image compatibility with recursive input-folder listing."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        image_files = list_input_images_recursive()
+        return io.Schema(
+            node_id="UC_LoadImage",
+            display_name="Load Image (UC)",
+            category="image/loaders",
+            search_aliases=["load image", "open image", "import image", "image input", "upload image", "image loader"],
+            description="Loads an image and its mask from the input folder, including files in subfolders.",
+            inputs=[io.Combo.Input("image", options=image_files, upload=io.UploadType.image, image_folder=io.FolderType.input, tooltip="Image file to load. Lists images from the input folder and its subfolders, newest first, limited to the 5000 most recent entries.")],
+            outputs=[io.Image.Output("image", display_name="IMAGE"), io.Mask.Output("mask", display_name="MASK")],
+        )
+
+    @classmethod
+    def execute(cls, image: str) -> io.NodeOutput:
+        rgb, mask = nodes.LoadImage().load_image(image)
+        return io.NodeOutput(rgb, mask)
+
+    @classmethod
+    def fingerprint_inputs(cls, image: str):
+        return nodes.LoadImage.IS_CHANGED(image)
+
+    @classmethod
+    def validate_inputs(cls, image: str):
+        return nodes.LoadImage.VALIDATE_INPUTS(image)
+
+
 class UC_LoadImageWithAlpha(io.ComfyNode):
     """Core Load Image compatibility with recursive input-folder listing and an additional RGBA IMAGE output."""
 

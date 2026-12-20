@@ -222,6 +222,7 @@ the base-resolution conditioning fusion.
 - `UC_AnimalPoseEstimator`
 - `UC_DensePoseEstimator`
 - `UC_LoadVideo`
+- `UC_LoadAudio`
 - `UC_LoadVideoPath`
 - `UC_LoadVideoDirectory`
 - `UC_SaveVideo`
@@ -354,6 +355,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_LoadImagePath`
 - `UC_LoadImageDirectory`
 - `UC_LoadImageWithAlpha`
+- `UC_LoadImage`
 - `UC_SampleVideoFramesAsImages`
 - `UC_MiniMaxH3RefVid`
 

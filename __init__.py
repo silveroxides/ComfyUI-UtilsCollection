@@ -6,6 +6,7 @@ from .helpers.segment_picker_helpers import register_segment_picker_routes
 from .helpers.video_helpers import register_uc_video_upload_route
 from .node_metadata import enrich_node_list
 from .node_replacements import register_replacements
+from .nodes.audio_nodes import *
 from .nodes.composite_nodes import *
 from .nodes.embedding_nodes import *
 from .nodes.encoder_nodes import *
@@ -153,6 +154,7 @@ class SamplingUtils(ComfyExtension):
             UC_LoadImagePath,
             UC_LoadImageDirectory,
             UC_LoadVideo,
+            UC_LoadAudio,
             UC_LoadVideoPath,
             UC_LoadVideoDirectory,
             UC_SaveVideo,
@@ -235,6 +237,7 @@ class SamplingUtils(ComfyExtension):
             UC_DepthAnythingV3,
             UC_MiniMaxH3LatentUpscaleLoader,
             UC_MiniMaxH3LatentUpscale,
+            UC_LoadImage,
             UC_LoadImageWithAlpha,
             UC_LoadLaMaModel,
             UC_WhisperLoader,

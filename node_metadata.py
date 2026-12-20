@@ -9,9 +9,11 @@ DESCRIPTIONS = {
     "UC_ImageScaleAndResolutionPicker": "Resizes an image to a megapixel target and returns base and upscaled dimensions.",
     "UC_Image_Color_Noise": "Adds configurable color noise to an image.",
     "UC_LoadVideo": "Loads a video from ComfyUI's input directory, including files in subfolders, with lightweight preview options and uncapped in-browser upload.",
+    "UC_LoadAudio": "Loads an audio file from ComfyUI's input directory, including files in subfolders.",
     "UC_LoadImagePath": "Loads an image and mask from an explicit filesystem path.",
     "UC_LoadImageDirectory": "Loads images from a directory for batch or iterative workflows.",
     "UC_LoadImageWithAlpha": "Loads an image from the input folder, including files in subfolders, and also returns an RGBA IMAGE with its alpha preserved.",
+    "UC_LoadImage": "Loads an image and its mask from the input folder, including files in subfolders.",
     "UC_ListToImageBatch": "Combines a list of compatible images into one image batch.",
     "UC_ImageBatchToBatchList": "Splits an image batch into an ordered list of smaller image batches of a specified batch size.",
     "UC_StitchImageGrid": "Stitches each input image batch into its own grid by default, or combines an entire image list into one grid when as_list is enabled.",
@@ -220,6 +222,7 @@ DESCRIPTIONS = {
 
 EXTRA_ALIASES = {
     "UC_LoadVideo": ["load video uc", "uc load video", "upload video", "import video", "subfolder videos"],
+    "UC_LoadAudio": ["load audio uc", "uc load audio", "upload audio", "import audio", "subfolder audio"],
     "UC_TextConcatenateAutogrow": ["concatenate", "text concat", "join text", "merge text", "combine strings", "autogrow"],
     "UC_Newline": ["newline", "new line", "line break", r"\n"],
     "UC_StaticInt": ["primitive integer", "number", "shared integer", "constant int"],
@@ -264,6 +267,7 @@ EXTRA_ALIASES = {
     "UC_LoadTextDirectory": ["load texts", "text folder", "text directory", "batch text", "directory loader"],
     "UC_LoadImageDirectory": ["image folder", "batch loader", "directory loader"],
     "UC_LoadImageWithAlpha": ["load image", "alpha", "rgba", "transparent png", "subfolder images"],
+    "UC_LoadImage": ["load image uc", "uc load image", "upload image", "import image", "subfolder images"],
     "UC_StitchImageGrid": ["stitch images", "image grid", "stitch grid", "combine images", "image collage", "image list grid", "as list"],
     "UC_TextGenerate": ["llm", "vlm", "chat", "text generation", "token fusion", "video", "audio", "gemma4", "thinking", "response schema", "structured output"],
     "UC_TextGenerateQwen35SystemPrompt": ["llm", "vlm", "qwen", "chat", "system prompt", "response schema", "structured output"],

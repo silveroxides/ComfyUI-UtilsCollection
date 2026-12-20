@@ -15,6 +15,32 @@ sys.modules.setdefault(PACKAGE_NAME, package)
 from utils_collection_load_image_alpha_test.nodes import image_nodes
 
 
+def test_load_image_dropdown_lists_subfolders_and_loads(monkeypatch, tmp_path):
+    import folder_paths
+    from PIL import Image
+    from utils_collection_load_image_alpha_test.helpers import input_files_helpers
+
+    (tmp_path / "nested").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    Image.new("RGB", (8, 8), color="red").save(tmp_path / "root.png")
+    Image.new("RGB", (8, 8), color="blue").save(tmp_path / "nested" / "deep.png")
+    Image.new("RGB", (8, 8), color="green").save(tmp_path / ".hidden" / "secret.png")
+    (tmp_path / "notes.txt").write_text("not an image", encoding="utf-8")
+    os.utime(tmp_path / "root.png", (1_000_000_000.0, 1_000_000_000.0))
+    os.utime(tmp_path / "nested" / "deep.png", (1_000_000_100.0, 1_000_000_100.0))
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
+    input_files_helpers._INPUT_FILES_LIST_CACHE.clear()
+
+    schema = image_nodes.UC_LoadImage.define_schema()
+    assert schema.inputs[0].options == ["nested/deep.png", "root.png"]
+    assert "subfolders" in schema.inputs[0].tooltip
+    output = image_nodes.UC_LoadImage.execute("nested/deep.png")
+    assert output.args[0].shape == (1, 8, 8, 3)
+    # Core LoadImage returns a 64x64 zero mask for images without alpha.
+    assert output.args[1].shape == (1, 64, 64)
+    assert image_nodes.UC_LoadImage.validate_inputs("nested/deep.png") is True
+
+
 def test_load_image_alpha_v3_hooks_accept_annotated_input(monkeypatch, tmp_path):
     annotated_name = "clipspace-painted-masked-123.png [input]"
     image_path = tmp_path / "clipspace-painted-masked-123.png"
