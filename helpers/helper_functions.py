@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+import time
 import uuid
 from contextlib import closing, contextmanager
 from enum import Enum
@@ -1335,3 +1336,52 @@ def resolve_contained_path(raw_path: str, allowed_roots: tuple[str, ...] | list[
                 continue
             return resolved
     raise ValueError(f"Invalid {label}: path must stay inside ComfyUI's allowed directories.")
+
+
+INPUT_FILES_LIST_LIMIT = 5000
+"""Default maximum number of entries returned by list_input_files_recursive."""
+
+INPUT_FILES_LIST_CACHE_TTL_SECONDS = 10.0
+"""How long a recursive input-folder listing is reused before re-walking."""
+
+_INPUT_FILES_LIST_CACHE: dict[tuple[str, tuple[str, ...]], tuple[float, list[str]]] = {}
+
+
+def list_input_files_recursive(input_directory: str | None = None, content_types: Sequence[str] | None = None, limit: int = INPUT_FILES_LIST_LIMIT) -> list[str]:
+    """List files of the given content types under ComfyUI's input folder recursively, newest first.
+
+    Returns forward-slash relative paths (e.g. ``"subdir/clip.wav"``) sorted by
+    modification time descending (lexicographical tie-breaker), skipping hidden
+    files and directories, and truncated to ``limit`` entries.
+    """
+    if input_directory is None:
+        input_directory = folder_paths.get_input_directory()
+    os.makedirs(input_directory, exist_ok=True)
+    normalized_types = tuple(content_types) if content_types is not None else ()
+    cache_key = (input_directory, normalized_types)
+    cached = _INPUT_FILES_LIST_CACHE.get(cache_key)
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < INPUT_FILES_LIST_CACHE_TTL_SECONDS:
+        return cached[1][:limit]
+
+    candidates: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(input_directory):
+        dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
+        for filename in filenames:
+            if filename.startswith("."):
+                continue
+            rel = os.path.relpath(os.path.join(dirpath, filename), input_directory).replace("\\", "/")
+            candidates.append(rel)
+
+    filtered = candidates if content_types is None else folder_paths.filter_files_content_types(candidates, list(content_types))
+    staged: list[tuple[float, str]] = []
+    for relative in filtered:
+        try:
+            staged.append((os.path.getmtime(os.path.join(input_directory, relative)), relative))
+        except OSError:
+            continue
+    staged.sort(key=lambda item: (-item[0], item[1]))
+
+    full = [relative for _mtime, relative in staged]
+    _INPUT_FILES_LIST_CACHE[cache_key] = (now, full)
+    return full[:limit]
