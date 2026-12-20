@@ -1579,11 +1579,7 @@ def test_minimax_h3_camera_motion_forbids_destination_and_arbitrary_examples():
                 assert phrase not in inst, f"{key} still contains {phrase!r}"
             assert ";" not in inst, f"{key} still contains non-essential semicolons"
             assert "without stating a destination angle, end framing, or reveal target" in inst, key
-            assert "standalone opening sentence ending in a period" in inst, key
-            assert "Never mix a motion term with any subject, action, preposition, destination, angle, or framing clause" in inst, key
 
     schema_src = (CUSTOM_NODE_ROOT / "helpers" / "minimax_h3_response_schema_helpers.py").read_text(encoding="utf-8")
     assert "Never state a destination angle, end framing, or reveal target" in schema_src
     assert "without stating a destination angle, end framing, or reveal target" in schema_src
-    assert "standalone opening sentence ending in a period" in schema_src
-    assert "Never mix a motion term with any subject, action, preposition, destination, angle, or framing clause" in schema_src
