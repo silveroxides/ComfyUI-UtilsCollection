@@ -104,6 +104,31 @@ def test_newline_node_has_no_inputs_and_outputs_one_newline():
     assert text_nodes.UC_Newline.execute().args == ("\n", )
 
 
+def test_load_text_file_path_suggestions_are_recursive_and_relative_paths_load(monkeypatch, tmp_path):
+    import os
+
+    import folder_paths
+    from utils_collection_text_nodes_test.helpers import input_files_helpers
+
+    (tmp_path / "nested").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / "root.txt").write_text("root\nentry", encoding="utf-8")
+    (tmp_path / "nested" / "deep.txt").write_text("deep\nentry", encoding="utf-8")
+    (tmp_path / "nested" / "data.bin").write_bytes(b"bin")
+    (tmp_path / ".hidden" / "secret.txt").write_text("secret", encoding="utf-8")
+    os.utime(tmp_path / "root.txt", (1_000_000_000.0, 1_000_000_000.0))
+    os.utime(tmp_path / "nested" / "deep.txt", (1_000_000_100.0, 1_000_000_100.0))
+    os.utime(tmp_path / "nested" / "data.bin", (1_000_000_050.0, 1_000_000_050.0))
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
+    input_files_helpers._INPUT_FILES_LIST_CACHE.clear()
+
+    schema = text_nodes.UC_LoadTextFilePath.define_schema()
+    assert schema.inputs[0].options == ["", "nested/deep.txt", "nested/data.bin", "root.txt"]
+    assert schema.inputs[0].default == ""
+    assert text_nodes.UC_LoadTextFilePath.execute("nested/deep.txt", "Newline [\n] or [\r\n]").args == (["deep", "entry"], )
+    assert text_nodes.UC_LoadTextFilePath.validate_inputs("nested/deep.txt") is True
+
+
 def test_load_text_file_path_schema():
     schema = text_nodes.UC_LoadTextFilePath.define_schema()
     assert schema.node_id == "UC_LoadTextFilePath"

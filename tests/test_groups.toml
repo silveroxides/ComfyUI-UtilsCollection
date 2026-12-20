@@ -246,8 +246,8 @@ python_tests = ["tests/test_markdown_preview.py", "tests/test_primitive_nodes.py
 frontend_tests = ["tests/test_mermaid_canvas.mjs"]
 
 [groups.input_loaders]
-paths = ["helpers/input_files_helpers.py", "helpers/image_helpers.py", "nodes/image_nodes.py", "nodes/video_nodes.py"]
-python_tests = ["tests/test_load_image_alpha.py", "tests/test_video_nodes.py"]
+paths = ["helpers/input_files_helpers.py", "helpers/image_helpers.py", "nodes/image_nodes.py", "nodes/text_nodes.py", "nodes/video_nodes.py"]
+python_tests = ["tests/test_load_image_alpha.py", "tests/test_text_nodes.py", "tests/test_video_nodes.py"]
 frontend_tests = []
 
 [groups.video_preview]

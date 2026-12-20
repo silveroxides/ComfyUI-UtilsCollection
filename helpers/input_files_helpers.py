@@ -13,19 +13,21 @@ INPUT_FILES_LIST_CACHE_TTL_SECONDS = 10.0
 _INPUT_FILES_LIST_CACHE: dict[tuple[str, tuple[str, ...]], tuple[float, list[str]]] = {}
 
 
-def list_input_files_recursive(input_directory: str | None = None, content_types: Sequence[str] = ("image", ), limit: int = INPUT_FILES_LIST_LIMIT) -> list[str]:
+def list_input_files_recursive(input_directory: str | None = None, content_types: Sequence[str] | None = ("image", ), limit: int = INPUT_FILES_LIST_LIMIT) -> list[str]:
     """List files of the given content types under the ComfyUI input folder, recursively.
 
-    Returns paths relative to the input folder (for example ``"subdir/file.mp4"``),
-    newest first by file modification time, truncated to ``limit`` entries so
-    unruly folders cannot bloat a node dropdown or the /object_info payload.
-    Hidden files and directories are skipped. The full sorted listing is cached
-    per input folder and content-type set for INPUT_FILES_LIST_CACHE_TTL_SECONDS
-    and truncated per call, so repeated schema fetches share one walk at any limit.
+    Pass ``content_types=None`` to list every non-hidden file regardless of
+    type. Returns paths relative to the input folder (for example
+    ``"subdir/file.mp4"``), newest first by file modification time, truncated
+    to ``limit`` entries so unruly folders cannot bloat a node dropdown or
+    the /object_info payload. Hidden files and directories are skipped. The
+    full sorted listing is cached per input folder and content-type set for
+    INPUT_FILES_LIST_CACHE_TTL_SECONDS and truncated per call, so repeated
+    schema fetches share one walk at any limit.
     """
     if input_directory is None:
         input_directory = folder_paths.get_input_directory()
-    cache_key = (input_directory, tuple(content_types))
+    cache_key = (input_directory, tuple(content_types) if content_types is not None else ())
     cached = _INPUT_FILES_LIST_CACHE.get(cache_key)
     now = time.monotonic()
     if cached is not None and now - cached[0] < INPUT_FILES_LIST_CACHE_TTL_SECONDS:
@@ -39,7 +41,7 @@ def list_input_files_recursive(input_directory: str | None = None, content_types
                 continue
             candidates.append(os.path.relpath(os.path.join(dirpath, filename), input_directory))
 
-    filtered = folder_paths.filter_files_content_types(candidates, list(content_types))
+    filtered = candidates if content_types is None else folder_paths.filter_files_content_types(candidates, list(content_types))
     staged: list[tuple[float, str]] = []
     for relative in filtered:
         try:

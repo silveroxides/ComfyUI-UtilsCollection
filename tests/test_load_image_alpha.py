@@ -15,6 +15,30 @@ sys.modules.setdefault(PACKAGE_NAME, package)
 from utils_collection_load_image_alpha_test.nodes import image_nodes
 
 
+def test_load_image_path_suggestions_are_recursive_and_relative_paths_load(monkeypatch, tmp_path):
+    import folder_paths
+    from PIL import Image
+    from utils_collection_load_image_alpha_test.helpers import input_files_helpers
+
+    (tmp_path / "nested").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    Image.new("RGB", (8, 8), color="red").save(tmp_path / "root.png")
+    Image.new("RGB", (8, 8), color="blue").save(tmp_path / "nested" / "deep.png")
+    Image.new("RGB", (8, 8), color="green").save(tmp_path / ".hidden" / "secret.png")
+    (tmp_path / "notes.txt").write_text("not an image", encoding="utf-8")
+    os.utime(tmp_path / "root.png", (1_000_000_000.0, 1_000_000_000.0))
+    os.utime(tmp_path / "nested" / "deep.png", (1_000_000_100.0, 1_000_000_100.0))
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
+    input_files_helpers._INPUT_FILES_LIST_CACHE.clear()
+
+    schema = image_nodes.UC_LoadImagePath.define_schema()
+    assert schema.inputs[0].options == ["", "nested/deep.png", "root.png"]
+    assert schema.inputs[0].default == ""
+    output = image_nodes.UC_LoadImagePath.execute("nested/deep.png")
+    assert output.args[0].shape == (1, 8, 8, 3)
+    assert image_nodes.UC_LoadImagePath.VALIDATE_INPUTS("nested/deep.png") is True
+
+
 def test_load_image_alpha_v3_hooks_accept_annotated_input(monkeypatch, tmp_path):
     annotated_name = "clipspace-painted-masked-123.png [input]"
     image_path = tmp_path / "clipspace-painted-masked-123.png"
@@ -36,8 +60,7 @@ def test_load_image_alpha_v3_hooks_accept_annotated_input(monkeypatch, tmp_path)
 
 
 def test_recursive_input_listing_feeds_alpha_node_dropdown(monkeypatch, tmp_path):
-    from utils_collection_load_image_alpha_test.helpers import input_files_helpers
-    from utils_collection_load_image_alpha_test.helpers import image_helpers
+    from utils_collection_load_image_alpha_test.helpers import image_helpers, input_files_helpers
 
     input_dir = tmp_path / "input"
     (input_dir / "nested").mkdir(parents=True)

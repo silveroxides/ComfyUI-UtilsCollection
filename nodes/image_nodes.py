@@ -43,6 +43,7 @@ from ..helpers.image_helpers import (
     stitch_image_grid_inputs,
     video_timeline_text,
 )
+from ..helpers.input_files_helpers import list_input_files_recursive
 from ..helpers.model_helpers import densepose_forward, dwpose_forward, load_animal_pose_model, load_densepose_model, load_dwpose_model, load_openpose_model, openpose_forward, register_openpose_paths
 from ..helpers.tile_helpers import accumulate_tile_images, apply_tile_differential_diffusion, split_and_encode_tiles
 
@@ -499,7 +500,7 @@ class UC_LoadImagePath(io.ComfyNode):
             node_id="UC_LoadImagePath",
             display_name="Load Image (Path)",
             category="advanced/image",
-            inputs=[io.String.Input("image_path", multiline=False, placeholder="path/to/image.png or X:/path/to/image.png", tooltip="Path to the image file. Must stay inside ComfyUI's input, output, or temp directory. Supports absolute or relative paths with any OS format (backslashes or forward slashes). Whitespaces in paths are supported.")],
+            inputs=[io.Combo.Input("image_path", options=[""] + list_input_files_recursive(content_types=("image", )), default="", tooltip="Type to filter images from ComfyUI's input folder and its subfolders, newest first, or paste any explicit path to override the suggestions. Relative paths resolve under the input folder first. Must stay inside ComfyUI's input, output, or temp directory. Supports absolute or relative paths with any OS format (backslashes or forward slashes). Whitespaces in paths are supported.")],
             outputs=[io.Image.Output(display_name="IMAGE"), io.Mask.Output(display_name="MASK"), io.Mask.Output(display_name="MASK_INVERTED")],
         )
 
