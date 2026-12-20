@@ -42,6 +42,31 @@ def write_video():
     return write
 
 
+def test_load_video_dropdown_lists_subfolders_newest_first(monkeypatch, tmp_path, write_video):
+    import os
+
+    from utils_collection_video_nodes_test.helpers import input_files_helpers
+
+    (tmp_path / "nested").mkdir()
+    (tmp_path / ".hidden").mkdir()
+    root = write_video(tmp_path / "root.mp4")
+    deep = write_video(tmp_path / "nested" / "deep.mp4")
+    write_video(tmp_path / ".hidden" / "secret.mp4")
+    (tmp_path / "ignore.png").write_bytes(b"not video")
+    os.utime(root, (1_000_000_000.0, 1_000_000_000.0))
+    os.utime(deep, (1_000_000_100.0, 1_000_000_100.0))
+    input_files_helpers._INPUT_FILES_LIST_CACHE.clear()
+
+    listing = input_files_helpers.list_input_files_recursive(content_types=("video", ))
+    assert listing == ["nested/deep.mp4", "root.mp4"]
+    # Cache is keyed by content type: an image lookup must not reuse the video walk.
+    assert input_files_helpers.list_input_files_recursive(content_types=("image", )) == ["ignore.png"]
+    assert input_files_helpers.list_input_files_recursive(content_types=("video", ), limit=1) == ["nested/deep.mp4"]
+
+    schema = video_nodes.UC_LoadVideo.define_schema()
+    assert schema.inputs[0].options == listing
+
+
 def test_load_video_path_schema_and_execution(monkeypatch, tmp_path, write_video):
     source = tmp_path / "clip.mp4"
     write_video(source)

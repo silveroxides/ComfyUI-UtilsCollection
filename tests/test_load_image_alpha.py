@@ -36,6 +36,7 @@ def test_load_image_alpha_v3_hooks_accept_annotated_input(monkeypatch, tmp_path)
 
 
 def test_recursive_input_listing_feeds_alpha_node_dropdown(monkeypatch, tmp_path):
+    from utils_collection_load_image_alpha_test.helpers import input_files_helpers
     from utils_collection_load_image_alpha_test.helpers import image_helpers
 
     input_dir = tmp_path / "input"
@@ -51,7 +52,7 @@ def test_recursive_input_listing_feeds_alpha_node_dropdown(monkeypatch, tmp_path
     os.utime(input_dir / "nested" / "deep.png", (newer, newer))
 
     monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(input_dir))
-    image_helpers._INPUT_IMAGE_LIST_CACHE.clear()
+    input_files_helpers._INPUT_FILES_LIST_CACHE.clear()
 
     walks: list[str] = []
     real_walk = os.walk
