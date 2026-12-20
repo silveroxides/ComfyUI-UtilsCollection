@@ -703,6 +703,7 @@ class UC_TextGenerate(io.ComfyNode):
                         if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
                             logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP; retrying once with mtp=False.")
                             attempt_state.release()
+                            attempt_state = None
                             attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
                             mtp_val = False
                             generation_args["mtp"] = False
@@ -759,6 +760,7 @@ class UC_TextGenerate(io.ComfyNode):
                                         if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
                                             logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP schema repair; retrying once with mtp=False.")
                                             attempt_state.release()
+                                            attempt_state = None
                                             attempt_state = final_state.copy()
                                             mtp_val = False
                                             generation_args["mtp"] = False
@@ -914,8 +916,17 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
         repetition_penalty = sampling_mode.get("repetition_penalty", 1.0)
         presence_penalty = sampling_mode.get("presence_penalty", 0.0)
 
-        with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=bool(thinking), mtp=mtp_val):
-            generated_ids = clip.generate(tokens, do_sample=do_sample, max_length=max_length, temperature=temperature, top_k=top_k, top_p=top_p, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, mtp=mtp_val)
+        for _mtp_try in range(2):
+            try:
+                with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=bool(thinking), mtp=mtp_val):
+                    generated_ids = clip.generate(tokens, do_sample=do_sample, max_length=max_length, temperature=temperature, top_k=top_k, top_p=top_p, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, mtp=mtp_val)
+                break
+            except RuntimeError as exc:
+                if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                    logging.warning("[UC_TextGenerateQwen35SystemPrompt] Core failed CUDA graph capture on an unpinned CPU tensor during MTP; retrying once with mtp=False.")
+                    mtp_val = False
+                    continue
+                raise
 
         generated_text = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
         if schema_active:
