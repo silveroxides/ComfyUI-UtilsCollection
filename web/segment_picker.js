@@ -738,19 +738,17 @@ class SegmentPickerController {
     const stageWidth = panelLayout.previewWidth;
     const dims = this.dimensions();
     const stageHeight = previewHeight(stageWidth, dims.width, dims.height);
-    const sidePanelHeight = this.sidePanel.scrollHeight || 0;
-    const effectiveStageHeight = Math.max(stageHeight, sidePanelHeight);
-    this.stageRow.style.minHeight = `${effectiveStageHeight}px`;
+    this.stageRow.style.minHeight = "0";
     this.stage.style.minHeight = "0";
     this.stage.style.height = "auto";
     this.stage.style.aspectRatio = "auto";
-    this.sidePanel.style.maxHeight = `${effectiveStageHeight}px`;
+    this.sidePanel.style.maxHeight = "100%";
     this.sidePanel.style.overflowY = "auto";
 
     const rootVerticalChrome = this.stylePixels(this.root, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
     const toolbarHeight = this.promptBar.offsetHeight || 36;
     const minimumHeight = editorWidgetHeight({
-      stageHeight: effectiveStageHeight,
+      stageHeight,
       toolbarHeight,
       layerGroupHeight: this.objectListGroup.offsetHeight || 52,
       chromeHeight: rootVerticalChrome,
@@ -760,7 +758,7 @@ class SegmentPickerController {
 
     const requiredNode = this.baseComputeSize?.() || this.node.computeSize?.() || [requiredWidth, minimumHeight];
     const next = growNodeSize(this.manualNodeSize, [nodeWidth, requiredNode[1]]);
-    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${effectiveStageHeight}`;
+    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${stageHeight}`;
     if (signature === this.layoutSignature) return;
     this.layoutSignature = signature;
     if (next[0] !== this.node.size?.[0] || next[1] !== this.node.size?.[1]) {
@@ -1039,6 +1037,9 @@ class SegmentPickerController {
             prev = next;
           }
           ctx.save();
+          ctx.beginPath();
+          ctx.rect(fit.x, fit.y, fit.w, fit.h);
+          ctx.clip();
           ctx.globalAlpha = (stroke.opacity ?? DEFAULT_BRUSH_SETTINGS.opacity) * (erasing ? 0.65 : 0.55);
           ctx.drawImage(this.brushPreview.strokeCanvas, 0, 0, width, height);
           ctx.restore();
