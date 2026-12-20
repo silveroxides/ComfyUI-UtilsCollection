@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import math
+import threading
 import uuid
 from collections import OrderedDict
 
@@ -25,6 +26,7 @@ MAX_PICKER_SESSIONS = 12
 MAX_SESSION_ASSETS = 96
 
 _PICKER_SESSIONS: OrderedDict[str, dict] = OrderedDict()
+_SESSION_LOCK = threading.RLock()
 _ROUTES_REGISTERED = False
 
 
@@ -51,7 +53,23 @@ def parse_picker_state(raw_text: str | None) -> dict:
             if any(pt["label"] for pt in points):
                 added.append({"id": entry_id, "points": points})
         elif raw_entry.get("strokes"):
-            strokes = [{"r": float(st["r"]), "pts": [[float(x), float(y)] for x, y in st["pts"]], **({"erase": True} if st.get("erase") else {})} for st in raw_entry["strokes"] if isinstance(st, dict) and st.get("pts")]
+            strokes = []
+            for st in raw_entry["strokes"]:
+                if not isinstance(st, dict) or not st.get("pts"):
+                    continue
+                normalized_stroke = {
+                    "r": float(st["r"]),
+                    "pts": [[float(x), float(y)] for x, y in st["pts"]],
+                }
+                if st.get("erase"):
+                    normalized_stroke["erase"] = True
+                if "opacity" in st:
+                    normalized_stroke["opacity"] = max(0.0, min(1.0, float(st["opacity"])))
+                if "hardness" in st:
+                    normalized_stroke["hardness"] = max(0.0, min(1.0, float(st["hardness"])))
+                if "shape" in st:
+                    normalized_stroke["shape"] = "square" if str(st["shape"]).lower() == "square" else "circle"
+                strokes.append(normalized_stroke)
             if strokes:
                 entry = {"id": entry_id, "image": str(raw_entry.get("image") or ""), "strokes": strokes}
                 if raw_entry.get("target"):
@@ -378,12 +396,13 @@ def _session_cache_key(frame: torch.Tensor, spec: dict, model=None, dynprompt=No
 
 
 def _remember_session(session_id: str, session: dict) -> dict:
-    _PICKER_SESSIONS[session_id] = session
-    _PICKER_SESSIONS.move_to_end(session_id)
-    while len(_PICKER_SESSIONS) > MAX_PICKER_SESSIONS:
-        _, evicted = _PICKER_SESSIONS.popitem(last=False)
-        evicted.get("_assets", {}).clear()
-        evicted.pop("_last_render", None)
+    with _SESSION_LOCK:
+        _PICKER_SESSIONS[session_id] = session
+        _PICKER_SESSIONS.move_to_end(session_id)
+        while len(_PICKER_SESSIONS) > MAX_PICKER_SESSIONS:
+            _, evicted = _PICKER_SESSIONS.popitem(last=False)
+            evicted.get("_assets", {}).clear()
+            evicted.pop("_last_render", None)
     return session
 
 
@@ -566,12 +585,14 @@ def _encode_png_bytes(image: Image.Image) -> bytes:
 
 
 def _store_session_asset(session: dict, asset_id: str, image: Image.Image) -> str:
-    assets: dict[str, bytes] = session.setdefault("_assets", {})
-    assets[asset_id] = _encode_png_bytes(image)
-    if len(assets) > MAX_SESSION_ASSETS:
-        stale_keys = [k for k in assets if k != "frame" and k != asset_id]
-        for key in stale_keys[:len(assets) - MAX_SESSION_ASSETS]:
-            assets.pop(key, None)
+    payload = _encode_png_bytes(image)
+    with _SESSION_LOCK:
+        assets: dict[str, bytes] = session.setdefault("_assets", {})
+        assets[asset_id] = payload
+        if len(assets) > MAX_SESSION_ASSETS:
+            stale_keys = [k for k in assets if k != "frame" and k != asset_id]
+            for key in stale_keys[:len(assets) - MAX_SESSION_ASSETS]:
+                assets.pop(key, None)
     return asset_id
 
 
@@ -579,7 +600,8 @@ def serialize_panel_object(session_id: str, session: dict, obj: dict, preview_si
     """Convert object entry into JSON metadata and cached mask asset URL."""
     x, y, bw, bh = mask_bbox_xywh(obj["mask"])
     if "_asset_id" not in obj:
-        alpha = Image.fromarray(obj["mask"].numpy().astype(np.uint8) * 255).resize(preview_size, Image.NEAREST)
+        mask_u8 = np.rint(np.clip(obj["mask"].detach().cpu().numpy(), 0.0, 1.0) * 255.0).astype(np.uint8)
+        alpha = Image.fromarray(mask_u8).resize(preview_size, Image.BILINEAR)
         rgba = Image.new("RGBA", preview_size, (255, 255, 255, 0))
         rgba.putalpha(alpha)
         asset_id = f"m_{obj['id']}_{uuid.uuid4().hex[:8]}"
@@ -668,7 +690,8 @@ async def handle_segment_picker_add(request):
 
     body = await request.json()
     session_id = str(body.get("session") or "")
-    session = _PICKER_SESSIONS.get(session_id)
+    with _SESSION_LOCK:
+        session = _PICKER_SESSIONS.get(session_id)
     if session is None:
         return web.json_response({"error": "Image session expired. Run the node once, then add again."}, status=404)
 
@@ -693,7 +716,8 @@ async def handle_segment_picker_edit(request):
 
     body = await request.json()
     session_id = str(body.get("session") or "")
-    session = _PICKER_SESSIONS.get(session_id)
+    with _SESSION_LOCK:
+        session = _PICKER_SESSIONS.get(session_id)
     if session is None:
         return web.json_response({"error": "Image session expired. Run the node once, then edit again."}, status=404)
 
@@ -716,10 +740,11 @@ async def handle_segment_picker_asset(request):
 
     session_id = request.match_info.get("session_id", "")
     asset_id = request.match_info.get("asset_id", "")
-    session = _PICKER_SESSIONS.get(session_id)
-    if session is None:
-        return web.Response(status=404, text="Session not found")
-    payload = session.get("_assets", {}).get(asset_id)
+    with _SESSION_LOCK:
+        session = _PICKER_SESSIONS.get(session_id)
+        if session is None:
+            return web.Response(status=404, text="Session not found")
+        payload = session.get("_assets", {}).get(asset_id)
     if payload is None:
         return web.Response(status=404, text="Asset not found")
     return web.Response(body=payload, content_type="image/png", headers={"Cache-Control": "no-store"})

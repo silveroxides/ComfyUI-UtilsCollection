@@ -639,7 +639,11 @@ export class SegmentPickerController {
     const originalConfigure = this.node.onConfigure;
     this.node.onConfigure = (...args) => {
       const result = originalConfigure?.apply(this.node, args);
-      setTimeout(() => this.reloadFromWidget(), 0);
+      if (this.reloadTimer) clearTimeout(this.reloadTimer);
+      this.reloadTimer = setTimeout(() => {
+        this.reloadTimer = 0;
+        if (!this.disposed) this.reloadFromWidget();
+      }, 0);
       return result;
     };
 
@@ -670,6 +674,15 @@ export class SegmentPickerController {
     this.stopRepeat = [];
     if (this.drawFrame) cancelAnimationFrame(this.drawFrame);
     if (this.layoutFrame) cancelAnimationFrame(this.layoutFrame);
+    if (this.reloadTimer) {
+      clearTimeout(this.reloadTimer);
+      this.reloadTimer = 0;
+    }
+    if (activePickerQueueNodeId === String(this.node.id)) {
+      activePickerQueueNodeId = null;
+    }
+    this.loadedMasks.clear();
+    this.brushPreview.resize(1, 1);
     this.resizeObserver?.disconnect();
     window.removeEventListener("blur", this.onWindowBlur);
     window.removeEventListener("keydown", this.onWindowShiftKey);
