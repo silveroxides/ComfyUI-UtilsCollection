@@ -139,7 +139,7 @@ class UC_LoadTextFilePath(io.ComfyNode):
             category="advanced/text",
             description="Loads any file as text from a path and outputs entries split by the chosen delimiter as a list.",
             inputs=[
-                io.Combo.Input("file_path", options=[""] + list_input_files_recursive(content_types=None), default="", tooltip="Type to filter files from ComfyUI's input folder and its subfolders, newest first, or paste any explicit path to override the suggestions. Relative paths resolve under the input folder first. Must stay inside ComfyUI's input, output, or temp directory. Supports absolute or relative paths with any OS slash format."),
+                io.Combo.Input("file_path", options=[""] + list_input_files_recursive(content_types=None, exclude_content_types=("image", "video", "audio")), default="", tooltip="Type to filter non-media files from ComfyUI's input folder and its subfolders, newest first, or paste any explicit path to override the suggestions. Media files are omitted from suggestions but still load when pasted. Relative paths resolve under the input folder first. Must stay inside ComfyUI's input, output, or temp directory. Supports absolute or relative paths with any OS slash format."),
                 io.Combo.Input("delimiter", options=TEXT_FILE_DELIMITER_OPTIONS, default="Newline [\n] or [\r\n]", tooltip="Delimiter used to split the file content into list entries."),
                 io.String.Input("custom_delimiter", multiline=False, default="", optional=True, tooltip="Custom delimiter string used when 'Custom' is selected."),
                 io.Boolean.Input("trim_entries", default=True, tooltip="Strip leading and trailing whitespace from each split entry."),
