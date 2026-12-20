@@ -36,11 +36,12 @@ class UC_SystemMessagePresets(io.ComfyNode):
             node_id="UC_SystemMessagePresets",
             category="advanced/text",
             display_name="System Message Presets",
+            description="Outputs a ready-made system message prompt for image prompt writing.",
             inputs=[
-                io.Combo.Input("preset", display_name="system_styles_preset", options=sorted(list(presets.keys())), default="F2_SYSTEM_MESSAGE" if "F2_SYSTEM_MESSAGE" in presets else sorted(list(presets.keys()))[0]),
-                io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt."),
+                io.Combo.Input("preset", display_name="system_styles_preset", options=sorted(list(presets.keys())), default="F2_SYSTEM_MESSAGE" if "F2_SYSTEM_MESSAGE" in presets else sorted(list(presets.keys()))[0], tooltip="Pick a saved system message preset to output."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
             ],
-            outputs=[io.String.Output(display_name="system_prompt")],
+            outputs=[io.String.Output(display_name="system_prompt", tooltip="The selected system message text.")],
         )
 
     @classmethod
@@ -69,8 +70,12 @@ class UC_InstructPromptPresets(io.ComfyNode):
             node_id="UC_InstructPromptPresets",
             category="advanced/text",
             display_name="Instruct Prompt Presets",
-            inputs=[io.Combo.Input("preset", display_name="instruct_styles_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.String.Output(display_name="instruct_prompt")],
+            description="Outputs a ready-made instruction prompt for image prompt writing.",
+            inputs=[
+                io.Combo.Input("preset", display_name="instruct_styles_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Pick a saved instruction prompt preset to output."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[io.String.Output(display_name="instruct_prompt", tooltip="The selected instruction prompt text.")],
         )
 
     @classmethod
@@ -99,8 +104,12 @@ class UC_BonusPromptPresets(io.ComfyNode):
             node_id="UC_BonusPromptPresets",
             category="advanced/text",
             display_name="Bonus Prompt Presets",
-            inputs=[io.Combo.Input("preset", display_name="bonus_styles_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.String.Output(display_name="bonus_prompt")],
+            description="Outputs a ready-made bonus style prompt preset.",
+            inputs=[
+                io.Combo.Input("preset", display_name="bonus_styles_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Pick a saved bonus prompt preset to output."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[io.String.Output(display_name="bonus_prompt", tooltip="The selected bonus prompt text.")],
         )
 
     @classmethod
@@ -129,8 +138,12 @@ class UC_LegacyPromptPresets(io.ComfyNode):
             node_id="UC_LegacyPromptPresets",
             category="advanced/text",
             display_name="Legacy Prompt Presets",
-            inputs=[io.Combo.Input("preset", display_name="legacy_prompt_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.String.Output(display_name="legacy_prompt")],
+            description="Outputs a saved image prompt from the older preset collection.",
+            inputs=[
+                io.Combo.Input("preset", display_name="legacy_prompt_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Pick a saved image prompt preset from the older collection."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[io.String.Output(display_name="legacy_prompt", tooltip="The selected older image prompt text.")],
         )
 
     @classmethod
@@ -159,7 +172,11 @@ class UC_LegacyPromptVideoPresets(io.ComfyNode):
             node_id="UC_LegacyPromptVideoPresets",
             category="advanced/text",
             display_name="Legacy Prompt Video Presets",
-            inputs=[io.Combo.Input("preset", display_name="legacy_prompt_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a legacy video prompt preset."), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
+            description="Outputs a saved video prompt from the older preset collection.",
+            inputs=[
+                io.Combo.Input("preset", display_name="legacy_prompt_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Pick a saved video prompt preset from the older collection."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
             outputs=[io.String.Output(display_name="legacy_prompt", tooltip="The selected legacy video prompt text.")],
         )
 
@@ -196,11 +213,12 @@ class UC_SystemMessageVideoPresets(io.ComfyNode):
             node_id="UC_SystemMessageVideoPresets",
             category="advanced/text",
             display_name="System Message Video Presets",
+            description="Outputs a ready-made system message prompt for video prompt writing.",
             inputs=[
-                io.Combo.Input("preset", display_name="system_video_styles_preset", options=sorted(list(presets.keys())), default="F2_SYSTEM_MESSAGE" if "F2_SYSTEM_MESSAGE" in presets else sorted(list(presets.keys()))[0]),
-                io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt."),
+                io.Combo.Input("preset", display_name="system_video_styles_preset", options=sorted(list(presets.keys())), default="F2_SYSTEM_MESSAGE" if "F2_SYSTEM_MESSAGE" in presets else sorted(list(presets.keys()))[0], tooltip="Pick a saved video system message preset to output."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
             ],
-            outputs=[io.String.Output(display_name="system_prompt")],
+            outputs=[io.String.Output(display_name="system_prompt", tooltip="The selected video system message text.")],
         )
 
     @classmethod
@@ -229,8 +247,12 @@ class UC_InstructPromptVideoPresets(io.ComfyNode):
             node_id="UC_InstructPromptVideoPresets",
             category="advanced/text",
             display_name="Instruct Prompt Video Presets",
-            inputs=[io.Combo.Input("preset", display_name="instruct_video_styles_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.String.Output(display_name="instruct_prompt")],
+            description="Outputs a ready-made instruction prompt for video prompt writing.",
+            inputs=[
+                io.Combo.Input("preset", display_name="instruct_video_styles_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Choose a video instruction style preset."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[io.String.Output(display_name="instruct_prompt", tooltip="Prompt text for the chosen video instruction style preset.")],
         )
 
     @classmethod
@@ -259,8 +281,12 @@ class UC_BonusPromptVideoPresets(io.ComfyNode):
             node_id="UC_BonusPromptVideoPresets",
             category="advanced/text",
             display_name="Bonus Prompt Video Presets",
-            inputs=[io.Combo.Input("preset", display_name="bonus_video_styles_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.String.Output(display_name="bonus_prompt")],
+            description="Outputs a ready-made bonus prompt snippet for video workflows.",
+            inputs=[
+                io.Combo.Input("preset", display_name="bonus_video_styles_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Choose a video bonus prompt preset."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[io.String.Output(display_name="bonus_prompt", tooltip="Prompt text for the chosen bonus preset.")],
         )
 
     @classmethod
@@ -289,8 +315,12 @@ class UC_EditTargetPresets(io.ComfyNode):
             node_id="UC_EditTargetPresets",
             category="advanced/text",
             display_name="Edit Target Presets",
-            inputs=[io.Combo.Input("preset", display_name="edit_target_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.String.Output(display_name="edit_target_prompt")],
+            description="Outputs a ready-made edit target prompt snippet.",
+            inputs=[
+                io.Combo.Input("preset", display_name="edit_target_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Choose an edit target preset."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[io.String.Output(display_name="edit_target_prompt", tooltip="Prompt text for the chosen edit target preset.")],
         )
 
     @classmethod
@@ -319,7 +349,11 @@ class UC_EditTargetVideoPresets(io.ComfyNode):
             node_id="UC_EditTargetVideoPresets",
             category="advanced/text",
             display_name="Edit Target Video Presets",
-            inputs=[io.Combo.Input("preset", display_name="edit_target_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video edit target preset."), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
+            description="Outputs a ready-made video edit target prompt snippet.",
+            inputs=[
+                io.Combo.Input("preset", display_name="edit_target_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video edit target preset."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
             outputs=[io.String.Output(display_name="edit_target_prompt", tooltip="The selected video edit target prompt text.")],
         )
 
@@ -349,8 +383,12 @@ class UC_EditOpPresets(io.ComfyNode):
             node_id="UC_EditOpPresets",
             category="advanced/text",
             display_name="Edit Operation Presets",
-            inputs=[io.Combo.Input("preset", display_name="edit_op_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.String.Output(display_name="edit_op_prompt")],
+            description="Outputs a ready-made edit operation prompt snippet.",
+            inputs=[
+                io.Combo.Input("preset", display_name="edit_op_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Choose an edit operation preset."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[io.String.Output(display_name="edit_op_prompt", tooltip="Prompt text for the chosen edit operation preset.")],
         )
 
     @classmethod
@@ -379,7 +417,11 @@ class UC_EditOpVideoPresets(io.ComfyNode):
             node_id="UC_EditOpVideoPresets",
             category="advanced/text",
             display_name="Edit Operation Video Presets",
-            inputs=[io.Combo.Input("preset", display_name="edit_op_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video edit operation preset."), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
+            description="Outputs a ready-made video edit operation prompt snippet.",
+            inputs=[
+                io.Combo.Input("preset", display_name="edit_op_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video edit operation preset."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
             outputs=[io.String.Output(display_name="edit_op_prompt", tooltip="The selected video edit operation prompt text.")],
         )
 
@@ -409,8 +451,12 @@ class UC_CameraShotPresets(io.ComfyNode):
             node_id="UC_CameraShotPresets",
             category="advanced/text",
             display_name="Camera Shot Presets",
-            inputs=[io.Combo.Input("preset", display_name="camera_shot_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else ""), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.String.Output(display_name="camera_shot_prompt")],
+            description="Outputs a ready-made camera shot prompt snippet.",
+            inputs=[
+                io.Combo.Input("preset", display_name="camera_shot_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Choose a camera shot preset."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[io.String.Output(display_name="camera_shot_prompt", tooltip="Prompt text for the chosen camera shot preset.")],
         )
 
     @classmethod
@@ -439,7 +485,11 @@ class UC_CameraShotVideoPresets(io.ComfyNode):
             node_id="UC_CameraShotVideoPresets",
             category="advanced/text",
             display_name="Camera Shot Video Presets",
-            inputs=[io.Combo.Input("preset", display_name="camera_shot_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video camera shot preset."), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
+            description="Outputs a ready-made video camera shot prompt snippet.",
+            inputs=[
+                io.Combo.Input("preset", display_name="camera_shot_video_preset", options=sorted(list(presets.keys())), default=sorted(list(presets.keys()))[0] if presets else "", tooltip="Selects a video camera shot preset."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
             outputs=[io.String.Output(display_name="camera_shot_prompt", tooltip="The selected video camera shot prompt text.")],
         )
 
@@ -477,8 +527,15 @@ class UC_UnifiedPresets(io.ComfyNode):
             node_id="UC_UnifiedPresets",
             display_name="Unified Presets (Primitive)",
             category="advanced/primitives",
-            inputs=[io.Combo.Input("preset", display_name="styles_preset", options=shared_presets, default=default_preset), io.Boolean.Input("escape_parentheses", default=False, tooltip="Prevents errors from parentheses left in the prompt.")],
-            outputs=[io.AnyType.Output(display_name="preset"), io.Boolean.Output(display_name="escape_parentheses")],
+            description="Pick one shared preset and parenthesis setting to wire into multiple preset nodes at once.",
+            inputs=[
+                io.Combo.Input("preset", display_name="styles_preset", options=shared_presets, default=default_preset, tooltip="Choose a preset shared across preset nodes."),
+                io.Boolean.Input("escape_parentheses", default=False, tooltip="Adds backslashes before parentheses so they are treated as plain text instead of prompt weighting syntax. Leave off unless your prompt breaks or changes weight unexpectedly."),
+            ],
+            outputs=[
+                io.AnyType.Output(display_name="preset", tooltip="Selected preset name to connect to other preset nodes."),
+                io.Boolean.Output(display_name="escape_parentheses", tooltip="Selected parenthesis-escaping setting to connect to other preset nodes."),
+            ],
         )
 
     @classmethod
