@@ -1005,7 +1005,9 @@ class SegmentPickerController {
 
     if (this.isBrushMode()) {
       if (this.draftStrokes.length) {
-        this.brushPreview.resize(this.canvas.width, this.canvas.height);
+        if (this.brushPreview.strokeCanvas.width !== this.canvas.width || this.brushPreview.strokeCanvas.height !== this.canvas.height) {
+          this.brushPreview.resize(this.canvas.width, this.canvas.height);
+        }
         const strokeCtx = this.brushPreview.strokeContext;
         for (const stroke of this.draftStrokes) {
           if (!stroke.pts?.length) continue;
@@ -1024,7 +1026,9 @@ class SegmentPickerController {
           const toCanvasPt = ([nx, ny]) => ({ x: fit.x + nx * fit.w, y: fit.y + ny * fit.h });
           const stampAt = (pt) => strokeCtx.drawImage(texture, pt.x - drawSide / 2, pt.y - drawSide / 2, drawSide, drawSide);
 
+          strokeCtx.setTransform(1, 0, 0, 1, 0, 0);
           strokeCtx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+          strokeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
           let prev = toCanvasPt(stroke.pts[0]);
           stampAt(prev);
           for (let i = 1; i < stroke.pts.length; i++) {
@@ -1036,7 +1040,7 @@ class SegmentPickerController {
           }
           ctx.save();
           ctx.globalAlpha = (stroke.opacity ?? DEFAULT_BRUSH_SETTINGS.opacity) * (erasing ? 0.65 : 0.55);
-          ctx.drawImage(this.brushPreview.strokeCanvas, 0, 0);
+          ctx.drawImage(this.brushPreview.strokeCanvas, 0, 0, width, height);
           ctx.restore();
         }
       }
