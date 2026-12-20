@@ -431,7 +431,7 @@ class SegmentPickerController {
     this.redoButton.style.flex = "1 1 0";
     this.historyRow.append(this.undoButton, this.redoButton);
 
-    const brushCaption = element(
+    this.brushCaption = element(
       "div",
       { opacity: ".78", padding: "4px 3px", overflowWrap: "anywhere" },
       { textContent: "Brush" },
@@ -488,7 +488,7 @@ class SegmentPickerController {
     );
 
     this.brushToolbar.append(
-      brushCaption,
+      this.brushCaption,
       shapeRow,
       this.brushRadiusControl.root,
       this.brushOpacityControl.root,
@@ -541,7 +541,17 @@ class SegmentPickerController {
         if (this.isBrushMode() && this.pointerCursor) this.requestDraw();
       }
     };
+    this.onWindowShiftKey = (event) => {
+      if (event.key !== "Shift") return;
+      const held = event.type === "keydown";
+      if (this.shiftHeld !== held) {
+        this.shiftHeld = held;
+        if (this.isBrushMode() && this.pointerCursor) this.requestDraw();
+      }
+    };
     window.addEventListener("blur", this.onWindowBlur);
+    window.addEventListener("keydown", this.onWindowShiftKey);
+    window.addEventListener("keyup", this.onWindowShiftKey);
     this.root.addEventListener("keydown", (event) => this.onKeyDown(event));
     this.root.addEventListener("keyup", (event) => this.onKeyUp(event));
     for (const eventName of ["pointerdown", "pointermove", "pointerup", "click", "dblclick"]) {
@@ -662,6 +672,8 @@ class SegmentPickerController {
     if (this.layoutFrame) cancelAnimationFrame(this.layoutFrame);
     this.resizeObserver?.disconnect();
     window.removeEventListener("blur", this.onWindowBlur);
+    window.removeEventListener("keydown", this.onWindowShiftKey);
+    window.removeEventListener("keyup", this.onWindowShiftKey);
     api.removeEventListener("execution_success", this.onExecutionDone);
     api.removeEventListener("execution_error", this.onExecutionDone);
   }
@@ -726,17 +738,19 @@ class SegmentPickerController {
     const stageWidth = panelLayout.previewWidth;
     const dims = this.dimensions();
     const stageHeight = previewHeight(stageWidth, dims.width, dims.height);
-    this.stageRow.style.minHeight = `${stageHeight}px`;
+    const sidePanelHeight = this.sidePanel.scrollHeight || 0;
+    const effectiveStageHeight = Math.max(stageHeight, sidePanelHeight);
+    this.stageRow.style.minHeight = `${effectiveStageHeight}px`;
     this.stage.style.minHeight = "0";
     this.stage.style.height = "auto";
     this.stage.style.aspectRatio = "auto";
-    this.sidePanel.style.maxHeight = `${stageHeight}px`;
+    this.sidePanel.style.maxHeight = `${effectiveStageHeight}px`;
     this.sidePanel.style.overflowY = "auto";
 
     const rootVerticalChrome = this.stylePixels(this.root, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
     const toolbarHeight = this.promptBar.offsetHeight || 36;
     const minimumHeight = editorWidgetHeight({
-      stageHeight,
+      stageHeight: effectiveStageHeight,
       toolbarHeight,
       layerGroupHeight: this.objectListGroup.offsetHeight || 52,
       chromeHeight: rootVerticalChrome,
@@ -746,7 +760,7 @@ class SegmentPickerController {
 
     const requiredNode = this.baseComputeSize?.() || this.node.computeSize?.() || [requiredWidth, minimumHeight];
     const next = growNodeSize(this.manualNodeSize, [nodeWidth, requiredNode[1]]);
-    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${stageHeight}`;
+    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${effectiveStageHeight}`;
     if (signature === this.layoutSignature) return;
     this.layoutSignature = signature;
     if (next[0] !== this.node.size?.[0] || next[1] !== this.node.size?.[1]) {
@@ -1061,6 +1075,7 @@ class SegmentPickerController {
     this.undoPointButton.disabled = !this.draftPoints.length;
 
     const showBrush = this.isBrushMode();
+    this.brushCaption.textContent = this.mode === "eraser" ? "Cutout Brush" : "Brush";
     this.brushShapeSelect.value = this.brushSettings.shape === "square" ? "square" : "circle";
     this.brushRadiusControl.input.value = String(this.brushSettings.radius);
     this.brushOpacityControl.input.value = String(this.brushSettings.opacity);
@@ -1322,13 +1337,21 @@ class SegmentPickerController {
     if (this.mode === "eraser") {
       const existingEraser = findImageEraserEntry(this.state, this.panelData.image_key);
       if (existingEraser) {
+        const savedMasks = [];
         for (const obj of this.objects()) {
-          if (obj.entry === existingEraser.id) this.loadedMasks.delete(obj.id);
+          if (obj.entry === existingEraser.id && this.loadedMasks.has(obj.id)) {
+            savedMasks.push([obj.id, this.loadedMasks.get(obj.id)]);
+            this.loadedMasks.delete(obj.id);
+          }
         }
-        await this.addEntry({
+        const ok = await this.addEntry({
           ...existingEraser,
           strokes: [...(existingEraser.strokes || []), ...allStrokes],
         });
+        if (!ok) {
+          for (const [id, cached] of savedMasks) this.loadedMasks.set(id, cached);
+          this.requestDraw();
+        }
         return;
       }
     }
@@ -1387,6 +1410,7 @@ class SegmentPickerController {
 
   onPointerDown(event) {
     if (!this.panelData) return;
+    this.canvas.focus?.({ preventScroll: true });
     const pt = this.normalizedPointer(event);
     if (this.mode === "select") {
       const hitId = hitTestObjects(this.objects(), pt.x, pt.y, this.loadedMasks);
