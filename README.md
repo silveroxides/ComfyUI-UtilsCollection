@@ -175,7 +175,7 @@ the base-resolution conditioning fusion.
 - `UC_ModifyMask`
 - `UC_SAM31CheckpointLoader`
 - `UC_SAM3Detect`
-- `UC_SAM3SegmentPicker`
+- `UC_SAM3SegmentPicker`: Interactive SAM 3 / 3.1 object picker on a live canvas with optional automatic interior hole filling (`fill_holes`, on by default while skipping pixels owned by other detected objects) and edge-gap bridging (`close_radius`).
 - `UC_YOLODetectorLoader`
 - `UC_YOLODetect`
 - `UC_DepthAnythingV3Loader`

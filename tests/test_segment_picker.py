@@ -231,3 +231,35 @@ def test_segment_picker_eraser_and_brush_refinements():
     second_meta = picker_helpers.serialize_panel_object("sess1", session, obj, (40, 40), 40, 40)
     assert obj["_asset_id"] != first_asset_id
     assert obj["_asset_id"] in session["_assets"] and second_meta["mask_url"].endswith(obj["_asset_id"])
+
+    ring_a = torch.zeros((40, 40), dtype=torch.float32)
+    ring_a[5:35, 5:35] = 1.0
+    ring_a[12:28, 12:28] = 0.0
+    inner_b = torch.zeros((40, 40), dtype=torch.float32)
+    inner_b[15:22, 15:22] = 1.0
+    obj_a = {"id": "a1", "label": "person", "source": "auto", "score": 0.9, "mask": ring_a}
+    obj_b = {"id": "b1", "label": "bag", "source": "auto", "score": 0.85, "mask": inner_b}
+    obj_brush = {"id": "u1", "label": "brush", "source": "brush", "score": 1.0, "mask": ring_a.clone()}
+    cleaned = picker_helpers.clean_detected_object_masks([obj_a, obj_b, obj_brush], fill_holes=True, close_radius=0)
+    assert float(cleaned[0]["mask"][13, 13]) == 1.0
+    assert float(cleaned[0]["mask"][18, 18]) == 0.0
+    assert cleaned[2] is obj_brush and float(cleaned[2]["mask"][13, 13]) == 0.0
+
+    notched_a = torch.zeros((40, 40), dtype=torch.float32)
+    notched_a[5:35, 5:35] = 1.0
+    notched_a[5:20, 18:22] = 0.0
+    notch_b = torch.zeros((40, 40), dtype=torch.float32)
+    notch_b[6:11, 18:22] = 1.0
+    notch_objs = [{"id": "na", "label": "person", "source": "auto", "score": 0.9, "mask": notched_a}, {"id": "nb", "label": "strap", "source": "auto", "score": 0.8, "mask": notch_b}]
+    unclosed = picker_helpers.clean_detected_object_masks(notch_objs, fill_holes=True, close_radius=0)
+    assert float(unclosed[0]["mask"][15, 20]) == 0.0
+    closed = picker_helpers.clean_detected_object_masks(notch_objs, fill_holes=True, close_radius=4)
+    assert float(closed[0]["mask"][15, 20]) == 1.0
+    assert float(closed[0]["mask"][8, 20]) == 0.0
+
+    solid_a = torch.zeros((40, 40), dtype=torch.float32)
+    solid_a[5:35, 5:35] = 1.0
+    cleanup_session = {"frame": frame, "image_key": "img1", "auto": [{"id": "o1", "label": "person", "source": "auto", "score": 0.9, "mask": solid_a}], "entries": {}}
+    edit_state = {"selected": ["o1"], "added": [{"id": "e1", "target": "o1", "image": "img1", "strokes": [{"r": 0.15, "pts": [[0.5, 0.5]], "shape": "square", "opacity": 1.0, "hardness": 1.0, "erase": True}]}]}
+    collected = picker_helpers.collect_all_objects(cleanup_session, edit_state, fill_holes=True, close_radius=0)
+    assert float(collected[0]["mask"][20, 20]) == 0.0

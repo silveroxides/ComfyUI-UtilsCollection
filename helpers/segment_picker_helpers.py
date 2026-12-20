@@ -180,6 +180,63 @@ def refine_picker_mask(mask_2d: torch.Tensor, expand: int = 0, feather: int = 0)
     return out
 
 
+_DETECTED_SOURCES = frozenset({"auto", "text", "point"})
+
+
+def _fill_enclosed_holes(mask_bool: np.ndarray) -> np.ndarray:
+    """Fill 4-connected background components that do not touch the image border."""
+    if mask_bool.size == 0:
+        return mask_bool
+    inv = (~mask_bool).astype(np.uint8)
+    num_labels, labels = cv2.connectedComponents(inv, connectivity=4)
+    if num_labels <= 1:
+        return np.ones_like(mask_bool, dtype=bool)
+    if num_labels == 2:
+        touches_border = bool((labels[0, :] == 1).any() or (labels[-1, :] == 1).any() or (labels[:, 0] == 1).any() or (labels[:, -1] == 1).any())
+        return mask_bool if touches_border else np.ones_like(mask_bool, dtype=bool)
+    border = np.concatenate((labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]))
+    border_labels = np.unique(border[border > 0])
+    return mask_bool | (~np.isin(labels, border_labels))
+
+
+def clean_detected_object_masks(objects: list[dict], fill_holes: bool = True, close_radius: int = 0) -> list[dict]:
+    """Close small notches and fill enclosed holes on detected masks without invading other detected objects."""
+    do_fill = bool(fill_holes)
+    radius = max(0, int(close_radius or 0))
+    if not objects or (not do_fill and radius <= 0):
+        return objects
+    detected_bins: dict[int, np.ndarray] = {}
+    for idx, obj in enumerate(objects):
+        if obj.get("source") in _DETECTED_SOURCES:
+            detected_bins[idx] = obj["mask"].detach().cpu().numpy() > 0.5
+    if not detected_bins:
+        return objects
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1)) if radius > 0 else None
+    cleaned: list[dict] = []
+    for idx, obj in enumerate(objects):
+        if idx not in detected_bins:
+            cleaned.append(obj)
+            continue
+        base_bin = detected_bins[idx]
+        work = base_bin
+        if kernel is not None:
+            work = cv2.morphologyEx(work.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel) > 127
+        if do_fill:
+            work = _fill_enclosed_holes(work)
+        added = work & (~base_bin)
+        if added.any():
+            for other_idx, other_bin in detected_bins.items():
+                if other_idx != idx and other_bin.shape == added.shape:
+                    added &= ~other_bin
+        if not added.any():
+            cleaned.append(obj)
+            continue
+        copy = {k: v for k, v in obj.items() if k != "_asset_id"}
+        copy["mask"] = torch.from_numpy((base_bin | added).astype(np.float32))
+        cleaned.append(copy)
+    return cleaned
+
+
 def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, width: int, expand: int = 0, feather: int = 0, cutout_mask: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor, list[dict]]:
     """Build combined union mask [1, H, W], per-object stack [N, H, W], and pixel bounding boxes."""
     if not selected_masks:
@@ -593,8 +650,8 @@ def apply_object_brush_edits(session: dict, objects: list[dict], edits: list[dic
     return updated
 
 
-def collect_all_objects(session: dict, state: dict) -> list[dict]:
-    """Assemble auto objects, user-added entries, and per-object brush edits."""
+def collect_all_objects(session: dict, state: dict, fill_holes: bool = True, close_radius: int = 0) -> list[dict]:
+    """Assemble auto objects, user-added entries, object-aware cleanup, and per-object brush edits."""
     objects = list(session["auto"])
     edits = []
     for entry in state["added"]:
@@ -604,6 +661,7 @@ def collect_all_objects(session: dict, state: dict) -> list[dict]:
             edits.append(entry)
         else:
             objects.extend(ensure_entry_objects(session, entry))
+    objects = clean_detected_object_masks(objects, fill_holes=fill_holes, close_radius=close_radius)
     return apply_object_brush_edits(session, objects, edits)
 
 
@@ -698,6 +756,8 @@ def run_sam3_segment_picker(
     picker_state: str = "{}",
     expand: int = 0,
     feather: int = 0,
+    fill_holes: bool = True,
+    close_radius: int = 0,
     dynprompt=None,
     unique_id: str | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, list[dict], torch.Tensor, torch.Tensor, str, dict]:
@@ -708,13 +768,16 @@ def run_sam3_segment_picker(
     spec = _build_picker_spec(concepts, threshold, max_per_concept, min_area_ratio, tiling, refine_iterations)
     state = parse_picker_state(picker_state)
     session_id, session = get_or_create_session(model, clip, frame, spec, dynprompt=dynprompt, unique_id=unique_id)
+    cleanup = (bool(fill_holes), max(0, int(close_radius or 0)))
+    with _SESSION_LOCK:
+        session["_cleanup"] = cleanup
     parsed_tint = parse_hex_color(tint_color)
-    render_key = (json.dumps(state, sort_keys=True), int(expand or 0), max(0, int(feather or 0)), parsed_tint, round(float(tint_opacity), 4), clamped_index)
+    render_key = (json.dumps(state, sort_keys=True), int(expand or 0), max(0, int(feather or 0)), cleanup, parsed_tint, round(float(tint_opacity), 4), clamped_index)
     last_render = session.get("_last_render")
     if last_render is not None and last_render[0] == render_key:
         return last_render[1]
 
-    objects = collect_all_objects(session, state)
+    objects = collect_all_objects(session, state, fill_holes=cleanup[0], close_radius=cleanup[1])
     by_id = {obj["id"]: obj for obj in objects}
     chosen = [by_id[item_id] for item_id in state["selected"] if item_id in by_id]
 
@@ -748,6 +811,7 @@ async def handle_segment_picker_add(request):
 
     with _SESSION_LOCK:
         session = _PICKER_SESSIONS.get(session_id)
+        cleanup = session.get("_cleanup", (True, 0)) if session is not None else (True, 0)
     if session is None:
         return web.json_response({"error": "Image session expired. Run the node once, then add again."}, status=404)
 
@@ -762,6 +826,13 @@ async def handle_segment_picker_add(request):
         objs = ensure_entry_objects(session, state["added"][0])
     except Exception as exc:  # noqa: BLE001 - surfaced to canvas error bar
         return web.json_response({"error": f"SAM3 segmentation failed: {exc}"}, status=500)
+
+    if any(obj.get("source") in _DETECTED_SOURCES for obj in objs):
+        new_ids = {obj["id"] for obj in objs}
+        existing = [obj for obj in session["auto"] if obj["id"] not in new_ids]
+        for cached in session["entries"].values():
+            existing.extend(obj for obj in cached["objects"] if obj["id"] not in new_ids)
+        objs = clean_detected_object_masks(existing + objs, fill_holes=cleanup[0], close_radius=cleanup[1])[len(existing):]
 
     session.pop("_last_render", None)
     height, width = session["frame"].shape[1:3]
@@ -787,6 +858,7 @@ async def handle_segment_picker_edit(request):
 
     with _SESSION_LOCK:
         session = _PICKER_SESSIONS.get(session_id)
+        cleanup = session.get("_cleanup", (True, 0)) if session is not None else (True, 0)
     if session is None:
         return web.json_response({"error": "Image session expired. Run the node once, then edit again."}, status=404)
 
@@ -801,6 +873,11 @@ async def handle_segment_picker_edit(request):
     session.pop("_last_render", None)
     height, width = session["frame"].shape[1:3]
     preview_size = _preview_dimensions(height, width)
+    if base_obj.get("source") in _DETECTED_SOURCES:
+        others = [obj for obj in session["auto"] if obj["id"] != target]
+        for cached in session["entries"].values():
+            others.extend(obj for obj in cached["objects"] if obj["id"] != target)
+        base_obj = clean_detected_object_masks([base_obj, *others], fill_holes=cleanup[0], close_radius=cleanup[1])[0]
     edited_objs = apply_object_brush_edits(session, [base_obj], edits)
     return web.json_response({"objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in edited_objs]})
 
