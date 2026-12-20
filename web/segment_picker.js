@@ -161,7 +161,7 @@ async function loadMaskBuffers(maskUrl, color) {
   return { w, h, hit, canvas: fillCanvas, edge: edgeCanvas };
 }
 
-class SegmentPickerController {
+export class SegmentPickerController {
   constructor(node) {
     this.node = node;
     this.stateWidget = node.widgets?.find((widget) => widget.name === "picker_state");
