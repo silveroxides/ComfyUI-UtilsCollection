@@ -65,6 +65,8 @@ def test_load_video_dropdown_lists_subfolders_newest_first(monkeypatch, tmp_path
 
     schema = video_nodes.UC_LoadVideo.define_schema()
     assert schema.inputs[0].options == listing
+    assert "subfolders" in schema.inputs[0].tooltip
+    assert "5000" in schema.inputs[0].tooltip
 
 
 def test_load_video_path_schema_and_execution(monkeypatch, tmp_path, write_video):

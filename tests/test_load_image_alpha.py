@@ -34,8 +34,12 @@ def test_load_image_path_suggestions_are_recursive_and_relative_paths_load(monke
     schema = image_nodes.UC_LoadImagePath.define_schema()
     assert schema.inputs[0].options == ["", "nested/deep.png", "root.png"]
     assert schema.inputs[0].default == ""
+    assert "subfolders" in schema.inputs[0].tooltip
+    assert "paste any explicit path" in schema.inputs[0].tooltip
     output = image_nodes.UC_LoadImagePath.execute("nested/deep.png")
     assert output.args[0].shape == (1, 8, 8, 3)
+    assert output.args[1].shape == (1, 8, 8)
+    assert output.args[2].shape == (1, 8, 8)
     assert image_nodes.UC_LoadImagePath.VALIDATE_INPUTS("nested/deep.png") is True
 
 

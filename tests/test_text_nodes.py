@@ -125,6 +125,8 @@ def test_load_text_file_path_suggestions_are_recursive_and_relative_paths_load(m
     schema = text_nodes.UC_LoadTextFilePath.define_schema()
     assert schema.inputs[0].options == ["", "nested/deep.txt", "nested/data.bin", "root.txt"]
     assert schema.inputs[0].default == ""
+    assert "subfolders" in schema.inputs[0].tooltip
+    assert "paste any explicit path" in schema.inputs[0].tooltip
     assert text_nodes.UC_LoadTextFilePath.execute("nested/deep.txt", "Newline [\n] or [\r\n]").args == (["deep", "entry"], )
     assert text_nodes.UC_LoadTextFilePath.validate_inputs("nested/deep.txt") is True
 
