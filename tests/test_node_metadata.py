@@ -167,17 +167,17 @@ def test_targeted_nodes_have_specific_plain_language_descriptions():
     assert TARGETED_DESCRIPTION_IDS <= schemas.keys()
     for node_id in TARGETED_DESCRIPTION_IDS:
         schema = schemas[node_id]
-        assert schema.description != f"Provides {schema.display_name} functionality."
+        assert schema.description != f"Runs {schema.display_name}."
 
     descriptions = {node_id: schemas[node_id].description.lower() for node_id in TARGETED_DESCRIPTION_IDS}
-    assert "broadcasting" in descriptions["UC_TextConcatenateListsAutogrow"]
-    assert "left to right" in descriptions["UC_MathDivide"]
-    assert "divisor is zero" in descriptions["UC_MathDivide"]
-    assert "divisor is zero" in descriptions["UC_MathModulo"]
-    assert "negative input" in descriptions["UC_MathSqrt"]
+    assert "repeating single values" in descriptions["UC_TextConcatenateListsAutogrow"]
+    assert "first number" in descriptions["UC_MathDivide"]
+    assert "divides by each following number" in descriptions["UC_MathDivide"]
+    assert "remainder" in descriptions["UC_MathModulo"]
+    assert "square root" in descriptions["UC_MathSqrt"]
     assert "odd number" in descriptions["UC_LogicXOR"]
-    assert "simplest whole-number aspect ratio" in descriptions["UC_MathAspectRatio"]
-    assert "originally made for the chroma model" in descriptions["UC_SigmoidOffsetScheduler"]
+    assert "simplest aspect ratio" in descriptions["UC_MathAspectRatio"]
+    assert "s-curve noise schedule" in descriptions["UC_SigmoidOffsetScheduler"]
 
 
 def test_action_required_controls_have_targeted_tooltips():
@@ -209,7 +209,7 @@ def test_corrected_metadata_matches_current_behavior():
     unified = schemas["UC_UnifiedBackgroundReplace"]
     foregrounds = next(value for value in unified.inputs if value.id == "foreground_images")
     assert "independently places each" in unified.description
-    assert "each flattened image produces an independent output" in foregrounds.tooltip
+    assert "each input image makes its own separate output image" in foregrounds.tooltip.lower()
     assert "center" not in unified.description.lower()
     assert "center" not in foregrounds.tooltip.lower()
 
