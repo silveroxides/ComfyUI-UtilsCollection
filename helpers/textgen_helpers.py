@@ -821,6 +821,19 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
             transformer.sample_token = orig_sample_token
 
 
+_MTP_CUDAGRAPH_PIN_ERROR = "Cannot copy between CPU and CUDA tensors during CUDA graph capture"
+
+
+def is_mtp_cudagraph_pin_error(exc: Exception) -> bool:
+    """Return True when Core fails CUDA graph capture on an unpinned CPU tensor during MTP.
+
+    ComfyUI Core's Qwen3.5 MTPHead uses plain RMSNorm modules without `_v`, so
+    `prefetch_queue_pop(..., enable_graph=True)` can enter CUDA graph capture
+    while an MTP norm weight is still on unpinned CPU memory.
+    """
+    return isinstance(exc, RuntimeError) and _MTP_CUDAGRAPH_PIN_ERROR in str(exc)
+
+
 def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128) -> str:
     sampling = sampling_mode if isinstance(sampling_mode, dict) else {}
     mode = sampling.get("sampling_mode", "off")

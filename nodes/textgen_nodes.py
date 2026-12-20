@@ -18,6 +18,7 @@ from ..helpers.textgen_helpers import (
     diagnose_response_schema_errors,
     fingerprint_textgen_inputs,
     generate_qwen3vl_video,
+    is_mtp_cudagraph_pin_error,
     prepare_qwen3vl_video_frames,
     qwen3vl_video_prompt,
     schema_guided_generation_context,
@@ -677,24 +678,36 @@ class UC_TextGenerate(io.ComfyNode):
                     generation_args["seed"] = used_seed
 
                 early_stop_reason = None
-                try:
-                    with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
-                        if video_frames is not None:
-                            generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state)
-                        elif fusion_active:
-                            if template_name == "qwen3vl":
-                                generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
+                for _mtp_try in range(2):
+                    try:
+                        with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
+                            if video_frames is not None:
+                                generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state)
+                            elif fusion_active:
+                                if template_name == "qwen3vl":
+                                    generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
+                                else:
+                                    generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking, model_state=attempt_state)
                             else:
-                                generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking, model_state=attempt_state)
-                        else:
-                            generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
-                except GenerationEarlyStop as exc:
-                    generated_ids = exc.token_ids
-                    early_stop_reason = exc.reason
-                    if early_stop_reason == "repetition_loop":
-                        logging.warning("[UC_TextGenerate] Stopped generation early after detecting a trailing repetition loop (%d tokens kept).", len(generated_ids))
-                    elif early_stop_reason == "json_closed":
-                        logging.info("[UC_TextGenerate] Stopped generation early after response_schema JSON closed (%d tokens kept).", len(generated_ids))
+                                generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
+                        break
+                    except GenerationEarlyStop as exc:
+                        generated_ids = exc.token_ids
+                        early_stop_reason = exc.reason
+                        if early_stop_reason == "repetition_loop":
+                            logging.warning("[UC_TextGenerate] Stopped generation early after detecting a trailing repetition loop (%d tokens kept).", len(generated_ids))
+                        elif early_stop_reason == "json_closed":
+                            logging.info("[UC_TextGenerate] Stopped generation early after response_schema JSON closed (%d tokens kept).", len(generated_ids))
+                        break
+                    except RuntimeError as exc:
+                        if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                            logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP; retrying once with mtp=False.")
+                            attempt_state.release()
+                            attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
+                            mtp_val = False
+                            generation_args["mtp"] = False
+                            continue
+                        raise
 
                 raw_decoded = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
                 reasoning, sep, answer = raw_decoded.partition("</think>")
@@ -730,15 +743,28 @@ class UC_TextGenerate(io.ComfyNode):
                                 if do_sample and resolved_seed is not None:
                                     repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
                                 attempt_state = final_state.copy()
-                                try:
-                                    with schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
-                                        repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
-                                except GenerationEarlyStop as exc:
-                                    repair_ids = exc.token_ids
-                                    if exc.reason == "repetition_loop":
-                                        logging.warning("[UC_TextGenerate] Stopped schema repair early after detecting a trailing repetition loop (%d tokens kept).", len(repair_ids))
-                                    elif exc.reason == "json_closed":
-                                        logging.info("[UC_TextGenerate] Stopped schema repair early after response_schema JSON closed (%d tokens kept).", len(repair_ids))
+                                for _mtp_try in range(2):
+                                    try:
+                                        with schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
+                                            repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
+                                        break
+                                    except GenerationEarlyStop as exc:
+                                        repair_ids = exc.token_ids
+                                        if exc.reason == "repetition_loop":
+                                            logging.warning("[UC_TextGenerate] Stopped schema repair early after detecting a trailing repetition loop (%d tokens kept).", len(repair_ids))
+                                        elif exc.reason == "json_closed":
+                                            logging.info("[UC_TextGenerate] Stopped schema repair early after response_schema JSON closed (%d tokens kept).", len(repair_ids))
+                                        break
+                                    except RuntimeError as exc:
+                                        if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                                            logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP schema repair; retrying once with mtp=False.")
+                                            attempt_state.release()
+                                            attempt_state = final_state.copy()
+                                            mtp_val = False
+                                            generation_args["mtp"] = False
+                                            repair_args["mtp"] = False
+                                            continue
+                                        raise
                                 final_state.release()
                                 final_state = attempt_state
                                 attempt_state = None
