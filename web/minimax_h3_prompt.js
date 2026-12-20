@@ -1151,7 +1151,7 @@ class H3CanvasPromptEditor {
       const clearX = candX + candSelW + 4 + (candStepW ? candStepW + 8 : 4);
       this.button(ctx, clearX, sy(cy), 110, 26, "Clear All (T2V)", () => {
         this.change(() => { this.state.retention = []; });
-      }, false, "center", false, false, "Clears retention analysis (cleanly omitted when generating without references).");
+      }, false, "center", false, false, "Removes all reference items to switch back to plain text-to-video.");
       cy += 32;
 
       if (!this.state.retention.length) {
@@ -1373,7 +1373,7 @@ class H3CanvasPromptEditor {
               const spkRect = { x: left + 92, y: scy + 8, w: 50, h: 22 };
               this.button(ctx, spkRect.x, spkRect.y, spkRect.w, spkRect.h, seg.speech.speaker || "S1", event => {
                 this.editSingleLine("Speaker ID (e.g. S1)", seg.speech.speaker || "S1", val => { seg.speech.speaker = val; }, event, spkRect);
-              }, false, "center", false, false, "Speaker ID for this line (e.g. S1 or S2).");
+              }, false, "center", false, false, "Choose which speaker talks in this line (for example, S1 for Speaker 1 or S2 for Speaker 2).");
               const langRect = { x: left + 146, y: scy + 8, w: 60, h: 22 };
               this.button(ctx, langRect.x, langRect.y, langRect.w, langRect.h, seg.speech.language || "English", event => {
                 this.editSingleLine("Language", seg.speech.language || "English", val => { seg.speech.language = val; }, event, langRect);
@@ -1438,7 +1438,7 @@ class H3CanvasPromptEditor {
       const isNA = (this.state.non_diegetic_music || "").trim() === "N/A";
       this.button(ctx, left, sy(cy), 90, 26, "Set N/A", () => {
         this.change(() => { this.state.non_diegetic_music = "N/A"; });
-      }, false, "center", isNA, false, "Sets background music to N/A when no music should play.");
+      }, false, "center", isNA, false, "Sets background music to \"N/A\" (no music) when the video should stay silent of music.");
       cy += 32;
 
       this.field(ctx, "Background Score / Music Description", this.state.non_diegetic_music, left, sy(cy), available, (_ev, _pos, rect) => {

@@ -256,7 +256,7 @@ class LayeredPlacementEditor {
     this.paddingSlider.min = "0";
     this.paddingSlider.max = "1";
     this.paddingSlider.step = "0.05";
-    this.paddingSlider.title = "Visible and permitted placement padding";
+    this.paddingSlider.title = "Extra border space around the canvas where layers can be placed";
     this.paddingValueButton = element("button", {
       minWidth: "48px",
       height: "28px",
@@ -268,7 +268,7 @@ class LayeredPlacementEditor {
       cursor: "pointer",
     });
     this.paddingValueButton.type = "button";
-    this.paddingValueButton.title = "Enter an exact workspace padding value";
+    this.paddingValueButton.title = "Type an exact border size around the canvas";
     this.paddingExactInput = element("input", {
       display: "none",
       width: "54px",
@@ -298,8 +298,8 @@ class LayeredPlacementEditor {
       });
       this.modelButton.type = "button";
       this.modelButton.title = (
-        "Select the internally loaded background-removal model. A connected "
-        + "background_removal_model_opt input overrides this selection."
+        "Pick which built-in model removes the background. If you connect a model "
+        + "to the optional background removal model input, that connected model is used instead."
       );
       this.stagingButton = element("button", {
         position: "absolute",
@@ -315,7 +315,7 @@ class LayeredPlacementEditor {
       });
       this.stagingButton.type = "button";
       this.stagingButton.textContent = "Run Staging";
-      this.stagingButton.title = "Refresh this node's retained cutouts and placement previews";
+      this.stagingButton.title = "Refresh the saved layer cutouts and preview images on this node";
     }
     this.stage.append(this.canvas, this.status, this.paddingOverlay);
     if (this.modelButton) this.stage.append(this.modelButton);
@@ -994,7 +994,7 @@ class LayeredPlacementEditor {
           cursor: "pointer",
           userSelect: "none",
         });
-        rotation.caption.title = "Toggle canvas rotation mode for this layer";
+        rotation.caption.title = "Turn on or off dragging on the canvas to rotate this layer";
         rotation.caption.setAttribute("role", "button");
         rotation.caption.setAttribute("aria-label", rotation.caption.title);
         rotation.caption.setAttribute("aria-pressed", "false");
@@ -2028,7 +2028,7 @@ class LayeredPlacementEditor {
       const locked = this.layerPlacement(key).locked === true;
       if (controls.lock) {
         controls.lock.textContent = locked ? "🔒" : "🔓";
-        controls.lock.title = locked ? "Unlock this layer for transforms" : "Lock this layer against transforms";
+        controls.lock.title = locked ? "Unlock this layer so you can move, resize, or rotate it" : "Lock this layer so you cannot accidentally move, resize, or rotate it";
         controls.lock.setAttribute("aria-label", controls.lock.title);
         controls.lock.setAttribute("aria-pressed", String(locked));
         controls.lock.style.background = locked ? "rgba(255,165,64,.30)" : "rgba(0,0,0,.25)";
