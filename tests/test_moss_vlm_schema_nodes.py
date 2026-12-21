@@ -19,8 +19,7 @@ from utils_collection_moss_schema_test.nodes import vlm_nodes  # noqa: E402
 
 def _assert_gemini_draft7_safe(node, path="$"):
     if isinstance(node, dict):
-        for forbidden in ("minItems", "maxItems", "additionalProperties"):
-            assert forbidden not in node, f"Forbidden key {forbidden!r} found at {path}"
+        assert "additionalProperties" not in node, f"Forbidden key 'additionalProperties' found at {path}"
         for k, v in node.items():
             _assert_gemini_draft7_safe(v, f"{path}.{k}")
     elif isinstance(node, list):

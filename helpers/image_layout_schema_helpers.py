@@ -282,6 +282,7 @@ def build_moss_vlm_response_schema(
     summary_props: dict[str, Any] = {
         "caption": {
             "type": "string",
+            "minLength": 1,
             "description": "Cohesive full-scene description covering setting, lighting, composition, mood, and style.",
         },
         "meta": {
@@ -321,10 +322,13 @@ def build_moss_vlm_response_schema(
         },
         "caption": {
             "type": "string",
+            "minLength": 1,
             "description": "Detailed visual appearance, pose, material, and placement for this item.",
         },
         "bbox": {
             "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
             "items": {
                 "type": "number"
             },
@@ -414,8 +418,9 @@ def build_moss_vlm_response_schema(
         "properties": summary_props,
         "required": summary_required,
     }
-    root_props["items"] = {
+    items_schema: dict[str, Any] = {
         "type": "array",
+        "minItems": max(1, eff_min_items),
         "description": items_desc,
         "items": {
             "type": "object",
@@ -423,6 +428,9 @@ def build_moss_vlm_response_schema(
             "required": item_required,
         },
     }
+    if eff_max_items > 0:
+        items_schema["maxItems"] = eff_max_items
+    root_props["items"] = items_schema
 
     return {
         "type": "object",
