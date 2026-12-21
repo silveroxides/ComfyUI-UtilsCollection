@@ -1064,7 +1064,7 @@ _IDEOGRAM_4_COLOR_RESPONSE_SCHEMA: dict[str, Any] = {
 
 VLM_PRESET_RESPONSE_SCHEMAS: dict[str, dict[str, Any]] = {
     **{
-        key: build_moss_vlm_response_schema(key)
+        key: build_moss_vlm_response_schema(key, legacy_compat=True)
         for key in LEGACY_MOSS_PRESET_KEYS
     },
     "ideogram_4_json_instruction": _IDEOGRAM_4_RESPONSE_SCHEMA,
@@ -1076,7 +1076,7 @@ VLM_PRESET_RESPONSE_SCHEMAS: dict[str, dict[str, Any]] = {
 
 def get_vlm_preset_response_schema(preset: str) -> dict[str, Any] | None:
     if preset in LEGACY_MOSS_PRESET_KEYS:
-        return build_moss_vlm_response_schema(preset)
+        return build_moss_vlm_response_schema(preset, legacy_compat=True)
     schema = VLM_PRESET_RESPONSE_SCHEMAS.get(preset)
     if schema is None:
         return None

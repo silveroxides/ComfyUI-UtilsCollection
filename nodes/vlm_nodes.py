@@ -2,8 +2,10 @@ from comfy_api.latest import io
 
 from ..helpers.image_layout_schema_helpers import (
     IMAGE_LAYOUT_COORD_FORMAT_OPTIONS,
+    IMAGE_LAYOUT_GENERATION_STAGES,
     IMAGE_LAYOUT_INPUT_COORD_SPACES,
     IMAGE_LAYOUT_PALETTE_OPTIONS,
+    IMAGE_LAYOUT_SCHEMA_TARGETS,
     IMAGE_LAYOUT_TARGET_FORMATS,
     IMAGE_LAYOUT_TEXT_FIELD_OPTIONS,
     IMAGE_LAYOUT_VALIDATION_POLICIES,
@@ -376,6 +378,30 @@ class UC_MOSSVLMSchemaPresets(io.ComfyNode):
                     optional=True,
                     tooltip="Maximum number of layout items requested in the instruction. Leave at 0 for no upper limit.",
                 ),
+                io.Combo.Input(
+                    "schema_target",
+                    options=list(IMAGE_LAYOUT_SCHEMA_TARGETS),
+                    default="gemini_safe",
+                    optional=True,
+                    advanced=True,
+                    tooltip="Controls how strict the output format rules are. Leave on gemini_safe for Gemini nodes; UC_TextGenerate users should select strict_local so retry checks catch empty captions, missing descriptions, or wrong item counts.",
+                ),
+                io.Combo.Input(
+                    "generation_stage",
+                    options=list(IMAGE_LAYOUT_GENERATION_STAGES),
+                    default="single_pass",
+                    optional=True,
+                    advanced=True,
+                    tooltip="Choose single_pass to detect boxes and describe the scene in one pass, stage1_boxes_only to locate item boxes first, or stage2_describe_boxes to write descriptions for fixed boxes from stage1_json.",
+                ),
+                io.String.Input(
+                    "stage1_json",
+                    multiline=True,
+                    default="",
+                    optional=True,
+                    advanced=True,
+                    tooltip="Optional JSON output from a stage1_boxes_only run. Used when generation_stage is set to stage2_describe_boxes so the model keeps the exact item IDs, labels, and bounding boxes.",
+                ),
             ],
             outputs=[
                 io.String.Output(
@@ -411,6 +437,9 @@ class UC_MOSSVLMSchemaPresets(io.ComfyNode):
         include_text_field: str = "preset_default",
         min_items: int = 0,
         max_items: int = 0,
+        schema_target: str = "gemini_safe",
+        generation_stage: str = "single_pass",
+        stage1_json: str = "",
     ) -> io.NodeOutput:
         response_schema = build_moss_vlm_response_schema(
             preset,
@@ -422,6 +451,9 @@ class UC_MOSSVLMSchemaPresets(io.ComfyNode):
             image_roles=image_roles,
             min_items=min_items,
             max_items=max_items,
+            schema_target=schema_target,
+            generation_stage=generation_stage,
+            stage1_json=stage1_json,
         )
         base_instruction = moss_system_instructions_vlm.get(preset, "")
         system_instruction = project_moss_instruction_for_json_schema(
@@ -437,6 +469,8 @@ class UC_MOSSVLMSchemaPresets(io.ComfyNode):
             jailbreak=jailbreak,
             jailbreak_prefix=moss_vlm_jailbreak_prefix,
             jailbreak_suffix=moss_vlm_jailbreak_suffix,
+            generation_stage=generation_stage,
+            stage1_json=stage1_json,
         )
         layout_config = build_moss_layout_config(
             preset,
@@ -449,6 +483,8 @@ class UC_MOSSVLMSchemaPresets(io.ComfyNode):
             min_items=min_items,
             max_items=max_items,
             jailbreak=jailbreak,
+            schema_target=schema_target,
+            generation_stage=generation_stage,
         )
         return io.NodeOutput(system_instruction, response_schema, layout_config)
 
@@ -518,6 +554,14 @@ class UC_ImageLayoutJSONToFormat(io.ComfyNode):
                     optional=True,
                     tooltip="How to handle invalid or out-of-bounds layout fields: fix and report warnings, stop with an error, or ignore.",
                 ),
+                io.String.Input(
+                    "stage1_json",
+                    multiline=True,
+                    default="",
+                    optional=True,
+                    advanced=True,
+                    tooltip="Optional JSON output from a Stage 1 boxes-only run. Locks each item's ID, label, bounding box, source image, and role to Stage 1 and reports any missing or changed items.",
+                ),
             ],
             outputs=[
                 io.String.Output(
@@ -554,6 +598,7 @@ class UC_ImageLayoutJSONToFormat(io.ComfyNode):
         height: int = 0,
         input_coord_space: str = "auto_from_config_or_json",
         validation_policy: str = "sanitize_and_warn",
+        stage1_json: str = "",
     ) -> io.NodeOutput:
         if image is not None:
             if width == 0:
@@ -568,5 +613,6 @@ class UC_ImageLayoutJSONToFormat(io.ComfyNode):
             height=height,
             input_coord_space=input_coord_space,
             validation_policy=validation_policy,
+            stage1_json=stage1_json,
         )
         return io.NodeOutput(formatted_prompt, canonical_json, elements, validation_report)
