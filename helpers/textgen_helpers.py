@@ -6,6 +6,7 @@ import numbers
 import re
 import sys
 import threading
+import time
 from contextlib import ExitStack, contextmanager
 from typing import Any
 
@@ -122,19 +123,27 @@ def _visual_grid_shape(block):
     return shape
 
 
-def _load_qwen_generation_model(clip):
+def _load_qwen_generation_model(clip, tokens=None, mtp=None, model_state=None):
     model = _qwen_clip_model(clip)
     if model is None:
         raise ValueError("Qwen multimodal generation requires a supported Core Qwen model wrapper.")
     if hasattr(model, "reset_clip_options"):
         model.reset_clip_options()
+    if mtp is not None and hasattr(model, "set_clip_options"):
+        model.set_clip_options({"mtp": mtp})
     if hasattr(clip, "load_model"):
-        clip.load_model()
+        if tokens is not None:
+            clip.load_model(tokens)
+        else:
+            clip.load_model()
     device = getattr(getattr(clip, "patcher", None), "load_device", None) or getattr(model, "execution_device", None)
     if device is None:
         device = model.transformer.get_input_embeddings().weight.device
     if hasattr(model, "set_clip_options"):
-        model.set_clip_options({"layer": None, "execution_device": device})
+        options = {"layer": None, "execution_device": device}
+        if model_state is not None:
+            options["model_state"] = model_state
+        model.set_clip_options(options)
     return model, device
 
 
@@ -232,16 +241,23 @@ def _attach_preprocessed_visuals(rows, image_blocks, video_blocks):
 
 
 def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None):
-    model, device = _load_qwen_generation_model(clip)
+    model = _qwen_clip_model(clip)
+    if model is None:
+        raise ValueError("Qwen multimodal generation requires a supported Core Qwen model wrapper.")
     has_deepstack = hasattr(model.transformer, "build_image_inputs")
     if not has_deepstack and (not hasattr(model.transformer, "visual") or not callable(getattr(model.transformer, "preprocess_embed", None))):
         raise ValueError("Video input requires a Core Qwen3-VL or Qwen3.5 model wrapper.")
+
+    tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking)
+    state = None if has_deepstack else _resolve_model_state(clip, model_state)
+    model, device = _load_qwen_generation_model(clip, tokens=tokens, mtp=generation_args.get("mtp"), model_state=state)
 
     prune_cfg = read_vlm_token_prune_config(clip) if vlm_prune_config is None else vlm_prune_config
     prune_active = prune_cfg.get("mode", "off") != "off" and fusion_config is None
 
     with _qwen_execution_context(clip, device):
         block_keep_masks: dict[int, torch.Tensor | None] = {}
+        t_visual = time.perf_counter()
         image_blocks = []
         for image in images:
             block = _preprocess_qwen3vl_image(model, device, image)
@@ -281,11 +297,10 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
                     )
                 prev_frame = pair[-1]
                 video_blocks.append(block)
+        visual_ms = (time.perf_counter() - t_visual) * 1000.0
 
-        tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking)
         rows = _token_rows(tokens)
         tagged = _attach_preprocessed_visuals(rows, image_blocks, video_blocks)
-        state = None if has_deepstack else _resolve_model_state(clip, model_state)
         meta = state.metadata if state is not None and isinstance(state.metadata, dict) else {}
         resume = "pending" in meta
         if resume:
@@ -315,24 +330,39 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
 
         logging.info("UC_TextGenerate Qwen3-VL media blocks: %s", [(info.get("textgen_source_kind"), int(info["index"]), int(info["size"])) for info in embeds_info if info.get("textgen_source_kind") is not None])
 
+        splice_ms = 0.0
         if has_deepstack:
             position_ids, visual_mask, deepstack = model.transformer.build_image_inputs(embeds, embeds_info)
             if prune_active and any(m is not None for m in keep_masks):
+                t_splice = time.perf_counter()
                 embeds, embeds_info, position_ids, visual_mask, deepstack, stats = splice_pruned_visual_tokens(embeds, embeds_info, keep_masks, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=deepstack)
+                splice_ms = (time.perf_counter() - t_splice) * 1000.0
                 if prune_cfg.get("log_stats", True):
                     logging.info("[UC_VlmTokenPruner] Kept %d/%d visual tokens (dropped %d, %.1f%%) across %d media block(s).", stats.tokens_after, stats.tokens_before, stats.tokens_dropped, stats.drop_percent, stats.media_blocks)
             transformer_args = {k: v for k, v in generation_args.items() if k != "mtp"}
-            return model.transformer.generate(embeds, **transformer_args, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=deepstack)
+            t_gen = time.perf_counter()
+            output = model.transformer.generate(embeds, **transformer_args, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=deepstack)
+            generate_ms = (time.perf_counter() - t_gen) * 1000.0
+            if prune_cfg.get("log_stats", True) or video_frames is not None:
+                logging.info("[UC_TextGenerate] Phase timings: visual=%.1fms splice=%.1fms generate=%.1fms (seq=%d, media=%d).", visual_ms, splice_ms, generate_ms, int(embeds.shape[1]), len(tagged))
+            return output
         position_ids = qwen2vl_mrope_position_ids(embeds_info, embeds.shape[1], embeds.device)
         if position_ids is None:
             raise ValueError("Qwen3.5 video generation could not rebuild multimodal MRoPE positions.")
         if prune_active and any(m is not None for m in keep_masks):
+            t_splice = time.perf_counter()
             embeds, embeds_info, position_ids, _, _, stats = splice_pruned_visual_tokens(embeds, embeds_info, keep_masks, position_ids=position_ids)
+            splice_ms = (time.perf_counter() - t_splice) * 1000.0
             if prune_cfg.get("log_stats", True):
                 logging.info("[UC_VlmTokenPruner] Kept %d/%d visual tokens (dropped %d, %.1f%%) across %d media block(s).", stats.tokens_after, stats.tokens_before, stats.tokens_dropped, stats.drop_percent, stats.media_blocks)
         if resume:
             position_ids = position_ids + meta["position"]
-        return model.transformer.generate(embeds, **generation_args, position_ids=position_ids, model_state=state)
+        t_gen = time.perf_counter()
+        output = model.transformer.generate(embeds, **generation_args, position_ids=position_ids, model_state=state)
+        generate_ms = (time.perf_counter() - t_gen) * 1000.0
+        if prune_cfg.get("log_stats", True) or video_frames is not None:
+            logging.info("[UC_TextGenerate] Phase timings: visual=%.1fms splice=%.1fms generate=%.1fms (seq=%d, media=%d).", visual_ms, splice_ms, generate_ms, int(embeds.shape[1]), len(tagged))
+        return output
 
 
 def _strip_thinking_and_fences(text: str) -> str:
