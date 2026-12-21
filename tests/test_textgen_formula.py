@@ -703,16 +703,43 @@ def test_text_generate_response_schema_conformance_and_node_execution():
 
     raw_messy = '<think>\nLet me analyze the layout.\n</think>\n```json\n{"summary":{"caption":"Poster scene"},"items":[{"label":"TEXT","caption":"Title","text":"HELLO","bbox":[-10,20,1200,800],"palette":["#112233"]}]}\n```\nExtra trailing commentary.'
     conformed_str, is_valid = textgen_nodes.conform_and_validate_response_schema(raw_messy, schema)
-    assert is_valid is True
+    assert is_valid is False
     import json
 
     parsed = json.loads(conformed_str)
     assert parsed["summary"]["caption"] == "Poster scene"
-    assert parsed["bbox_coord_space"] == "abs_centralized"
-    assert parsed["bbox_format"] == "yxyx"
-    assert parsed["items"][0]["label"] == "text"
-    assert parsed["items"][0]["bbox"] == [0, 20, 1000, 800]
+    assert "bbox_coord_space" not in parsed
+    assert parsed["items"][0]["label"] == "TEXT"
+    assert parsed["items"][0]["bbox"] == [-10, 20, 1200, 800]
     assert parsed["items"][0]["palette"] == ["#112233"]
+
+    strict_schema = {
+        "type": "object",
+        "properties": {
+            "summary": {
+                "type": "string",
+                "minLength": 1
+            },
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "integer"
+                },
+                "minItems": 2
+            },
+            "meta": {
+                "type": "string"
+            },
+        },
+        "required": ["summary", "items", "meta"],
+    }
+    bad_payload = '{"summary":"","items":[1]}'
+    _, strict_valid = textgen_nodes.conform_and_validate_response_schema(bad_payload, strict_schema)
+    assert strict_valid is False
+    strict_errors = textgen_helpers.diagnose_response_schema_errors(bad_payload, strict_schema)
+    assert any("$.summary:" in err and "minLength=1" in err for err in strict_errors)
+    assert any("$.items:" in err and "minItems=2" in err for err in strict_errors)
+    assert any("'meta'" in err for err in strict_errors)
 
     class FakeClip:
         tokenizer = types.SimpleNamespace(clip_name="qwen35_9b")
@@ -979,18 +1006,16 @@ def test_text_generate_schema_repair_retries():
     class _RepairClip:
         patcher = None
 
-        class tokenizer:
-            clip_name = "qwen35_9b"
-
-        def __init__(self, outputs, *, set_pending=True):
+        def __init__(self, outputs, *, set_pending=True, clip_name="qwen35_9b"):
             self.outputs = list(outputs)
             self.set_pending = set_pending
+            self.tokenizer = types.SimpleNamespace(clip_name=clip_name)
             self.tokenize_calls = []
             self.generate_calls = []
 
         def tokenize(self, prompt, **kwargs):
             self.tokenize_calls.append((prompt, kwargs))
-            return {"qwen35_9b": [[(1, 1.0)]]}
+            return {self.tokenizer.clip_name: [[(1, 1.0)]]}
 
         def generate(self, tokens, **kwargs):
             idx = len(self.generate_calls)
@@ -1024,8 +1049,45 @@ def test_text_generate_schema_repair_retries():
     assert res_think.args[2] == "still thinking"
 
     clip_no_pending = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], set_pending=False)
-    textgen_nodes.UC_TextGenerate.execute(clip_no_pending, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=1)
-    assert len(clip_no_pending.generate_calls) == 1
+    res_no_pending = textgen_nodes.UC_TextGenerate.execute(clip_no_pending, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=1)
+    assert len(clip_no_pending.generate_calls) == 2
+    assert res_no_pending.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+
+    clip_q35_think = _RepairClip(['draft reasoning\n</think>\n{"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], set_pending=False)
+    res_q35_think = textgen_nodes.UC_TextGenerate.execute(clip_q35_think, "pick", "", 0, 16, {"sampling_mode": "off"}, thinking=True, response_schema=schema, schema_repair_retries=1)
+    assert '<think>\ndraft reasoning</think>\n{"color":"green","label":"x"}' in clip_q35_think.tokenize_calls[1][0]
+    assert res_q35_think.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+
+    clip_q3vl_think = _RepairClip(["<think>still thinking", '"color":"red","count":2,"label":"ok!"}'], set_pending=False, clip_name="qwen3vl_8b")
+    res_q3vl_think = textgen_nodes.UC_TextGenerate.execute(clip_q3vl_think, "pick", "", 0, 1, {"sampling_mode": "off"}, thinking=True, response_schema=schema, schema_repair_retries=1)
+    q3vl_repair_prompt = clip_q3vl_think.tokenize_calls[1][0]
+    assert q3vl_repair_prompt.count("<think>") == q3vl_repair_prompt.count("</think>")
+    assert res_q3vl_think.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+
+    clip_g4 = _RepairClip(['{"color":"green","label":"x"}', '{"color":"red","count":2,"label":"ok!"}'], set_pending=False, clip_name="gemma4")
+    res_g4 = textgen_nodes.UC_TextGenerate.execute(clip_g4, "Describe.", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=1)
+    g4_repair_prompt, g4_tok_kwargs = clip_g4.tokenize_calls[1]
+    assert g4_tok_kwargs["skip_template"] is True
+    assert g4_tok_kwargs["thinking"] is False
+    assert g4_repair_prompt.startswith('<|turn>user\nDescribe.<turn|>\n<|turn>model\n{"color":"green","label":"x"}<turn|>\n<|turn>user\nYour previous JSON')
+    assert g4_repair_prompt.endswith("<turn|>\n<|turn>model\n")
+    assert not any(bad in g4_repair_prompt for bad in ("<start_of_turn>", "<end_of_turn>", "<think>"))
+    assert res_g4.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+
+    clip_g4_think_img = _RepairClip(['<think>\ndraft thought</think>\n{"color":"green","label":"x"}', '{"color":"red","count":2,"label":"ok!"}'], set_pending=False, clip_name="gemma4")
+    res_g4_think_img = textgen_nodes.UC_TextGenerate.execute(clip_g4_think_img, "Describe.", "Be brief.", 0, 16, {"sampling_mode": "off"}, thinking=True, image_inputs={"image1": torch.zeros((1, 2, 2, 3))}, response_schema=schema, schema_repair_retries=1)
+    g4_think_prompt, g4_think_kwargs = clip_g4_think_img.tokenize_calls[1]
+    assert g4_think_kwargs["skip_template"] is True
+    assert g4_think_kwargs["thinking"] is False
+    assert g4_think_prompt.startswith('<|turn>system\n<|think|>\nBe brief.<turn|>\n<|turn>user\nDescribe.\n\n<|image><|image|><image|>\n\n<turn|>\n<|turn>model\n<|channel>thought\ndraft thought<channel|>{"color":"green","label":"x"}<turn|>\n<|turn>user\nYour previous JSON')
+    assert g4_think_prompt.endswith("<turn|>\n<|turn>model\n")
+    assert not any(bad in g4_think_prompt for bad in ("<start_of_turn>", "<end_of_turn>", "<think>"))
+    assert res_g4_think_img.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+
+    clip_g4_video = _RepairClip(['{"color":"green","label":"x"}', '{"color":"red","count":2,"label":"ok!"}'], set_pending=False, clip_name="gemma4")
+    res_g4_video = textgen_nodes.UC_TextGenerate.execute(clip_g4_video, "Describe.", "", 0, 16, {"sampling_mode": "off"}, video=torch.zeros((2, 2, 2, 3)), response_schema=schema, schema_repair_retries=1)
+    assert len(clip_g4_video.generate_calls) == 1
+    assert res_g4_video.args[0] == '{"color":"green","label":"x"}'
 
     clip_disabled = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'])
     textgen_nodes.UC_TextGenerate.execute(clip_disabled, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=0)

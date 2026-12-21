@@ -745,62 +745,130 @@ class UC_TextGenerate(io.ComfyNode):
                     generated_text, schema_valid = conform_and_validate_response_schema(raw_answer, response_schema)
                     repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
                     if not (schema_valid and generated_text.strip()) and repair_retries > 0 and early_stop_reason != "repetition_loop":
-                        if final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata:
-                            repair_temp = MODEL_TEMPLATES.get(template_name, {})
-                            expect_array = response_schema.get("type") == "array"
-                            close_thinking = not raw_answer and bool(thinking_text)
+                        has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata
+                        if not has_pending:
+                            logging.info("[UC_TextGenerate] Model state has no pending continuation; using stateless schema repair fallback (%d max retries).", repair_retries)
+                        repair_temp = MODEL_TEMPLATES.get(template_name, {})
+                        expect_array = response_schema.get("type") == "array"
+                        close_thinking = not raw_answer and bool(thinking_text)
 
-                            def _needs_assistant_close(ids, closed_think):
-                                return bool(not closed_think and ids and len(ids) >= max_length and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>"})
+                        def _needs_assistant_close(ids, closed_think):
+                            return bool(not closed_think and ids and len(ids) >= max_length and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>"})
 
-                            close_assistant = _needs_assistant_close(generated_ids, close_thinking)
-                            for repair_idx in range(repair_retries):
-                                errors = diagnose_response_schema_errors(raw_answer, response_schema)
-                                repair_prompt, repair_prefill = build_schema_repair_prompt(errors, repair_temp, expect_array=expect_array, close_thinking=close_thinking, close_assistant=close_assistant)
+                        close_assistant = _needs_assistant_close(generated_ids, close_thinking)
+                        accumulated_prompt = full_prompt
+                        prior_prefill = prefill_open
+                        prior_thinking_text = thinking_text
+                        for repair_idx in range(repair_retries):
+                            errors = diagnose_response_schema_errors(raw_answer, response_schema)
+                            repair_prompt, repair_prefill = build_schema_repair_prompt(errors, repair_temp, expect_array=expect_array, close_thinking=close_thinking, close_assistant=close_assistant)
+                            if has_pending:
                                 repair_tokens = clip.tokenize(repair_prompt, skip_template=True, min_length=1, thinking=False)
-                                repair_args = dict(generation_args)
-                                if do_sample and resolved_seed is not None:
-                                    repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
                                 attempt_state = final_state.copy()
-                                for _mtp_try in range(2):
-                                    try:
-                                        with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
+                            else:
+                                prior_body = raw_answer[len(prior_prefill):] if prior_prefill and raw_answer.startswith(prior_prefill) else raw_answer
+                                if template_name == "gemma4":
+                                    if all_videos or all_audios:
+                                        logging.info("[UC_TextGenerate] Skipping stateless schema repair for Gemma 4 video/audio turn without pending state.")
+                                        break
+                                    if repair_idx == 0:
+                                        think_tag = "<|think|>\n" if thinking else ""
+                                        sys_turn = f"<|turn>system\n{think_tag}{effective_system_prompt}<turn|>\n" if (thinking or effective_system_prompt) else ""
+                                        media = ("\n\n" + "\n\n\n\n".join("<|image><|image|><image|>" for _ in images_vl) + "\n\n") if images_vl else ""
+                                        accumulated_prompt = f"{sys_turn}<|turn>user\n{full_prompt}{media}<turn|>\n<|turn>model\n"
+                                    if repair_prefill:
+                                        if repair_prompt.endswith(repair_prefill):
+                                            repair_prompt = repair_prompt[:-len(repair_prefill)]
+                                        repair_prefill = ""
+                                    clean_repair_prompt = repair_prompt
+                                    if clean_repair_prompt.startswith("\n</think>"):
+                                        clean_repair_prompt = clean_repair_prompt[len("\n</think>"):]
+                                    if clean_repair_prompt.startswith("<|im_end|>\n"):
+                                        clean_repair_prompt = clean_repair_prompt[len("<|im_end|>\n"):]
+                                    clean_repair_prompt = clean_repair_prompt.lstrip()
+                                    thought_seg = f"<|channel>thought\n{prior_thinking_text}<channel|>" if prior_thinking_text else ""
+                                    accumulated_prompt = f"{accumulated_prompt}{thought_seg}{prior_body}<turn|>\n<|turn>user\n{clean_repair_prompt}<turn|>\n<|turn>model\n"
+                                    repair_tokens = clip.tokenize(accumulated_prompt, skip_template=True, min_length=1, thinking=False, **tok_kwargs)
+                                else:
+                                    think_open_tail = accumulated_prompt.rstrip().endswith("<think>")
+                                    if close_thinking:
+                                        if think_open_tail:
+                                            thinking_segment = prior_thinking_text
+                                        elif prior_thinking_text:
+                                            thinking_segment = f"<think>\n{prior_thinking_text}"
+                                        else:
+                                            thinking_segment = ""
+                                            if repair_prompt.startswith("\n</think>"):
+                                                repair_prompt = repair_prompt[len("\n</think>"):]
+                                    elif think_open_tail:
+                                        thinking_segment = f"{prior_thinking_text}</think>\n"
+                                    elif prior_thinking_text:
+                                        thinking_segment = f"<think>\n{prior_thinking_text}</think>\n"
+                                    else:
+                                        thinking_segment = ""
+                                    turn_close = "" if (close_thinking or close_assistant) else (repair_temp.get("user_suffix") or "")
+                                    accumulated_prompt = accumulated_prompt + thinking_segment + prior_body + turn_close + repair_prompt
+                                    if video_frames is None and not fusion_active and not (vlm_prune_config.get("mode", "off") != "off" and images_vl and template_name in {"qwen3vl", "qwen35"}):
+                                        repair_tokens = clip.tokenize(accumulated_prompt, skip_template=True, min_length=1, thinking=False, **kwargs)
+                                    else:
+                                        repair_tokens = None
+                                attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
+                            repair_args = dict(generation_args)
+                            if do_sample and resolved_seed is not None:
+                                repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
+                            for _mtp_try in range(2):
+                                try:
+                                    with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
+                                        if has_pending:
                                             repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
-                                        break
-                                    except GenerationEarlyStop as exc:
-                                        repair_ids = exc.token_ids
-                                        if exc.reason == "repetition_loop":
-                                            logging.warning("[UC_TextGenerate] Stopped schema repair early after detecting a trailing repetition loop (%d tokens kept).", len(repair_ids))
-                                        elif exc.reason == "json_closed":
-                                            logging.info("[UC_TextGenerate] Stopped schema repair early after response_schema JSON closed (%d tokens kept).", len(repair_ids))
-                                        break
-                                    except RuntimeError as exc:
-                                        if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
-                                            logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP schema repair; retrying once with mtp=False.")
-                                            attempt_state.release()
-                                            attempt_state = None
-                                            attempt_state = final_state.copy()
-                                            mtp_val = False
-                                            generation_args["mtp"] = False
-                                            repair_args["mtp"] = False
-                                            continue
-                                        raise
-                                final_state.release()
-                                final_state = attempt_state
-                                attempt_state = None
-                                repair_raw = repair_prefill + clip.decode(repair_ids, skip_special_tokens=True)
-                                _, repair_sep, repair_after = repair_raw.partition("</think>")
-                                repair_answer = (repair_after if repair_sep else repair_raw).strip()
-                                repair_text, repair_valid = conform_and_validate_response_schema(repair_answer, response_schema)
-                                generated_text = repair_text
-                                if repair_valid and repair_text.strip():
-                                    schema_valid = True
+                                        elif video_frames is not None:
+                                            repair_ids = generate_qwen3vl_video(clip, accumulated_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, repair_args, False, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                                        elif fusion_active:
+                                            if template_name == "qwen3vl":
+                                                repair_ids = generate_fused_qwen3vl(clip, accumulated_prompt, images_vl, visual_fusion_config, repair_args, False)
+                                            else:
+                                                repair_ids = generate_fused_qwen35(clip, accumulated_prompt, images_vl, visual_fusion_config, repair_args, False, model_state=attempt_state)
+                                        elif vlm_prune_config.get("mode", "off") != "off" and images_vl and template_name in {"qwen3vl", "qwen35"}:
+                                            repair_ids = generate_qwen3vl_video(clip, accumulated_prompt, images_vl, None, None, repair_args, False, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                                        else:
+                                            repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
                                     break
-                                raw_answer = repair_answer
-                                close_thinking = False
-                                close_assistant = _needs_assistant_close(repair_ids, False)
-                        else:
-                            logging.info("[UC_TextGenerate] Skipping schema_repair_retries (%d): loaded model did not populate saved conversation state.", repair_retries)
+                                except GenerationEarlyStop as exc:
+                                    repair_ids = exc.token_ids
+                                    if exc.reason == "repetition_loop":
+                                        logging.warning("[UC_TextGenerate] Stopped schema repair early after detecting a trailing repetition loop (%d tokens kept).", len(repair_ids))
+                                    elif exc.reason == "json_closed":
+                                        logging.info("[UC_TextGenerate] Stopped schema repair early after response_schema JSON closed (%d tokens kept).", len(repair_ids))
+                                    break
+                                except RuntimeError as exc:
+                                    if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                                        logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP schema repair; retrying once with mtp=False.")
+                                        attempt_state.release()
+                                        attempt_state = None
+                                        attempt_state = final_state.copy() if has_pending else (comfy.model_state.ModelState() if model_state is None else model_state.copy())
+                                        mtp_val = False
+                                        generation_args["mtp"] = False
+                                        repair_args["mtp"] = False
+                                        continue
+                                    raise
+                            if final_state is not None:
+                                final_state.release()
+                            final_state = attempt_state
+                            attempt_state = None
+                            repair_raw = repair_prefill + clip.decode(repair_ids, skip_special_tokens=True)
+                            _, repair_sep, repair_after = repair_raw.partition("</think>")
+                            repair_answer = (repair_after if repair_sep else repair_raw).strip()
+                            repair_text, repair_valid = conform_and_validate_response_schema(repair_answer, response_schema)
+                            generated_text = repair_text
+                            if repair_valid and repair_text.strip():
+                                schema_valid = True
+                                break
+                            raw_answer = repair_answer
+                            prior_prefill = repair_prefill
+                            prior_thinking_text = ""
+                            has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata
+                            close_thinking = False
+                            close_assistant = _needs_assistant_close(repair_ids, False)
                     if schema_valid and generated_text.strip():
                         break
                 elif generated_text.strip():
@@ -858,7 +926,7 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
                 io.Int.Input("max_length", default=512, min=1, max=8192, tooltip="Maximum number of word pieces the model can write."),
                 io.Boolean.Input("thinking", optional=True, default=False, tooltip="Include model thinking text when available."),
                 io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Predicts several words at once to write faster when supported by the model. auto adjusts automatically; off turns it off."),
-                ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional format rule that forces the reply into exact JSON fields."),
+                ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional format rule that guides and validates the reply into exact JSON fields. Multi-turn schema repair retries and model_state continuation are available on Text Generate (TokenFusion) (UC_TextGenerate)."),
                 io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="sampling_mode", tooltip="On varies replies using the seed. Off gives the same reply every time."),
             ],
             outputs=[io.String.Output(display_name="generated_text", tooltip="The text written by the model.")],
