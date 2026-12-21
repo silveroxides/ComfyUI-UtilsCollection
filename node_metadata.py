@@ -120,7 +120,7 @@ DESCRIPTIONS = {
     "UC_VLMInputEmbeds": "Outputs the prepared visual and text data directly from a supported vision-language model.",
     "UC_Krea2TokenAttentionWeight": "Lets you make Krea2 pay more or less attention to specific phrases in your prompt while reading images.",
     "UC_TextGenerate": "Writes text from images, videos, or Gemma 4 audio. Can separate out reasoning notes, combine multiple images, enforce a structured reply format (with automatic retries to fix mistakes), stop stuck repeating text, and save chat history to continue later.",
-    "UC_TextGenerateQwen35SystemPrompt": "Writes text with Qwen3.5 using an optional image, custom instructions, and an optional required output format.",
+    "UC_TextGenerateQwen35SystemPrompt": "Deprecated: use Text Generate (TokenFusion) (UC_TextGenerate) instead. Writes text with Qwen3.5 using an optional image, custom instructions, and an optional required output format.",
     "UC_SwitchInverseNode": "Picks between two inputs using a true/false switch with flipped logic.",
     "UC_SoftSwitchInverseNode": "Picks from connected inputs using a flipped switch that ignores missing connections.",
     "UC_IntegerRangeRandom": "Outputs a repeatable random whole number between your chosen minimum and maximum.",

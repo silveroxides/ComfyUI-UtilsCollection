@@ -968,6 +968,8 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
             node_id="UC_TextGenerateQwen35SystemPrompt",
             display_name="Text Generate Qwen3.5 (System Prompt)",
             category="advanced/textgen",
+            is_deprecated=True,
+            description="Older node kept for saved workflows. Use Text Generate (TokenFusion) (UC_TextGenerate) instead.",
             search_aliases=["LLM", "VLM", "qwen", "qwen35", "system prompt", "textgen"],
             inputs=[
                 io.Clip.Input("clip", tooltip="Text or vision language model that writes the reply."),
