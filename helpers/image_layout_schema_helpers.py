@@ -319,7 +319,7 @@ def build_moss_vlm_response_schema(
             "enum": list(IMAGE_LAYOUT_ITEM_LABELS),
             "description": "Item category: 'character', 'object', or 'text'.",
         },
-        "description": {
+        "caption": {
             "type": "string",
             "description": "Detailed visual appearance, pose, material, and placement for this item.",
         },
@@ -331,7 +331,7 @@ def build_moss_vlm_response_schema(
             "description": f"Exactly 4 numbers in {coord_order_desc}, anchored to the {'first input image' if int(spatial_anchor_image or 1) <= 1 else f'input image {int(spatial_anchor_image)}'}.",
         },
     }
-    item_required = ["id", "label", "description", "bbox"]
+    item_required = ["id", "label", "caption", "bbox"]
     if include_item_palette:
         item_props["palette"] = {
             "type": "array",
@@ -465,7 +465,7 @@ def _build_minified_moss_skeleton(schema: dict[str, Any]) -> str:
         item_ex: dict[str, Any] = {
             "id": 1,
             "label": "object",
-            "description": "...",
+            "caption": "...",
             "bbox": [0, 0, 500, 500] if fmt_enum[0] in ("yxyx", "xyxy") else [0, 0, 0, 0],
         }
         if "text" in item_props:
@@ -933,7 +933,7 @@ def normalize_image_layout_payload(
         raw_label = str(raw_item.get("label", raw_item.get("type", "object")) or "object").strip().lower()
         if raw_label not in IMAGE_LAYOUT_ITEM_LABELS:
             raw_label = "text" if raw_label == "text" else ("character" if raw_label in ("person", "subject", "human") else "object")
-        desc = str(raw_item.get("description", raw_item.get("caption", raw_item.get("desc", ""))) or "").strip()
+        desc = next((str(raw_item.get(k) or "").strip() for k in ("caption", "description", "desc") if str(raw_item.get(k) or "").strip()), "")
         try:
             item_id = int(raw_item.get("id", idx))
         except (TypeError, ValueError):

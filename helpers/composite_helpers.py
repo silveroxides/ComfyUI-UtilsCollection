@@ -957,7 +957,7 @@ def _coerce_incoming_bboxes_input(data, width: int, height: int, input_coord_spa
         element = {
             "type": etype,
             "bbox": norm_bbox,
-            "desc": str(item.get("caption", item.get("desc", "")) or ""),
+            "desc": next((str(item.get(k) or "").strip() for k in ("caption", "description", "desc") if str(item.get(k) or "").strip()), ""),
         }
         if etype == "text":
             element["text"] = str(item.get("text", "") or "")
