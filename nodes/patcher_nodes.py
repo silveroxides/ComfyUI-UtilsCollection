@@ -33,7 +33,7 @@ from ..helpers.patcher_helpers import (
     patch_unified_attention_model,
 )
 from ..helpers.textgen_helpers import CLIP_ATTENTION_BACKENDS, DEFAULT_CLIP_ATTENTION_MIN_TOKENS, patch_clip_attention
-from ..helpers.vlm_token_prune_helpers import DEFAULT_VLM_PRUNE_DETAIL_THRESHOLD, DEFAULT_VLM_PRUNE_KEEP_RATIO, DEFAULT_VLM_PRUNE_MIN_KEEP_TOKENS, DEFAULT_VLM_PRUNE_MOTION_THRESHOLD, VLM_TOKEN_PRUNE_MODES, patch_vlm_token_pruner
+from ..helpers.vlm_token_prune_helpers import DEFAULT_VLM_PRUNE_DETAIL_THRESHOLD, DEFAULT_VLM_PRUNE_KEEP_RATIO, DEFAULT_VLM_PRUNE_MIN_KEEP_TOKENS, DEFAULT_VLM_PRUNE_MOTION_THRESHOLD, DEFAULT_VLM_PRUNE_SCORER, VLM_TOKEN_PRUNE_MODES, VLM_TOKEN_PRUNE_SCORERS, patch_vlm_token_pruner
 
 MiniMaxH3RadialAttentionConfigType = io.Custom("MINIMAX_H3_RADIAL_ATTENTION_CONFIG")
 MiniMaxH3SlaAttentionConfigType = io.Custom("MINIMAX_H3_SLA_ATTENTION_CONFIG")
@@ -347,6 +347,21 @@ class UC_VlmTokenPruner(io.ComfyNode):
                     advanced=True,
                     tooltip="Print a summary line showing how many visual tokens were kept and dropped on each UC_TextGenerate run.",
                 ),
+                io.Combo.Input(
+                    "scoring_method",
+                    options=list(VLM_TOKEN_PRUNE_SCORERS),
+                    default=DEFAULT_VLM_PRUNE_SCORER,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Method used to score which visual tokens to keep. hybrid_diversity blends uniqueness and variance with video motion; cosine_novelty keeps tokens least similar to their neighbors; divprune greedily selects the most diverse subset; leverage_score keeps statistically influential tokens; pixel_detail uses image edge detail and motion.",
+                ),
+                io.Boolean.Input(
+                    "strip_formatting_filler",
+                    default=True,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Remove excessive Markdown and formatting noise (code fence markers, inline backticks, heading symbols, bold/italic markers, numeric list prefixes, table dividers, extra blank lines, and trailing spaces) from text prompts before tokenizing while preserving prose, URLs, math, and code contents.",
+                ),
             ],
             outputs=[io.Clip.Output("clip", display_name="clip", tooltip="CLIP model carrying the visual token pruning settings for downstream UC_TextGenerate nodes.")],
             is_experimental=True,
@@ -364,6 +379,8 @@ class UC_VlmTokenPruner(io.ComfyNode):
         apply_to_images=True,
         apply_to_video=True,
         log_stats=True,
+        scoring_method=DEFAULT_VLM_PRUNE_SCORER,
+        strip_formatting_filler=True,
     ) -> io.NodeOutput:
         return io.NodeOutput(patch_vlm_token_pruner(
             clip,
@@ -375,6 +392,8 @@ class UC_VlmTokenPruner(io.ComfyNode):
             apply_to_images=apply_to_images,
             apply_to_video=apply_to_video,
             log_stats=log_stats,
+            scoring_method=scoring_method,
+            strip_formatting_filler=strip_formatting_filler,
         ))
 
 

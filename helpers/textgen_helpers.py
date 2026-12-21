@@ -29,7 +29,7 @@ except ImportError:
     stream_generated_tokens = None
 
 from .encoder_helpers import fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
-from .vlm_token_prune_helpers import build_token_keep_mask, read_vlm_token_prune_config, score_image_patch_importance, score_video_pair_importance, splice_pruned_visual_tokens
+from .vlm_token_prune_helpers import DEFAULT_VLM_PRUNE_SCORER, build_embedding_keep_mask, build_token_keep_mask, read_vlm_token_prune_config, score_image_patch_importance, score_video_pair_importance, splice_pruned_visual_tokens
 
 QWEN_IMAGE_PAD_ID = 151655
 QWEN_VIDEO_PAD_ID = 151656
@@ -254,6 +254,7 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
 
     prune_cfg = read_vlm_token_prune_config(clip) if vlm_prune_config is None else vlm_prune_config
     prune_active = prune_cfg.get("mode", "off") != "off" and fusion_config is None
+    scoring_method = prune_cfg.get("scoring_method", DEFAULT_VLM_PRUNE_SCORER)
 
     with _qwen_execution_context(clip, device):
         block_keep_masks: dict[int, torch.Tensor | None] = {}
@@ -262,15 +263,25 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
         for image in images:
             block = _preprocess_qwen3vl_image(model, device, image)
             if prune_active and prune_cfg.get("apply_to_images", True):
-                grid_h, grid_w = _visual_grid_shape(block)
-                scores = score_image_patch_importance(image, grid_h, grid_w)
-                block_keep_masks[id(block)] = build_token_keep_mask(
-                    scores,
-                    mode=prune_cfg["mode"],
-                    keep_ratio=prune_cfg["keep_ratio"],
-                    min_keep_tokens=prune_cfg["min_keep_tokens"],
-                    detail_threshold=prune_cfg["detail_threshold"],
-                )
+                if scoring_method == "pixel_detail":
+                    grid_h, grid_w = _visual_grid_shape(block)
+                    scores = score_image_patch_importance(image, grid_h, grid_w)
+                    block_keep_masks[id(block)] = build_token_keep_mask(
+                        scores,
+                        mode=prune_cfg["mode"],
+                        keep_ratio=prune_cfg["keep_ratio"],
+                        min_keep_tokens=prune_cfg["min_keep_tokens"],
+                        detail_threshold=prune_cfg["detail_threshold"],
+                    )
+                else:
+                    block_keep_masks[id(block)] = build_embedding_keep_mask(
+                        block["embedding"],
+                        mode=prune_cfg["mode"],
+                        scorer=scoring_method,
+                        keep_ratio=prune_cfg["keep_ratio"],
+                        min_keep_tokens=prune_cfg["min_keep_tokens"],
+                        detail_threshold=prune_cfg["detail_threshold"],
+                    )
             image_blocks.append(block)
         if fusion_config is not None:
             if fusion_config.get("save_blended_embeds", False):
@@ -284,17 +295,33 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
                 pair = batch[index:index + 2]
                 block = _preprocess_qwen3vl_video_pair(model, device, pair)
                 if prune_active and prune_cfg.get("apply_to_video", True):
-                    grid_h, grid_w = _visual_grid_shape(block)
-                    scores, motion = score_video_pair_importance(pair, grid_h, grid_w, prev_frame_hwc=prev_frame)
-                    block_keep_masks[id(block)] = build_token_keep_mask(
-                        scores,
-                        mode=prune_cfg["mode"],
-                        keep_ratio=prune_cfg["keep_ratio"],
-                        min_keep_tokens=prune_cfg["min_keep_tokens"],
-                        detail_threshold=prune_cfg["detail_threshold"],
-                        motion_scores=motion,
-                        motion_threshold=prune_cfg["motion_threshold"],
-                    )
+                    if scoring_method == "pixel_detail":
+                        grid_h, grid_w = _visual_grid_shape(block)
+                        scores, motion = score_video_pair_importance(pair, grid_h, grid_w, prev_frame_hwc=prev_frame)
+                        block_keep_masks[id(block)] = build_token_keep_mask(
+                            scores,
+                            mode=prune_cfg["mode"],
+                            keep_ratio=prune_cfg["keep_ratio"],
+                            min_keep_tokens=prune_cfg["min_keep_tokens"],
+                            detail_threshold=prune_cfg["detail_threshold"],
+                            motion_scores=motion,
+                            motion_threshold=prune_cfg["motion_threshold"],
+                        )
+                    else:
+                        motion = None
+                        if scoring_method == "hybrid_diversity":
+                            grid_h, grid_w = _visual_grid_shape(block)
+                            _, motion = score_video_pair_importance(pair, grid_h, grid_w, prev_frame_hwc=prev_frame)
+                        block_keep_masks[id(block)] = build_embedding_keep_mask(
+                            block["embedding"],
+                            mode=prune_cfg["mode"],
+                            scorer=scoring_method,
+                            keep_ratio=prune_cfg["keep_ratio"],
+                            min_keep_tokens=prune_cfg["min_keep_tokens"],
+                            detail_threshold=prune_cfg["detail_threshold"],
+                            motion_scores=motion,
+                            motion_threshold=prune_cfg["motion_threshold"],
+                        )
                 prev_frame = pair[-1]
                 video_blocks.append(block)
         visual_ms = (time.perf_counter() - t_visual) * 1000.0

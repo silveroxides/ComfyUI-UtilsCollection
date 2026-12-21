@@ -2929,6 +2929,46 @@ def test_uc_vlm_token_pruner_contract():
     ratio_mask = vtp.build_token_keep_mask(detailed_scores, mode="keep_ratio", keep_ratio=0.5, min_keep_tokens=2, detail_threshold=0.0)
     assert int(ratio_mask.sum().item()) == 8
 
+    # Statistical scorers: 8 identical filler tokens + 2 distinct outlier tokens; all retain outliers first.
+    filler = torch.tensor([1.0, 0.0, 0.0, 0.0], dtype=torch.float32)
+    outlier_a = torch.tensor([0.0, 1.0, 0.0, 0.0], dtype=torch.float32)
+    outlier_b = torch.tensor([0.0, 0.0, 1.0, 0.0], dtype=torch.float32)
+    synth_embeds = torch.stack([filler] * 8 + [outlier_a, outlier_b], dim=0)
+    novelty_scores = vtp.score_embedding_cosine_novelty(synth_embeds)
+    assert {8, 9}.issubset(set(torch.topk(novelty_scores, k=2).indices.tolist()))
+    leverage_scores = vtp.score_embedding_leverage(synth_embeds, rank=2)
+    assert {8, 9}.issubset(set(torch.topk(leverage_scores, k=2).indices.tolist()))
+    div_idx = vtp.select_divprune_indices(synth_embeds, keep_count=2)
+    assert div_idx.tolist() == [8, 9]
+
+    # Formatting filler compressor: strips Markdown noise while preserving prose, URLs, math, and code contents.
+    noisy = ("# Heading Title   \n"
+             "---\n"
+             "1. First **bold** item with `inline_var` and a * b\t\n"
+             "```python\n"
+             "    x = 1\n"
+             "```\n"
+             "| Col A | Col B |\n"
+             "| ----- | ----- |\n"
+             "| Val 1 | Val 2 |\n\n\n\n"
+             "See https://example.com\n")
+    cleaned, saved = vtp.strip_excessive_formatting_filler(noisy)
+    assert saved > 0
+    assert "```" not in cleaned
+    assert "`inline_var`" not in cleaned
+    assert "inline_var" in cleaned
+    assert "x = 1" in cleaned
+    assert "# Heading Title" not in cleaned
+    assert "Heading Title" in cleaned
+    assert "**bold**" not in cleaned
+    assert "bold" in cleaned
+    assert "a * b" in cleaned
+    assert "1. " not in cleaned
+    assert "---" not in cleaned
+    assert "Val 1 | Val 2" in cleaned
+    assert "https://example.com" in cleaned
+    assert "\n\n\n" not in cleaned
+
     # Splice: preserves text tokens, trims embeds/position_ids/visual_pos_masks/deepstack consistently, keeps original M-RoPE coords.
     seq_len, dim = 10, 4
     embeds = torch.arange(seq_len * dim, dtype=torch.float32).reshape(1, seq_len, dim)

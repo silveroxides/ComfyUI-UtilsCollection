@@ -25,7 +25,7 @@ from ..helpers.textgen_helpers import (
     schema_guided_generation_context,
     scoped_textgen_attention_backend,
 )
-from ..helpers.vlm_token_prune_helpers import read_vlm_token_prune_config
+from ..helpers.vlm_token_prune_helpers import read_vlm_token_prune_config, strip_excessive_formatting_filler
 
 VisualFusionConfig = io.Custom("VISUAL_FUSION_CONFIG")
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
@@ -638,6 +638,13 @@ class UC_TextGenerate(io.ComfyNode):
             if schema_active and not thinking:
                 prefill_open = "[" if response_schema.get("type") == "array" else "{"
                 full_prompt += prefill_open
+
+            vlm_prune_config = read_vlm_token_prune_config(clip)
+            if vlm_prune_config.get("strip_formatting_filler", False) and full_prompt:
+                orig_len = len(full_prompt)
+                full_prompt, saved_chars = strip_excessive_formatting_filler(full_prompt)
+                if saved_chars > 0 and vlm_prune_config.get("log_stats", True):
+                    logging.info("[UC_VlmTokenPruner] Stripped formatting filler: saved %d chars (%.1f%%).", saved_chars, 100.0 * saved_chars / orig_len)
 
             # 6. Setup Tokenizer Dispatch Arguments
             kwargs = {}
