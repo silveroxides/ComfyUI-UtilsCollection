@@ -207,6 +207,7 @@ class ImageInputMapping(Enum):
 
 _IMAGE_PLACEHOLDER_PATTERN = re.compile(r"\bimage_input_(fusion|\d+)\b", re.IGNORECASE)
 VISION_BLOCK = "<|vision_start|><|image_pad|><|vision_end|>"
+QWEN_VL_SPATIAL_MERGE_FACTOR = 4
 
 
 def visual_text_encoder_key(clip) -> str | None:
@@ -3096,24 +3097,44 @@ def build_context_attention_bias(tokens: dict | None, cond_tensor: torch.Tensor,
 
     # 1. Try raw token inspection matching ComfyUI Core's nodes_moss_image.py pattern
     if tokens and isinstance(tokens, dict):
-        key = next(iter(tokens.keys()))
-        token_list = tokens[key][0] if tokens.get(key) and isinstance(tokens[key], list) and len(tokens[key]) > 0 else []
-        bias = []
-        has_image = False
-        for t in token_list:
-            if isinstance(t, (tuple, list)) and len(t) > 0 and isinstance(t[0], dict) and "data" in t[0]:
-                has_image = True
-                try:
-                    import comfy.text_encoders.qwen_vl
+        for key, batches in tokens.items():
+            if not isinstance(batches, list) or not batches:
+                continue
+            key_rows: list[list[float]] = []
+            key_has_image = False
+            grid_failed = False
+            for batch_idx, token_list in enumerate(batches):
+                if not isinstance(token_list, (list, tuple)):
+                    continue
+                bias: list[float] = []
+                batch_has_image = False
+                for t in token_list:
+                    if isinstance(t, (tuple, list)) and len(t) > 0 and isinstance(t[0], dict) and "data" in t[0]:
+                        batch_has_image = True
+                        try:
+                            import comfy.text_encoders.qwen_vl
 
-                    _, grid = comfy.text_encoders.qwen_vl.process_qwen2vl_images(t[0]["data"], patch_size=16)
-                    bias += [weight] * (int(grid[0, 1] * grid[0, 2]) // 4)
-                except Exception:
-                    bias.append(weight)
-            else:
-                bias.append(0.0)
-        if has_image and len(bias) == seq_len:
-            return torch.tensor([bias], dtype=torch.float32, device="cpu")
+                            _, grid = comfy.text_encoders.qwen_vl.process_qwen2vl_images(t[0]["data"], patch_size=16)
+                            if grid is None or getattr(grid, "ndim", 0) < 2 or grid.shape[0] < 1 or grid.shape[1] < 3:
+                                raise ValueError(f"Malformed Qwen2VL image grid shape: {getattr(grid, 'shape', None)}")
+                            token_count = int(grid[0, 1] * grid[0, 2]) // QWEN_VL_SPATIAL_MERGE_FACTOR
+                            if token_count <= 0:
+                                raise ValueError(f"Invalid Qwen2VL image token count: {token_count}")
+                            bias.extend([weight] * token_count)
+                        except Exception as exc:
+                            logging.warning("build_context_attention_bias: malformed Qwen2VL image grid for key=%s batch=%d (%s); falling back to visual_ranges.", key, batch_idx, exc)
+                            grid_failed = True
+                            break
+                    else:
+                        bias.append(0.0)
+                if grid_failed:
+                    break
+                if len(bias) == seq_len:
+                    if batch_has_image:
+                        key_has_image = True
+                    key_rows.append(bias)
+            if not grid_failed and key_has_image and key_rows:
+                return torch.tensor(key_rows, dtype=torch.float32, device="cpu")
 
     # 2. Fallback to mapped visual ranges
     ranges = []
@@ -4736,9 +4757,10 @@ def execute_advanced_visual_consensus(clip, prompt, system_prompt, vlm_resolutio
     consensus_config = dict(joint_config["consensus"])
     visual_encoder_path = visual_config.get("visual_encoder_path", "grid-deepstack")
 
-    prepared_prompt, _ = prepare_image_placeholder_prompt(prompt, max(len(lane) for lane in lanes), spatial_enabled or consensus_enabled, "Advanced Visual Consensus Encoder")
+    image_count = max(len(lane) for lane in lanes)
+    prepared_prompt, _ = prepare_image_placeholder_prompt(prompt, image_count, spatial_enabled or consensus_enabled, "Advanced Visual Consensus Encoder")
     if not any(marker in prepared_prompt for marker in ("<|image_pad|>", "<|image|>", "<|vision_start|>")):
-        prepared_prompt = VISION_BLOCK + prepared_prompt
+        prepared_prompt = (VISION_BLOCK * image_count) + prepared_prompt
     if semantic_anchor and not minimax_h3:
         segments = prepared_prompt.split(VISION_BLOCK)
         anchored_prompt = [segments[0]]

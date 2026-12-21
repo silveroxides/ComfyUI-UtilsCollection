@@ -1459,12 +1459,13 @@ def test_moss_image_json_preset_contract():
         instruction = vlm_presets.system_instructions_vlm[key]
         assert '"summary":{"meta":["..."],"canvas":"single","caption":"..."}' in instruction
         assert '"bbox_coord_space":"abs_centralized"' in instruction
-        assert '"bbox_format":"yxyx"' in instruction
         assert '"label":"character"' in instruction
         if key.endswith("_qwen"):
+            assert '"bbox_format":"xyxy"' in instruction
             assert "[xmin, ymin, xmax, ymax]" in instruction
             assert "[ymin, xmin, ymax, xmax]" not in instruction
         else:
+            assert '"bbox_format":"yxyx"' in instruction
             assert "[ymin, xmin, ymax, xmax]" in instruction
         assert key in options
         sys_text, resp_schema = vlm_nodes.UC_VLMSysInstrPresets.execute(key).args

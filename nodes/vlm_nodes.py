@@ -1,12 +1,27 @@
 from comfy_api.latest import io
 
+from ..helpers.image_layout_schema_helpers import (
+    IMAGE_LAYOUT_COORD_FORMAT_OPTIONS,
+    IMAGE_LAYOUT_INPUT_COORD_SPACES,
+    IMAGE_LAYOUT_PALETTE_OPTIONS,
+    IMAGE_LAYOUT_TARGET_FORMATS,
+    IMAGE_LAYOUT_TEXT_FIELD_OPTIONS,
+    IMAGE_LAYOUT_VALIDATION_POLICIES,
+    MOSS_VLM_PRESET_SPECS,
+    build_moss_layout_config,
+    build_moss_vlm_response_schema,
+    compile_image_layout_json_to_format,
+    project_moss_instruction_for_json_schema,
+)
 from ..helpers.text_helpers import get_vlm_preset_response_schema
+from ..moss_vlm_presets import moss_system_instructions_vlm, moss_vlm_jailbreak_prefix, moss_vlm_jailbreak_suffix
 from ..vlm_experimental_presets import system_instructions_vlm_experimental
 from ..vlm_legacy_presets import legacy_system_instructions_vlm
 from ..vlm_motion_presets import motion_system_instructions_vlm
 from ..vlm_presets import additional_instructions_vlm, system_instructions_vlm, system_query_additional_vlm, system_query_raw_vlm
 
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
+ImageLayoutConfig = io.Custom("IMAGE_LAYOUT_CONFIG")
 
 
 class UC_VLMSysInstrPresets(io.ComfyNode):
@@ -264,3 +279,294 @@ class UC_VLMSysInstrAdvMotionPresets(UC_VLMSysInstrAdvPresets):
     @classmethod
     def execute(cls, preset, jailbreak, system_query, user_query) -> io.NodeOutput:
         return io.NodeOutput(cls._assemble_instruction(preset, jailbreak, system_query, user_query))
+
+
+class UC_MOSSVLMSchemaPresets(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        options = list(MOSS_VLM_PRESET_SPECS.keys())
+        default = options[0] if options else ""
+        return io.Schema(
+            node_id="UC_MOSSVLMSchemaPresets",
+            display_name="MOSS VLM Schema Presets",
+            category="advanced/text",
+            description="Builds a MOSS-Image layout instruction, matching JSON output format, and reusable layout settings from preset options.",
+            inputs=[
+                io.Combo.Input(
+                    "preset",
+                    options=options,
+                    default=default,
+                    tooltip="Pick a MOSS-Image preset. Qwen options expect left-top-right-bottom boxes; standard options expect top-left-bottom-right boxes.",
+                ),
+                io.Boolean.Input(
+                    "jailbreak",
+                    default=False,
+                    tooltip="When on, wraps the instruction with extra wording before and after to reduce unnecessary refusals while keeping the JSON format intact.",
+                ),
+                io.String.Input(
+                    "system_query",
+                    multiline=True,
+                    default="",
+                    tooltip="Optional extra must-follow rules added after the preset instruction.",
+                ),
+                io.String.Input(
+                    "user_query",
+                    multiline=True,
+                    default="",
+                    tooltip="Optional scene request or extra details added to the instruction.",
+                ),
+                io.Int.Input(
+                    "input_images",
+                    default=-1,
+                    min=-1,
+                    max=16,
+                    step=1,
+                    tooltip="How many reference images you send to the vision-language model. Leave at -1 to use no fixed count, or set 0 to 16.",
+                ),
+                io.Int.Input(
+                    "spatial_anchor_image",
+                    default=1,
+                    min=1,
+                    max=16,
+                    step=1,
+                    optional=True,
+                    tooltip="Which input image (1-based) provides the main layout and framing when multiple reference images are supplied.",
+                ),
+                io.String.Input(
+                    "image_roles",
+                    multiline=True,
+                    default="",
+                    optional=True,
+                    tooltip="Optional line-by-line roles for each input image (for example, '1: spatial_anchor' or '2: subject_identity').",
+                ),
+                io.Combo.Input(
+                    "coord_format",
+                    options=list(IMAGE_LAYOUT_COORD_FORMAT_OPTIONS),
+                    default="auto_from_preset",
+                    tooltip="Box corner order requested from the model. Leave on auto_from_preset to match the selected preset.",
+                ),
+                io.Combo.Input(
+                    "include_palette",
+                    options=list(IMAGE_LAYOUT_PALETTE_OPTIONS),
+                    default="preset_default",
+                    tooltip="Controls whether color palettes are requested in the JSON reply. preset_default follows the preset, required enforces colors, and omit removes them.",
+                ),
+                io.Combo.Input(
+                    "include_text_field",
+                    options=list(IMAGE_LAYOUT_TEXT_FIELD_OPTIONS),
+                    default="preset_default",
+                    tooltip="Controls whether the rendered text field is included for text items. preset_default follows the preset.",
+                ),
+                io.Int.Input(
+                    "min_items",
+                    default=0,
+                    min=0,
+                    max=100,
+                    step=1,
+                    optional=True,
+                    tooltip="Minimum number of layout items requested in the instruction. Leave at 0 for no minimum.",
+                ),
+                io.Int.Input(
+                    "max_items",
+                    default=0,
+                    min=0,
+                    max=100,
+                    step=1,
+                    optional=True,
+                    tooltip="Maximum number of layout items requested in the instruction. Leave at 0 for no upper limit.",
+                ),
+            ],
+            outputs=[
+                io.String.Output(
+                    "system_instruction",
+                    display_name="system_instruction",
+                    tooltip="Ready-to-use system instruction aligned with the selected JSON format rule. Connect to your vision-language model's system prompt input.",
+                ),
+                ResponseSchema.Output(
+                    "response_schema",
+                    display_name="response_schema",
+                    tooltip="JSON format rule matching the selected preset and options. Connect to Text Generate or Gemini's response format input.",
+                ),
+                ImageLayoutConfig.Output(
+                    "layout_config",
+                    display_name="layout_config",
+                    tooltip="Saved preset and coordinate settings for converting the JSON reply into prompts or bounding-box items. Connect to Image Layout JSON to Format.",
+                ),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        preset: str,
+        jailbreak: bool = False,
+        system_query: str = "",
+        user_query: str = "",
+        input_images: int = -1,
+        spatial_anchor_image: int = 1,
+        image_roles: str = "",
+        coord_format: str = "auto_from_preset",
+        include_palette: str = "preset_default",
+        include_text_field: str = "preset_default",
+        min_items: int = 0,
+        max_items: int = 0,
+    ) -> io.NodeOutput:
+        response_schema = build_moss_vlm_response_schema(
+            preset,
+            coord_format=coord_format,
+            include_palette=include_palette,
+            include_text_field=include_text_field,
+            input_images=input_images,
+            spatial_anchor_image=spatial_anchor_image,
+            image_roles=image_roles,
+            min_items=min_items,
+            max_items=max_items,
+        )
+        base_instruction = moss_system_instructions_vlm.get(preset, "")
+        system_instruction = project_moss_instruction_for_json_schema(
+            base_instruction,
+            response_schema,
+            system_query=system_query,
+            user_query=user_query,
+            input_images=input_images,
+            spatial_anchor_image=spatial_anchor_image,
+            image_roles=image_roles,
+            min_items=min_items,
+            max_items=max_items,
+            jailbreak=jailbreak,
+            jailbreak_prefix=moss_vlm_jailbreak_prefix,
+            jailbreak_suffix=moss_vlm_jailbreak_suffix,
+        )
+        layout_config = build_moss_layout_config(
+            preset,
+            coord_format=coord_format,
+            include_palette=include_palette,
+            include_text_field=include_text_field,
+            input_images=input_images,
+            spatial_anchor_image=spatial_anchor_image,
+            image_roles=image_roles,
+            min_items=min_items,
+            max_items=max_items,
+            jailbreak=jailbreak,
+        )
+        return io.NodeOutput(system_instruction, response_schema, layout_config)
+
+
+class UC_ImageLayoutJSONToFormat(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="UC_ImageLayoutJSONToFormat",
+            display_name="Image Layout JSON to Format",
+            category="advanced/text",
+            description="Checks and converts layout JSON from a vision-language model into a ready-to-use prompt, cleaned JSON, box items, and a validation report.",
+            inputs=[
+                io.String.Input(
+                    "vlm_json",
+                    multiline=True,
+                    dynamic_prompts=False,
+                    default="",
+                    tooltip="Raw JSON text returned by your vision-language model.",
+                ),
+                io.Combo.Input(
+                    "target_format",
+                    options=list(IMAGE_LAYOUT_TARGET_FORMATS),
+                    default="moss_image_layout_json",
+                    tooltip="Output text format: MOSS-Image layout JSON, readable MOSS-Image prose, normalized JSON, or a plain caption.",
+                ),
+                ImageLayoutConfig.Input(
+                    "layout_config",
+                    optional=True,
+                    tooltip="Optional settings from MOSS VLM Schema Presets so coordinate order and validation match the request.",
+                ),
+                io.Image.Input(
+                    "image",
+                    optional=True,
+                    tooltip="Optional image used to fill in width and height automatically when they are left at 0.",
+                ),
+                io.Int.Input(
+                    "width",
+                    default=0,
+                    min=0,
+                    max=16384,
+                    step=16,
+                    optional=True,
+                    tooltip="Target canvas width in pixels. Leave at 0 to match the connected image width.",
+                ),
+                io.Int.Input(
+                    "height",
+                    default=0,
+                    min=0,
+                    max=16384,
+                    step=16,
+                    optional=True,
+                    tooltip="Target canvas height in pixels. Leave at 0 to match the connected image height.",
+                ),
+                io.Combo.Input(
+                    "input_coord_space",
+                    options=list(IMAGE_LAYOUT_INPUT_COORD_SPACES),
+                    default="auto_from_config_or_json",
+                    optional=True,
+                    tooltip="Coordinate system used by the incoming boxes. Leave on auto_from_config_or_json to detect from layout_config or the JSON itself.",
+                ),
+                io.Combo.Input(
+                    "validation_policy",
+                    options=list(IMAGE_LAYOUT_VALIDATION_POLICIES),
+                    default="sanitize_and_warn",
+                    optional=True,
+                    tooltip="How to handle invalid or out-of-bounds layout fields: fix and report warnings, stop with an error, or ignore.",
+                ),
+            ],
+            outputs=[
+                io.String.Output(
+                    "formatted_prompt",
+                    display_name="formatted_prompt",
+                    tooltip="Final prompt text formatted for the chosen target_format.",
+                ),
+                io.String.Output(
+                    "canonical_json",
+                    display_name="canonical_json",
+                    tooltip="Cleaned and standardized layout JSON string for reuse or inspection.",
+                ),
+                io.Array.Output(
+                    "elements",
+                    display_name="elements",
+                    tooltip="Normalized bounding-box items compatible with FLUX.3 Layout Prompt, Ideogram JSON builders, and MOSS-Image tools.",
+                ),
+                io.String.Output(
+                    "validation_report",
+                    display_name="validation_report",
+                    tooltip="Summary of any warnings, fixes, or errors found while checking the incoming layout JSON.",
+                ),
+            ],
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        vlm_json: str = "",
+        target_format: str = "moss_image_layout_json",
+        layout_config=None,
+        image=None,
+        width: int = 0,
+        height: int = 0,
+        input_coord_space: str = "auto_from_config_or_json",
+        validation_policy: str = "sanitize_and_warn",
+    ) -> io.NodeOutput:
+        if image is not None:
+            if width == 0:
+                width = int(image.shape[2])
+            if height == 0:
+                height = int(image.shape[1])
+        formatted_prompt, canonical_json, elements, validation_report = compile_image_layout_json_to_format(
+            vlm_json,
+            target_format=target_format,
+            layout_config=layout_config,
+            width=width,
+            height=height,
+            input_coord_space=input_coord_space,
+            validation_policy=validation_policy,
+        )
+        return io.NodeOutput(formatted_prompt, canonical_json, elements, validation_report)

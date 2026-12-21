@@ -4,6 +4,7 @@ import re
 from typing import Any, Union
 
 from .helper_functions import resolve_contained_path
+from .image_layout_schema_helpers import LEGACY_MOSS_PRESET_KEYS, build_moss_vlm_response_schema
 
 H3_PROMPT_CHANNELS = ("visual", "speech", "sounds", "music")
 _H3_TIME = re.compile(r"(?:(\d+):)?(\d+)(?:\.(\d{1,3}))?")
@@ -1062,16 +1063,10 @@ _IDEOGRAM_4_COLOR_RESPONSE_SCHEMA: dict[str, Any] = {
 }
 
 VLM_PRESET_RESPONSE_SCHEMAS: dict[str, dict[str, Any]] = {
-    "moss_image_json_instruction": _MOSS_IMAGE_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_short": _MOSS_IMAGE_SHORT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_color": _MOSS_IMAGE_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_neutral": _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_action": _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_qwen": _MOSS_IMAGE_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_short_qwen": _MOSS_IMAGE_SHORT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_color_qwen": _MOSS_IMAGE_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_neutral_qwen": _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_action_qwen": _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA,
+    **{
+        key: build_moss_vlm_response_schema(key)
+        for key in LEGACY_MOSS_PRESET_KEYS
+    },
     "ideogram_4_json_instruction": _IDEOGRAM_4_RESPONSE_SCHEMA,
     "ideogram_4_json_instruction_short": _IDEOGRAM_4_SHORT_RESPONSE_SCHEMA,
     "ideogram_4_json_instruction_style": _IDEOGRAM_4_STYLE_RESPONSE_SCHEMA,
@@ -1080,6 +1075,8 @@ VLM_PRESET_RESPONSE_SCHEMAS: dict[str, dict[str, Any]] = {
 
 
 def get_vlm_preset_response_schema(preset: str) -> dict[str, Any] | None:
+    if preset in LEGACY_MOSS_PRESET_KEYS:
+        return build_moss_vlm_response_schema(preset)
     schema = VLM_PRESET_RESPONSE_SCHEMAS.get(preset)
     if schema is None:
         return None

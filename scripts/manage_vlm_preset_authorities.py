@@ -1,8 +1,7 @@
 import argparse
 import json
-from pathlib import Path
 import runpy
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = (
@@ -20,26 +19,38 @@ CONFIG = (
     (
         "vlm_experimental_presets.py",
         "vlm_experimental_presets_vars.py",
-        ("system_instructions_vlm_experimental",),
+        ("system_instructions_vlm_experimental", ),
         (),
     ),
     (
         "minimax_h3_vlm_presets.py",
         "minimax_h3_vlm_presets_vars.py",
-        ("minimax_h3_system_instructions_vlm",),
+        ("minimax_h3_system_instructions_vlm", ),
         ("minimax_h3_vlm_jailbreak_prefix", "minimax_h3_vlm_jailbreak_suffix"),
     ),
     (
         "minimax_h3_vlm_experimental_presets.py",
         "minimax_h3_vlm_experimental_presets_vars.py",
-        ("minimax_h3_system_instructions_vlm_experimental",),
+        ("minimax_h3_system_instructions_vlm_experimental", ),
         (),
     ),
     (
         "vlm_motion_presets.py",
         "vlm_motion_presets_vars.py",
-        ("motion_system_instructions_vlm",),
+        ("motion_system_instructions_vlm", ),
         (),
+    ),
+    (
+        "moss_vlm_presets.py",
+        "moss_vlm_presets_vars.py",
+        (
+            "moss_system_instructions_vlm",
+            "moss_system_query_additional_vlm",
+        ),
+        (
+            "moss_vlm_jailbreak_prefix",
+            "moss_vlm_jailbreak_suffix",
+        ),
     ),
 )
 
@@ -104,7 +115,7 @@ def render_authority(runtime: dict, dictionaries: tuple[str, ...], scalars: tupl
         lines.extend((f"{name} = {readable_literal(value)}", ""))
         scalar_variables[scalar_name] = name
 
-    lines.extend(("RUNTIME_DICTIONARIES = {",))
+    lines.extend(("RUNTIME_DICTIONARIES = {", ))
     for dictionary_name, pairs in dictionary_variables.items():
         lines.append(f'    "{dictionary_name}": {{')
         for key, name in pairs:
@@ -130,10 +141,8 @@ def render_runtime(authority: dict, dictionaries: tuple[str, ...], scalars: tupl
     for dictionary_name in dictionaries:
         lines.append(f"{dictionary_name} = {{")
         for key, value in expected_dictionaries[dictionary_name].items():
-            lines.append(
-                f"    {json.dumps(key, ensure_ascii=False)}: "
-                f"{json.dumps(value, ensure_ascii=False)},"
-            )
+            lines.append(f"    {json.dumps(key, ensure_ascii=False)}: "
+                         f"{json.dumps(value, ensure_ascii=False)},")
         lines.extend(("}", ""))
     return "\n".join(lines)
 
@@ -167,25 +176,19 @@ def crlf_bytes(source: str) -> bytes:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(
-        description="Synchronize readable *_vars.py files and runtime VLM presets."
-    )
+    parser = argparse.ArgumentParser(description="Synchronize readable *_vars.py files and runtime VLM presets.")
     parser.add_argument(
         "--bootstrap",
         action="store_true",
-        help=(
-            "Reverse the normal direction: restore the readable *_vars.py files "
-            "from the runtime presets."
-        ),
+        help=("Reverse the normal direction: restore the readable *_vars.py files "
+              "from the runtime presets."),
     )
     parser.add_argument(
         "--apply",
         action="store_true",
-        help=(
-            "Update runtime presets from the readable *_vars.py files. With "
-            "--bootstrap, restore the readable files instead. Without this option, "
-            "only show what would change."
-        ),
+        help=("Update runtime presets from the readable *_vars.py files. With "
+              "--bootstrap, restore the readable files instead. Without this option, "
+              "only show what would change."),
     )
     args = parser.parse_args(argv)
 
@@ -212,14 +215,12 @@ def main(argv: list[str] | None = None) -> None:
             validate_preserved(runtime, generated_runtime, dictionaries, scalars)
         validate_exact(generated_runtime, authority, dictionaries, scalars)
         writes.append((runtime_path, crlf_bytes(runtime_source)))
-        reports.append(
-            {
-                "runtime": runtime_name,
-                "authority": authority_name,
-                "dictionaries": sum(len(authority["RUNTIME_DICTIONARIES"][name]) for name in dictionaries),
-                "scalars": len(scalars),
-            }
-        )
+        reports.append({
+            "runtime": runtime_name,
+            "authority": authority_name,
+            "dictionaries": sum(len(authority["RUNTIME_DICTIONARIES"][name]) for name in dictionaries),
+            "scalars": len(scalars),
+        })
 
     changed = [str(path.relative_to(ROOT)) for path, data in writes if not path.exists() or path.read_bytes() != data]
     print(json.dumps({"status": "validated", "changed": changed, "files": reports}, indent=2))
