@@ -384,6 +384,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_MiniMaxH3LatentUpscaleLoader`
 - `UC_MiniMaxH3LatentUpscale`
 - `UC_UnifiedAttentionPatcher`
+- `UC_ClipAttentionPatcher`: Sets the attention backend (`auto`, `sdpa`, `FlashAttention`, `SageAttention`, or `ComfyKitchen`) for long prompt and visual reads in `UC_TextGenerate`, keeping short decode steps on ComfyUI's normal path.
 - `UC_Krea2NAG`
 - `UC_Krea2EditPatcher`
 - `UC_MOSSImageEditPatcher`

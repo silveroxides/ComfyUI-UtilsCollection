@@ -32,6 +32,7 @@ from ..helpers.patcher_helpers import (
     patch_moss_image_edit_model,
     patch_unified_attention_model,
 )
+from ..helpers.textgen_helpers import CLIP_ATTENTION_BACKENDS, DEFAULT_CLIP_ATTENTION_MIN_TOKENS, patch_clip_attention
 
 MiniMaxH3RadialAttentionConfigType = io.Custom("MINIMAX_H3_RADIAL_ATTENTION_CONFIG")
 MiniMaxH3SlaAttentionConfigType = io.Custom("MINIMAX_H3_SLA_ATTENTION_CONFIG")
@@ -228,6 +229,44 @@ class UC_UnifiedAttentionPatcher(io.ComfyNode):
     @classmethod
     def execute(cls, model, attention_mode) -> io.NodeOutput:
         return io.NodeOutput(patch_unified_attention_model(model, attention_mode))
+
+
+class UC_ClipAttentionPatcher(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="UC_ClipAttentionPatcher",
+            display_name="CLIP Attention Patcher",
+            category="advanced/model/patches",
+            description="Sets which fast attention backend a CLIP or vision-language model uses for large prompt, image, or video reads during UC_TextGenerate. Short token generation steps stay on ComfyUI's normal path for stability.",
+            search_aliases=["clip attention", "vlm attention", "text encoder attention", "textgen attention", "sage attention", "comfy kitchen", "flash attention", "sdpa"],
+            inputs=[
+                io.Clip.Input("clip", tooltip="CLIP or vision-language model to configure for UC_TextGenerate."),
+                io.Combo.Input(
+                    "attention_backend",
+                    options=list(CLIP_ATTENTION_BACKENDS),
+                    default="auto",
+                    tooltip="Attention backend for long prompt and image reads. auto leaves ComfyUI's default unchanged. sdpa uses PyTorch scaled dot-product attention. FlashAttention, SageAttention, and ComfyKitchen speed up long reads when their matching package is available and fall back automatically otherwise.",
+                ),
+                io.Int.Input(
+                    "min_tokens",
+                    default=DEFAULT_CLIP_ATTENTION_MIN_TOKENS,
+                    min=1,
+                    max=65536,
+                    step=64,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Minimum prompt or visual token count before switching to the selected backend. Default 128 keeps short decode steps on ComfyUI's normal path. Raise it to skip medium prompts; lower it only if you want earlier switching.",
+                ),
+            ],
+            outputs=[io.Clip.Output("clip", display_name="clip", tooltip="CLIP model carrying the selected attention backend setting for downstream UC_TextGenerate nodes.")],
+            is_experimental=True,
+        )
+
+    @classmethod
+    def execute(cls, clip, attention_backend="auto", min_tokens=DEFAULT_CLIP_ATTENTION_MIN_TOKENS) -> io.NodeOutput:
+        return io.NodeOutput(patch_clip_attention(clip, attention_backend=attention_backend, min_tokens=min_tokens))
 
 
 class UC_Ideogram4DebannerPatch(io.ComfyNode):

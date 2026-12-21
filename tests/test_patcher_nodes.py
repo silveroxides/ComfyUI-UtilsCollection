@@ -2787,3 +2787,82 @@ def test_minimax_h3_step_interval_lora_contract(tmp_path, monkeypatch, caplog):
         assert torch.allclose(stacked_v - base_v, 2.0 * (step0_v - base_v), atol=1e-5)
     finally:
         cloned_mp.unpatch_model()
+
+
+def test_uc_clip_attention_patcher_contract(monkeypatch):
+    import sys
+
+    from utils_collection_patcher_test.helpers import textgen_helpers
+
+    schema = patcher_nodes.UC_ClipAttentionPatcher.define_schema()
+    assert schema.node_id == "UC_ClipAttentionPatcher"
+    assert schema.inputs
+    assert schema.outputs
+    for item in schema.inputs:
+        assert getattr(item, "tooltip", None), f"Missing tooltip on input {item.id}"
+    for item in schema.outputs:
+        assert getattr(item, "tooltip", None), f"Missing tooltip on output {item.id}"
+    backend_input = next(i for i in schema.inputs if i.id == "attention_backend")
+    assert "xformers" not in [opt.lower() for opt in backend_input.options]
+    assert list(backend_input.options) == list(textgen_helpers.CLIP_ATTENTION_BACKENDS)
+
+    class _FakePatcher:
+
+        def __init__(self, model_options):
+            self.model_options = model_options
+
+    class _FakeClip:
+
+        def __init__(self, model_options=None):
+            self.patcher = _FakePatcher({} if model_options is None else model_options)
+
+        def clone(self):
+            return _FakeClip(dict(self.patcher.model_options))
+
+    source_clip = _FakeClip({"existing": 1})
+    patched_clip = patcher_nodes.UC_ClipAttentionPatcher.execute(source_clip, attention_backend="SageAttention", min_tokens=256).result[0]
+    assert patched_clip is not source_clip
+    assert source_clip.patcher.model_options == {"existing": 1}
+    assert textgen_helpers.read_clip_attention_config(source_clip) == ("auto", textgen_helpers.DEFAULT_CLIP_ATTENTION_MIN_TOKENS)
+    assert textgen_helpers.read_clip_attention_config(patched_clip) == ("SageAttention", 256)
+    assert patched_clip.patcher.model_options["existing"] == 1
+
+    reset_clip = textgen_helpers.patch_clip_attention(patched_clip, attention_backend="auto", min_tokens=128)
+    assert textgen_attention_key_absent(reset_clip, textgen_helpers.CLIP_ATTENTION_CONFIG_KEY)
+
+    # No-op for "auto" and restores module attribute on exception
+    calls = []
+
+    def _orig_attn(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
+        calls.append(("orig", q.shape, mask is not None, kwargs))
+        return q
+
+    def _orig_getter(device, mask=False, small_input=False):
+        return _orig_attn
+
+    fake_mod = types.SimpleNamespace(optimized_attention_for_device=_orig_getter)
+    monkeypatch.setitem(sys.modules, "comfy.text_encoders.llama", fake_mod)
+
+    with textgen_helpers.scoped_textgen_attention_backend("auto", 128):
+        assert fake_mod.optimized_attention_for_device is _orig_getter
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with textgen_helpers.scoped_textgen_attention_backend("SageAttention", 128):
+            assert fake_mod.optimized_attention_for_device is not _orig_getter
+            raise RuntimeError("boom")
+    assert fake_mod.optimized_attention_for_device is _orig_getter
+
+    # Fallback conditions: mask is not None, q_len < min_tokens, enable_gqa=True, scale provided
+    wrapped = textgen_helpers._wrap_textgen_attention_fn("SageAttention", 128, _orig_attn)
+    q_short = torch.zeros(1, 4, 32, 64, dtype=torch.bfloat16)
+    q_long = torch.zeros(1, 4, 128, 64, dtype=torch.bfloat16)
+    mask = torch.zeros(1, 1, 128, 128, dtype=torch.bfloat16)
+    wrapped(q_long, q_long, q_long, 4, mask=mask, skip_reshape=True)
+    wrapped(q_short, q_short, q_short, 4, skip_reshape=True)
+    wrapped(q_long, q_long, q_long, 4, skip_reshape=True, enable_gqa=True)
+    wrapped(q_long, q_long, q_long, 4, skip_reshape=True, scale=0.125)
+    assert len(calls) == 4
+
+
+def textgen_attention_key_absent(clip, key):
+    return key not in clip.patcher.model_options

@@ -195,6 +195,7 @@ class SamplingUtils(ComfyExtension):
             # UC_MiniMaxH3RadialAttentionConfig,
             UC_MiniMaxH3SlaAttentionConfig,
             UC_UnifiedAttentionPatcher,
+            UC_ClipAttentionPatcher,
             UC_Ideogram4DebannerPatch,
             UC_Krea2NAG,
             UC_Krea2EditPatcher,
