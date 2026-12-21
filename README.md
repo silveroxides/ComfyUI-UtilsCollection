@@ -403,6 +403,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_Newline`
 - `UC_LoadTextFilePath`
 - `UC_LoadTextDirectory`
+- `UC_MultilineTextToList`
 
 ### MiniMax H3 reference token pruning
 

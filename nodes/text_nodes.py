@@ -3,7 +3,7 @@ import os
 from comfy_api.latest import io
 
 from ..helpers.helper_functions import from_bold_fraktur_style, join_words_in_text, remove_joiners, repair_and_minify_json, to_bold_fraktur_style, unescape_string
-from ..helpers.text_helpers import TEXT_FILE_DELIMITER_OPTIONS, concatenate_aligned_text_inputs, fingerprint_text_directory, load_text_file_as_list, load_text_files_from_directory, normalize_text_file_path, validate_text_directory
+from ..helpers.text_helpers import TEXT_FILE_DELIMITER_OPTIONS, concatenate_aligned_text_inputs, fingerprint_text_directory, load_text_file_as_list, load_text_files_from_directory, normalize_text_file_path, split_text_content, validate_text_directory
 
 
 class UC_BoldFrakturTextStyle(io.ComfyNode):
@@ -202,3 +202,26 @@ class UC_LoadTextDirectory(io.ComfyNode):
     @classmethod
     def validate_inputs(cls, directory_path: str, start_index: int = 0, load_count: int = 1):
         return validate_text_directory(directory_path, start_index=start_index, load_count=load_count)
+
+
+class UC_MultilineTextToList(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="UC_MultilineTextToList",
+            display_name="Multiline Text to List",
+            category="advanced/text",
+            description="Splits multiline text into separate list entries at each line break so downstream nodes run once per line.",
+            inputs=[
+                io.String.Input("text", multiline=True, default="", tooltip="Multiline text to split on line breaks. Connect a Text (Multiline) node or type entries directly, one per line."),
+                io.Boolean.Input("trim_entries", default=True, tooltip="When on, removes extra spaces and tabs from the start and end of each line."),
+                io.Boolean.Input("skip_empty", default=True, tooltip="When on, leaves out blank lines so empty entries are not sent downstream."),
+            ],
+            outputs=[io.AnyType.Output(id="list", display_name="list", is_output_list=True, tooltip="List of text entries, one per line. Uses Any output so it can connect to text nodes or converter nodes.")],
+        )
+
+    @classmethod
+    def execute(cls, text: str, trim_entries: bool = True, skip_empty: bool = True) -> io.NodeOutput:
+        entries = split_text_content(content=text, delimiter="Newline [\n] or [\r\n]", trim_entries=trim_entries, skip_empty=skip_empty)
+        return io.NodeOutput(entries)
