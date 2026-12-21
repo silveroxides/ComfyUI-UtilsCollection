@@ -385,6 +385,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_MiniMaxH3LatentUpscale`
 - `UC_UnifiedAttentionPatcher`
 - `UC_ClipAttentionPatcher`: Sets the attention backend (`auto`, `sdpa`, `FlashAttention`, `SageAttention`, or `ComfyKitchen`) for long prompt and visual reads in `UC_TextGenerate`, keeping short decode steps on ComfyUI's normal path.
+- `UC_VlmTokenPruner`: Prunes flat or static image and video tokens before supported vision-language reads in `UC_TextGenerate` (standalone pure-PyTorch helper in `helpers/vlm_token_prune_helpers.py`).
 - `UC_Krea2NAG`
 - `UC_Krea2EditPatcher`
 - `UC_MOSSImageEditPatcher`

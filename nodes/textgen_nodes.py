@@ -25,6 +25,7 @@ from ..helpers.textgen_helpers import (
     schema_guided_generation_context,
     scoped_textgen_attention_backend,
 )
+from ..helpers.vlm_token_prune_helpers import read_vlm_token_prune_config
 
 VisualFusionConfig = io.Custom("VISUAL_FUSION_CONFIG")
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
@@ -672,6 +673,7 @@ class UC_TextGenerate(io.ComfyNode):
         state_output_wired = dynprompt is not None and any(value == [cls.hidden.unique_id, 3] for node_id in dynprompt.all_node_ids() for value in dynprompt.get_node(node_id)["inputs"].values())
         clip_attn_backend, clip_attn_min_tokens = read_clip_attention_config(clip)
         final_state = None
+        vlm_prune_config = read_vlm_token_prune_config(clip)
         attempt_state = None
         try:
             for attempt in range(attempts):
@@ -685,12 +687,18 @@ class UC_TextGenerate(io.ComfyNode):
                     try:
                         with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
                             if video_frames is not None:
-                                generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state)
+                                generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
                             elif fusion_active:
                                 if template_name == "qwen3vl":
                                     generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
                                 else:
                                     generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking, model_state=attempt_state)
+                            elif vlm_prune_config.get("mode", "off") != "off" and images_vl:
+                                if template_name in {"qwen3vl", "qwen35"}:
+                                    generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, None, None, generation_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                                else:
+                                    logging.info("[UC_VlmTokenPruner] Skipping pruning for template %r (no grid metadata).", template_name)
+                                    generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
                             else:
                                 generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
                         break

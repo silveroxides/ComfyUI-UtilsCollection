@@ -2866,3 +2866,105 @@ def test_uc_clip_attention_patcher_contract(monkeypatch):
 
 def textgen_attention_key_absent(clip, key):
     return key not in clip.patcher.model_options
+
+
+def test_uc_vlm_token_pruner_contract():
+    from utils_collection_patcher_test.helpers import vlm_token_prune_helpers as vtp
+
+    schema = patcher_nodes.UC_VlmTokenPruner.define_schema()
+    assert schema.node_id == "UC_VlmTokenPruner"
+    assert schema.inputs
+    assert schema.outputs
+    for item in schema.inputs:
+        assert getattr(item, "tooltip", None), f"Missing tooltip on input {item.id}"
+    for item in schema.outputs:
+        assert getattr(item, "tooltip", None), f"Missing tooltip on output {item.id}"
+    mode_input = next(i for i in schema.inputs if i.id == "mode")
+    assert mode_input.default == "adaptive"
+    assert list(mode_input.options) == list(vtp.VLM_TOKEN_PRUNE_MODES)
+
+    class _FakePatcher:
+
+        def __init__(self, model_options):
+            self.model_options = model_options
+
+    class _FakeClip:
+
+        def __init__(self, model_options=None):
+            self.patcher = _FakePatcher({} if model_options is None else model_options)
+
+        def clone(self):
+            return _FakeClip(dict(self.patcher.model_options))
+
+    source_clip = _FakeClip({"existing": 1})
+    patched = patcher_nodes.UC_VlmTokenPruner.execute(source_clip, mode="keep_ratio", keep_ratio=0.5, min_keep_tokens=4).result[0]
+    assert patched is not source_clip
+    assert source_clip.patcher.model_options == {"existing": 1}
+    assert vtp.read_vlm_token_prune_config(source_clip)["mode"] == "off"
+    assert vtp.read_vlm_token_prune_config(patched)["mode"] == "keep_ratio"
+    assert patched.patcher.model_options["existing"] == 1
+
+    cleared = vtp.patch_vlm_token_pruner(patched, mode="off")
+    assert vtp.VLM_TOKEN_PRUNE_CONFIG_KEY not in cleared.patcher.model_options
+
+    # Scoring: flat frame scores lower than detailed/moving frame; H=1/W=1 safe; floor and keep_ratio hold.
+    flat_img = torch.zeros((16, 16, 3), dtype=torch.float32)
+    detailed_img = torch.zeros((16, 16, 3), dtype=torch.float32)
+    detailed_img[:, ::2, :] = 1.0
+    flat_scores = vtp.score_image_patch_importance(flat_img, 4, 4)
+    detailed_scores = vtp.score_image_patch_importance(detailed_img, 4, 4)
+    assert detailed_scores.mean() > flat_scores.mean()
+    assert vtp.score_image_patch_importance(torch.zeros((1, 1, 3)), 1, 1).shape == (1, )
+
+    static_pair = torch.zeros((2, 16, 16, 3), dtype=torch.float32)
+    moving_pair = static_pair.clone()
+    moving_pair[1, 8:, 8:, :] = 1.0
+    static_vid_scores, static_motion = vtp.score_video_pair_importance(static_pair, 4, 4)
+    moving_vid_scores, moving_motion = vtp.score_video_pair_importance(moving_pair, 4, 4)
+    assert moving_motion.max() > static_motion.max()
+    assert moving_vid_scores.mean() > static_vid_scores.mean()
+
+    floor_mask = vtp.build_token_keep_mask(flat_scores, mode="threshold", keep_ratio=0.5, min_keep_tokens=4, detail_threshold=0.5)
+    assert int(floor_mask.sum().item()) == 4
+    ratio_mask = vtp.build_token_keep_mask(detailed_scores, mode="keep_ratio", keep_ratio=0.5, min_keep_tokens=2, detail_threshold=0.0)
+    assert int(ratio_mask.sum().item()) == 8
+
+    # Splice: preserves text tokens, trims embeds/position_ids/visual_pos_masks/deepstack consistently, keeps original M-RoPE coords.
+    seq_len, dim = 10, 4
+    embeds = torch.arange(seq_len * dim, dtype=torch.float32).reshape(1, seq_len, dim)
+    pos_ids = torch.arange(seq_len, dtype=torch.long).reshape(1, 1, seq_len).expand(3, 1, seq_len).clone()
+    pos_ids[1] += 100
+    pos_ids[2] += 200
+    vis_mask = torch.tensor([[False, False, True, True, True, True, False, True, True, False]], dtype=torch.bool)
+    ds0 = torch.arange(6 * dim, dtype=torch.float32).reshape(6, dim)
+    ds1 = ds0 + 1000.0
+    info = [
+        {
+            "type": "image",
+            "index": 2,
+            "size": 4,
+            "textgen_source_kind": "image"
+        },
+        {
+            "type": "image",
+            "index": 7,
+            "size": 2,
+            "textgen_source_kind": "video"
+        },
+    ]
+    keep_masks = [
+        torch.tensor([True, False, True, False], dtype=torch.bool),
+        torch.tensor([False, True], dtype=torch.bool),
+    ]
+    expected_seq = torch.tensor([True, True, True, False, True, False, True, False, True, True], dtype=torch.bool)
+    expected_vis = torch.tensor([True, False, True, False, False, True], dtype=torch.bool)
+
+    p_embeds, p_info, p_pos, p_vis, p_ds, stats = vtp.splice_pruned_visual_tokens(embeds, info, keep_masks, position_ids=pos_ids, visual_pos_masks=vis_mask, deepstack_embeds=[ds0, ds1])
+    assert torch.equal(p_embeds, embeds[:, expected_seq, :])
+    assert torch.equal(p_pos, pos_ids[..., expected_seq])
+    assert torch.equal(p_vis, vis_mask[:, expected_seq])
+    assert len(p_ds) == 2
+    assert torch.equal(p_ds[0], ds0[expected_vis])
+    assert torch.equal(p_ds[1], ds1[expected_vis])
+    assert [(e["index"], e["size"]) for e in p_info] == [(2, 2), (5, 1)]
+    assert stats == vtp.VlmTokenPruneStats(media_blocks=2, tokens_before=6, tokens_after=3, tokens_dropped=3, drop_percent=50.0, per_block=(("image", 4, 2), ("video", 2, 1)))
