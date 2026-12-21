@@ -259,6 +259,7 @@ class SamplingUtils(ComfyExtension):
             UC_Newline,
             UC_LoadTextFilePath,
             UC_LoadTextDirectory,
+            UC_MultilineTextToList,
             AdjustedResolutionParameters,
             ResolutionSelectorExtended,
             ImageScaleAndResolutionPicker,

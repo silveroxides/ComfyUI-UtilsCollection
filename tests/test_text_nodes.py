@@ -9,6 +9,7 @@ package.__path__ = [str(CUSTOM_NODE_ROOT)]
 sys.modules.setdefault(PACKAGE_NAME, package)
 
 from utils_collection_text_nodes_test.nodes import text_nodes
+from utils_collection_text_nodes_test.nodes.text_nodes import UC_MultilineTextToList
 
 
 def test_text_concatenate_autogrow_schema_uses_wildcard_links():
@@ -252,3 +253,19 @@ def test_load_text_directory_schema_and_execution(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="No .txt files found"):
         text_nodes.UC_LoadTextDirectory.execute(str(tmp_path), start_index=10, load_count=1)
+
+
+def test_multiline_text_to_list_schema_and_execute():
+    schema = UC_MultilineTextToList.define_schema()
+    assert schema.node_id == "UC_MultilineTextToList"
+    assert schema.display_name == "Multiline Text to List"
+    assert schema.category == "advanced/text"
+    assert all(inp.tooltip for inp in schema.inputs)
+    assert all(out.tooltip for out in schema.outputs)
+    assert schema.outputs[0].id == "list"
+    assert schema.outputs[0].is_output_list is True
+    assert schema.outputs[0].get_io_type() == "*"
+
+    sample = "  first  \r\n42\n\n3.14\r\n  last\t\n"
+    assert UC_MultilineTextToList.execute(sample).args == (["first", "42", "3.14", "last"], )
+    assert UC_MultilineTextToList.execute(sample, trim_entries=False, skip_empty=False).args == (["  first  ", "42", "", "3.14", "  last\t", ""], )
