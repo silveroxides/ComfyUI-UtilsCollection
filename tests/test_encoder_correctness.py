@@ -623,17 +623,17 @@ def test_advanced_minimax_h3_node_schema_separates_visual_roles():
     assert inputs["ref_image_size"].options == ["match", "max", "none"]
     assert inputs["ref_image_size"].default == "match"
     assert inputs["vlm_resolution"].default == 384
-    assert "independent" in inputs["vlm_resolution"].tooltip.lower()
+    assert "target size (256 to 4096)" in inputs["vlm_resolution"].tooltip.lower()
     assert inputs["vlm_video_resolution"].default == 384
-    assert "more visual tokens" in inputs["vlm_video_resolution"].tooltip
+    assert "more memory" in inputs["vlm_video_resolution"].tooltip
     fusion_tooltip = inputs["fusion_images"].tooltip
-    assert "socket N targets Picture N" in fusion_tooltip
-    assert "broadcasts to every reference Picture" in fusion_tooltip
-    assert "flattened fusion images pair by index" in fusion_tooltip
-    assert "Without frames or references" in fusion_tooltip
-    assert "native-reference mode ignores them" in fusion_tooltip
-    assert "Video blocks are never fusion targets" in fusion_tooltip
-    assert "cannot be combined with explicit first/last frame inputs" in (inputs["reference_images"].tooltip)
+    assert "socket N blends into Picture N" in fusion_tooltip
+    assert "a single fusion_image_1 applies to all of them" in fusion_tooltip
+    assert "otherwise they pair by order" in fusion_tooltip
+    assert "with no frames or references, all combine into Picture 1" in fusion_tooltip
+    assert "ignored in reference-image mode" in fusion_tooltip
+    assert "Video clips are never blended" in fusion_tooltip
+    assert "Do not connect together with first_frame or last_frame" in (inputs["reference_images"].tooltip)
     assert [output.display_name for output in schema.outputs] == [
         "positive",
         None,
@@ -652,7 +652,7 @@ def test_minimax_h3_fusion_selector_preserves_legacy_defaults(monkeypatch, legac
     if not temporal:
         assert [value.id for value in schema.inputs[-2:]] == ["reference_images", "fusion_images"]
     assert selector.default == ("token_fusion" if legacy else "conds_fusion")
-    assert schema.is_deprecated is legacy
+    assert schema.is_deprecated is (legacy or temporal)
     calls = []
 
     def execute(*args, **kwargs):
@@ -797,15 +797,15 @@ def test_ref_media_and_temporal_fusion_list_staged_execution():
     ).args
 
     assert [e[0] for e in events] == [
+        "clip",
+        "clip",
+        "clip",
         "vae",
         "vae",
         "vae",
         "audio_vae",
         "audio_vae",
         "audio_vae",
-        "clip",
-        "clip",
-        "clip",
     ]
     assert len(conds) == 3
     assert len(latents) == 3
@@ -847,9 +847,9 @@ def test_ref_media_and_temporal_fusion_list_staged_execution():
         enable_caching=["disabled"],
     ).args
     stage_order = [e[0] for e in events]
-    assert stage_order[:6] == ["vae", "vae", "vae", "audio_vae", "audio_vae", "audio_vae"]
-    assert all(stage == "clip" for stage in stage_order[6:])
-    assert len(stage_order[6:]) == 6  # 3 entries * 2 temporal lanes
+    assert all(stage == "clip" for stage in stage_order[:6])
+    assert len(stage_order[:6]) == 6  # 3 entries * 2 temporal lanes
+    assert stage_order[6:] == ["vae", "vae", "vae", "audio_vae", "audio_vae", "audio_vae"]
     assert len(tf_conds) == 3
     assert len(tf_latents) == 3
 
@@ -869,8 +869,8 @@ def test_ref_media_and_temporal_fusion_list_staged_execution():
         enable_caching=["disabled"],
     ).args
     i2v_stages = [e[0] for e in events]
-    assert i2v_stages[:2] == ["vae", "vae"]
-    assert i2v_stages[2:] == ["clip", "clip", "clip", "clip"]
+    assert i2v_stages[:4] == ["clip", "clip", "clip", "clip"]
+    assert i2v_stages[4:] == ["vae", "vae"]
     assert len(i2v_tf_conds) == 2
     assert len(i2v_tf_latents) == 2
 
@@ -1016,7 +1016,8 @@ def test_adv_minimax_h3_ref_media_temporal_fusion_schema():
     schema = UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion.define_schema()
     inputs = {value.id: value for value in schema.inputs}
     assert schema.node_id == "UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion"
-    assert schema.is_experimental is True
+    assert schema.is_deprecated is True
+    assert schema.is_experimental is False
     assert "reference_media" in inputs
     assert inputs["reference_media"].io_type == "MINIMAX_H3_REFERENCE_MEDIA"
     assert "text_blend_config" in inputs
@@ -2637,7 +2638,7 @@ def test_clip_continuation_encoder_keeps_autogrow_inputs_last():
     schema = encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.define_schema()
     ids = [value.id for value in schema.inputs]
     assert ids[ids.index("video") + 1] == "continuation_media"
-    assert ids[-2:] == ["reference_images", "fusion_images"]
+    assert ids[-3:] == ["reference_images", "fusion_images", "audio_merge_mode"]
 
 
 @pytest.mark.parametrize("connect_media_config", [False, True])
@@ -4243,8 +4244,9 @@ def test_temporal_node_schemas_keep_standard_sockets_except_picture_fusion():
     expected = [value.id for value in standard.inputs if value.id not in ("fusion_images", "fusion_method", "reference_images")] + ["text_blend_config", "fusion_method"] + [value.id for value in standard.inputs if value.id == "reference_images"]
     for node in (encoder_nodes.UC_AdvMiniMaxH3ImageToVideoTemporalFusion, encoder_nodes.UC_AdvMiniMaxH3ImageToVideoTemporalTokenFusion):
         schema = node.GET_SCHEMA()
-        assert schema.is_experimental
-        assert node.EXPERIMENTAL
+        assert schema.is_deprecated
+        assert not schema.is_experimental
+        assert not node.EXPERIMENTAL
         assert [value.id for value in schema.inputs] == expected
         assert [value.io_type for value in schema.outputs] == ["CONDITIONING", "LATENT"]
         assert "model" not in expected
