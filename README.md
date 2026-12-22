@@ -366,8 +366,8 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_ImagesToVideoTimeline`
 - `UC_VideoTimelineText`
 - `UC_LoraLoaderCLIPOnly`
-- `UC_LoraLoaderModelOnly`
-- `UC_LoraStackLoaderModelOnly`
+- `UC_LoraLoaderModelOnly`: Applies a LoRA to the diffusion model with optional layer/block filters and an optional advanced `bypass` toggle (`False` by default) that applies LoRA weights dynamically during generation without modifying base model weights (useful when keeping base weights untouched or offloaded). Automatically detects specialized MiniMax H3 reference-row and step-interval output-head LoRAs.
+- `UC_LoraStackLoaderModelOnly`: Applies multiple LoRAs to the diffusion model from a compact stack table, supports optional `"bypass": true` per stack entry to apply weights dynamically during generation without modifying base model weights, and automatically handles specialized MiniMax H3 reference-row and step-interval output-head LoRAs.
 - `UC_LoraStack`
 - `UC_LoadLaMaModel`
 - `UC_TextGenerate`

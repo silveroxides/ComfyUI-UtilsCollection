@@ -148,7 +148,12 @@ def test_uc_lora_loader_model_only_schema():
         "layer_filter",
         "block_filter",
         "whitelist",
+        "bypass",
     ]
+    bypass_input = next(inp for inp in schema.inputs if inp.id == "bypass")
+    assert bypass_input.optional is True
+    assert bypass_input.advanced is True
+    assert bypass_input.default is False
     output_names = [out.id for out in schema.outputs]
     assert output_names == ["model"]
 
@@ -618,3 +623,100 @@ def test_load_lora_model_link_validation_and_execution(monkeypatch):
     assert valid is True
     assert errors is None
     assert node_errors == {}
+
+
+def test_uc_lora_bypass_mode_routes_weight_adapters_and_chains(monkeypatch):
+    import comfy.lora
+    import comfy.lora_convert
+    import comfy.model_management
+    import comfy.model_patcher
+    import comfy.utils
+    import comfy.weight_adapter
+    import folder_paths
+    import torch
+
+    class _TinyDiffusion(torch.nn.Module):
+
+        def __init__(self):
+            super().__init__()
+            self.linear = torch.nn.Linear(4, 4, bias=False)
+            self.regular = torch.nn.Linear(4, 4, bias=False)
+
+    class _TinyModel(torch.nn.Module):
+
+        def __init__(self):
+            super().__init__()
+            self.diffusion_model = _TinyDiffusion()
+
+    adapter = comfy.weight_adapter.LoRAAdapter(
+        {"diffusion_model.linear.weight"},
+        (torch.ones((4, 2)), torch.ones((2, 4)), 2.0, None, None, None),
+    )
+    regular_patch = ("diff", (torch.zeros((4, 4)), ))
+
+    monkeypatch.setattr(comfy.model_management, "get_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(folder_paths, "get_full_path_or_raise", lambda _folder, name: f"/mock/{name}")
+    monkeypatch.setattr(comfy.utils, "load_torch_file", lambda p, safe_load=True, return_metadata=True: ({p: 1}, {"name": p}))
+    monkeypatch.setattr(comfy.lora, "model_lora_keys_unet", lambda _m, d: dict(d))
+    monkeypatch.setattr(comfy.lora_convert, "convert_lora", lambda lora: lora)
+
+    def _fake_load_lora(lora, _km):
+        if "/mock/lora_a.safetensors" in lora:
+            return {
+                "diffusion_model.linear.weight": adapter,
+                "diffusion_model.regular.weight": regular_patch,
+            }
+        return {"diffusion_model.linear.weight": adapter}
+
+    monkeypatch.setattr(comfy.lora, "load_lora", _fake_load_lora)
+
+    tiny = _TinyModel()
+    x = torch.ones((1, 4))
+    base_out = tiny.diffusion_model.linear(x).detach()
+    base_mp = comfy.model_patcher.ModelPatcher(tiny, load_device=torch.device("cpu"), offload_device=torch.device("cpu"))
+
+    first_mp = UC_LoraLoaderModelOnly.execute(base_mp, "lora_a.safetensors", strength_model=0.7, bypass=True).args[0]
+    assert base_mp.get_injections("bypass_lora") is None
+    assert len(first_mp.get_injections("bypass_lora")) == 1
+    assert first_mp.get_attachment("uc_bypass_lora_0") is not None
+    assert first_mp.get_attachment("uc_bypass_lora_1") is None
+    assert "diffusion_model.linear.weight" not in first_mp.patches
+    assert "diffusion_model.regular.weight" in first_mp.patches
+
+    first_mp.patch_model(load_weights=False)
+    first_out = first_mp.model.diffusion_model.linear(x).detach()
+    assert not torch.allclose(first_out, base_out)
+    first_mp.unpatch_model(unpatch_weights=False)
+    assert torch.allclose(first_mp.model.diffusion_model.linear(x).detach(), base_out)
+
+    second_mp = UC_LoraLoaderModelOnly.execute(first_mp, "lora_b.safetensors", strength_model=0.5, bypass=True).args[0]
+    assert len(second_mp.get_injections("bypass_lora")) == 1
+    assert second_mp.get_attachment("uc_bypass_lora_0") is not None
+    assert second_mp.get_attachment("uc_bypass_lora_1") is not None
+    assert not first_mp.clone_has_same_weights(second_mp)
+    assert "diffusion_model.linear.weight" not in second_mp.patches
+
+    second_mp.patch_model(load_weights=False)
+    patched_out = second_mp.model.diffusion_model.linear(x).detach()
+    assert not torch.allclose(patched_out, base_out)
+    assert not torch.allclose(patched_out, first_out)
+    second_mp.unpatch_model(unpatch_weights=False)
+    assert torch.allclose(second_mp.model.diffusion_model.linear(x).detach(), base_out)
+    second_mp.patch_model(load_weights=False)
+    assert torch.allclose(second_mp.model.diffusion_model.linear(x).detach(), patched_out)
+    second_mp.unpatch_model(unpatch_weights=False)
+
+    stack_state = json.dumps([{"lora_name": "lora_c.safetensors", "strength": 0.4, "enabled": True, "bypass": True}])
+    stack_mp = UC_LoraStackLoaderModelOnly.execute(first_mp, lora_stack_state=stack_state).args[0]
+    assert len(stack_mp.get_injections("bypass_lora")) == 1
+    assert stack_mp.get_attachment("uc_bypass_lora_0") is not None
+    assert stack_mp.get_attachment("uc_bypass_lora_1") is not None
+    assert not first_mp.clone_has_same_weights(stack_mp)
+    assert "diffusion_model.linear.weight" not in stack_mp.patches
+
+    stack_mp.patch_model(load_weights=False)
+    stack_out = stack_mp.model.diffusion_model.linear(x).detach()
+    assert not torch.allclose(stack_out, base_out)
+    assert not torch.allclose(stack_out, first_out)
+    stack_mp.unpatch_model(unpatch_weights=False)
+    assert torch.allclose(stack_mp.model.diffusion_model.linear(x).detach(), base_out)

@@ -5,8 +5,10 @@ from typing import Any, Sequence
 
 import comfy.lora
 import comfy.lora_convert
+import comfy.patcher_extension
 import comfy.sd
 import comfy.utils
+import comfy.weight_adapter
 import folder_paths
 import torch
 from comfy_api.latest import io
@@ -191,6 +193,82 @@ def _maybe_apply_minimax_h3_step_interval_lora(
     )
 
 
+def apply_lora_patches_to_model(
+    model: Any,
+    loaded_patches: dict[str, Any],
+    strength_model: float,
+    *,
+    bypass: bool = False,
+    lora_metadata: Any = None,
+) -> Any:
+    """Apply converted LoRA patches to a cloned ModelPatcher in standard or bypass mode."""
+    new_modelpatcher = model.clone()
+    if not bypass:
+        new_modelpatcher.add_patches(loaded_patches, strength_model)
+    else:
+        bypass_patches = {}
+        regular_patches = {}
+        for key, patch_data in loaded_patches.items():
+            if isinstance(patch_data, comfy.weight_adapter.WeightAdapterBase):
+                bypass_patches[key] = patch_data
+            else:
+                regular_patches[key] = patch_data
+
+        if regular_patches:
+            new_modelpatcher.add_patches(regular_patches, strength_model)
+
+        if bypass_patches:
+            manager = comfy.weight_adapter.BypassInjectionManager()
+            model_sd_keys = set(new_modelpatcher.model.state_dict().keys())
+            not_loaded: list[tuple[str, str]] = []
+            for key, adapter in bypass_patches.items():
+                if key in model_sd_keys:
+                    manager.add_adapter(key, adapter, strength=strength_model)
+                else:
+                    patch_type = type(adapter).__name__
+                    not_loaded.append((key, patch_type))
+                    logging.warning("NOT LOADED: %s (type=%s)", key, patch_type)
+
+            if not_loaded:
+                logging.warning("[BypassLoRA] NOT LOADED count: %d adapter key(s) not in model state_dict", len(not_loaded))
+
+            injections = manager.create_injections(new_modelpatcher.model)
+            if manager.get_hook_count() > 0:
+                existing_items: list[Any] = []
+                idx = 0
+                while True:
+                    layer = new_modelpatcher.get_attachment(f"uc_bypass_lora_{idx}")
+                    if layer is None:
+                        break
+                    existing_items.extend(layer)
+                    idx += 1
+                if idx == 0:
+                    prior_core = new_modelpatcher.get_injections("bypass_lora")
+                    if prior_core:
+                        prior_list = list(prior_core)
+                        new_modelpatcher.set_attachments("uc_bypass_lora_0", prior_list)
+                        existing_items.extend(prior_list)
+                        idx = 1
+                new_modelpatcher.set_attachments(f"uc_bypass_lora_{idx}", list(injections))
+                all_items = tuple(existing_items + list(injections))
+
+                def _inject_chain(mp, _items=all_items):
+                    for inj in _items:
+                        inj.inject(mp)
+
+                def _eject_chain(mp, _items=all_items):
+                    for inj in reversed(_items):
+                        inj.eject(mp)
+
+                chained = comfy.patcher_extension.PatcherInjection(inject=_inject_chain, eject=_eject_chain)
+                new_modelpatcher.set_injections("bypass_lora", [chained])
+
+    if lora_metadata:
+        new_modelpatcher.set_attachments("lora_metadata", lora_metadata)
+
+    return new_modelpatcher
+
+
 def load_filtered_lora_for_model(
     model,
     lora_name: str,
@@ -199,6 +277,7 @@ def load_filtered_lora_for_model(
     block_filter: str = "",
     whitelist: bool = True,
     cache: tuple | None = None,
+    bypass: bool = False,
 ):
     if strength_model == 0:
         return model, cache
@@ -206,6 +285,8 @@ def load_filtered_lora_for_model(
     lora_path = folder_paths.get_full_path_or_raise("loras", lora_name)
     ref_row_patched = _maybe_apply_minimax_h3_ref_row_lora(model, lora_path, strength_model, block_filter=block_filter, whitelist=whitelist)
     if ref_row_patched is not None:
+        if bypass:
+            logging.warning("[BypassLoRA] bypass=True is not supported for MiniMax H3 ref-row LoRA '%s'; applying standard patch.", lora_name)
         return ref_row_patched, cache
     lora = None
     lora_metadata = None
@@ -225,6 +306,8 @@ def load_filtered_lora_for_model(
         cached_data=cached_pair,
     )
     if si_patched is not None and si_loaded is not None:
+        if bypass:
+            logging.warning("[BypassLoRA] bypass=True is not supported for MiniMax H3 step-interval LoRA '%s'; applying standard patch.", lora_name)
         if lora is None:
             cache = (lora_path, si_loaded[0], si_loaded[1])
         return si_patched, cache
@@ -241,11 +324,7 @@ def load_filtered_lora_for_model(
     loaded = comfy.lora.load_lora(lora_converted, key_map)
 
     filtered_loaded = filter_lora_patches(loaded, layer_filter, block_filter, whitelist=whitelist)
-
-    new_modelpatcher = model.clone()
-    new_modelpatcher.add_patches(filtered_loaded, strength_model)
-    if lora_metadata:
-        new_modelpatcher.set_attachments("lora_metadata", lora_metadata)
+    new_modelpatcher = apply_lora_patches_to_model(model, filtered_loaded, strength_model, bypass=bypass, lora_metadata=lora_metadata)
 
     return new_modelpatcher, cache
 
@@ -450,7 +529,7 @@ LORA_STACK_CONFIG_TEMPLATE = json.dumps(
 
 
 def _coerce_lora_stack_row(raw: Any) -> dict[str, Any] | None:
-    """Normalize one raw stack entry to {lora_name, strength, enabled}, or None."""
+    """Normalize one raw stack entry to {lora_name, strength, strength_model, enabled} (plus optional bypass), or None."""
     if not isinstance(raw, dict):
         return None
     lora_name = raw.get("lora_name")
@@ -465,12 +544,18 @@ def _coerce_lora_stack_row(raw: Any) -> dict[str, Any] | None:
     enabled = raw.get("enabled", True)
     if isinstance(enabled, str):
         enabled = enabled.strip().lower() in ("true", "1", "yes")
-    return {
+    entry: dict[str, Any] = {
         "lora_name": str(lora_name).strip(),
         "strength": strength,
         "strength_model": strength,
         "enabled": bool(enabled),
     }
+    if "bypass" in raw:
+        bypass = raw.get("bypass", False)
+        if isinstance(bypass, str):
+            bypass = bypass.strip().lower() in ("true", "1", "yes")
+        entry["bypass"] = bool(bypass)
+    return entry
 
 
 def parse_lora_stack_config(lora_stack_state: Any = "[]", stack_config: Any = None) -> tuple[list[dict[str, Any]], str]:
@@ -519,10 +604,18 @@ def apply_lora_stack_to_model(
     if cache is None:
         cache = {}
 
+    has_active_bypass = any(bool(entry.get("bypass", False)) and entry.get("lora_name") and entry.get("enabled", True) and entry.get("strength_model", entry.get("strength", 1.0)) != 0 for entry in lora_entries)
+    bypass_key_map: dict[str, Any] | None = None
+    if has_active_bypass:
+        if model is None:
+            raise ValueError("apply_lora_stack_to_model requires a non-None model when bypass=True is enabled.")
+        bypass_key_map = comfy.lora.model_lora_keys_unet(model.model, {})
+
     for entry in lora_entries:
         lora_name = entry.get("lora_name")
         strength = entry.get("strength_model", entry.get("strength", 1.0))
         enabled = entry.get("enabled", True)
+        bypass = bool(entry.get("bypass", False))
 
         if not lora_name or not enabled or strength == 0:
             continue
@@ -531,6 +624,8 @@ def apply_lora_stack_to_model(
         lora_path = folder_paths.get_full_path_or_raise("loras", lora_name)
         ref_row_patched = _maybe_apply_minimax_h3_ref_row_lora(model, lora_path, strength)
         if ref_row_patched is not None:
+            if bypass:
+                logging.warning("[BypassLoRA] bypass=True is not supported for MiniMax H3 ref-row LoRA '%s'; applying standard patch.", lora_name)
             model = ref_row_patched
             continue
         cached_entry = cache.get(lora_path)
@@ -541,6 +636,8 @@ def apply_lora_stack_to_model(
             cached_data=cached_entry,
         )
         if si_patched is not None and si_loaded is not None:
+            if bypass:
+                logging.warning("[BypassLoRA] bypass=True is not supported for MiniMax H3 step-interval LoRA '%s'; applying standard patch.", lora_name)
             if cached_entry is None:
                 if len(cache) >= 32:
                     cache.clear()
@@ -555,7 +652,16 @@ def apply_lora_stack_to_model(
                 cache.clear()
             cache[lora_path] = (lora, metadata)
 
-        model, _ = comfy.sd.load_lora_for_models(model, None, lora, strength, 0, lora_metadata=metadata)
+        if bypass:
+            if model is None:
+                raise ValueError("apply_lora_stack_to_model requires a non-None model when bypass=True is enabled.")
+            if bypass_key_map is None:
+                bypass_key_map = comfy.lora.model_lora_keys_unet(model.model, {})
+            lora_converted = comfy.lora_convert.convert_lora(lora)
+            loaded = comfy.lora.load_lora(lora_converted, bypass_key_map)
+            model = apply_lora_patches_to_model(model, loaded, strength, bypass=True, lora_metadata=metadata)
+        else:
+            model, _ = comfy.sd.load_lora_for_models(model, None, lora, strength, 0, lora_metadata=metadata)
 
     return model, cache
 
