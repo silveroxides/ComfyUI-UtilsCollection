@@ -3790,40 +3790,62 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
                 io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for reading video frames. Higher keeps more detail but uses more memory."),
                 io.Combo.Input("enable_caching", options=list(H3_CACHE_MODES), default="all", tooltip="Saves encoded prompt and media on disk so reruns skip re-encoding until you change the prompt or inputs. Pick images, video, or all (includes audio)."),
                 MiniMaxH3MediaConfig.Input("media_config", optional=True, tooltip="Optional settings from H3 Video Configurator for reference video speed, memory use, skipping still areas, and frame blending."),
+                io.Audio.Input("target_audio", optional=True, tooltip="Optional target audio track to lock into the output audio stream while generating video."),
                 io.Autogrow.Input("reference_images", template=reference_template, optional=True, tooltip="Ordered reference images (Picture 1, Picture 2, ...) used by both the video model and text/vision encoder."),
             ],
             outputs=[
                 io.Conditioning.Output(display_name="positive", is_output_list=True, tooltip="Encoded prompt, image, video, and audio guidance ready to connect to your sampler."),
-                io.Latent.Output(is_output_list=True, tooltip="Blank video and audio canvas sized to your chosen width, height, and length (24 fps)."),
+                io.Latent.Output(is_output_list=True, tooltip="Video and audio canvas sized to your chosen width, height, and length (24 fps). Connecting target_audio populates the audio stream and attaches a noise_mask locking the supplied audio frames."),
             ],
         )
 
     @classmethod
-    def check_lazy_status(cls, reference_media=None, audio_vae=None, **kwargs):
+    def check_lazy_status(cls, reference_media=None, audio_vae=None, target_audio=None, **kwargs):
         ref_list = reference_media if isinstance(reference_media, (list, tuple)) else [reference_media]
+        ta_list = target_audio if isinstance(target_audio, (list, tuple)) else [target_audio]
         vae_list = audio_vae if isinstance(audio_vae, (list, tuple)) else [audio_vae]
-        has_audio = any(isinstance(r, dict) and bool(r.get("reference_audios") or r.get("reference_video_audios")) for r in ref_list)
+        has_audio = any(isinstance(r, dict) and bool(r.get("reference_audios") or r.get("reference_video_audios")) for r in ref_list) or any(t is not None for t in ta_list)
         has_vae = any(v is not None for v in vae_list)
         return ["audio_vae"] if has_audio and not has_vae else []
 
+    @staticmethod
+    def _collect_reference_images(reference_images, extra_kwargs=None):
+        ref_imgs = {}
+        direct_entries = []
+        prefixed_entries = []
+        if isinstance(reference_images, dict):
+            for k, v in reference_images.items():
+                if v is None:
+                    continue
+                clean_k = k.split(".")[-1]
+                (direct_entries if k == clean_k else prefixed_entries).append((k, clean_k, v))
+        if extra_kwargs:
+            for k, v in extra_kwargs.items():
+                if v is None:
+                    continue
+                clean_k = k.split(".")[-1]
+                if clean_k.startswith("reference_image_"):
+                    (direct_entries if k == clean_k else prefixed_entries).append((k, clean_k, v))
+        for _, clean_k, v in direct_entries:
+            ref_imgs[clean_k] = v
+        for k, clean_k, v in prefixed_entries:
+            ref_imgs[clean_k if ref_imgs.get(clean_k) is None else k] = v
+        if not ref_imgs and not isinstance(reference_images, dict):
+            return reference_images
+        return ref_imgs
+
     @classmethod
-    def execute(cls, clip, vae=None, prompt="", width=1344, height=768, length=124, first_frame=None, last_frame=None, reference_media=None, audio_vae=None, multiplier=1.0, ref_image_size="match", ref_image_pruning="off", ref_image_prune_threshold=1.5, vlm_resolution=384, vlm_video_resolution=384, enable_caching="all", media_config=None, reference_images=None, **kwargs) -> io.NodeOutput:
+    def execute(cls, clip, vae=None, prompt="", width=1344, height=768, length=124, first_frame=None, last_frame=None, reference_media=None, audio_vae=None, multiplier=1.0, ref_image_size="match", ref_image_pruning="off", ref_image_prune_threshold=1.5, vlm_resolution=384, vlm_video_resolution=384, enable_caching="all", media_config=None, target_audio=None, reference_images=None, **kwargs) -> io.NodeOutput:
         raw_args = dict(locals())
         raw_args.pop("cls", None)
         raw_kwargs = raw_args.pop("kwargs", {})
         raw_args.update(raw_kwargs)
         is_list = is_list_batch_call(raw_args)
-        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_image_pruning", "ref_image_prune_threshold", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images"}
+        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_image_pruning", "ref_image_prune_threshold", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "target_audio", "reference_images"}
 
         if not is_list:
             extra_kwargs = {k: v for k, v in raw_args.items() if k not in base_keys}
-            ref_imgs = dict(reference_images) if isinstance(reference_images, dict) else {}
-            for k, v in extra_kwargs.items():
-                clean_k = k.split(".")[-1]
-                if clean_k.startswith("reference_image_") and v is not None:
-                    ref_imgs[clean_k] = v
-            if not ref_imgs and not isinstance(reference_images, dict):
-                ref_imgs = reference_images
+            ref_imgs = cls._collect_reference_images(reference_images, extra_kwargs)
 
             conditioning, latent = execute_advanced_minimax_h3_reference_media_image_to_video(
                 clip=clip,
@@ -3844,6 +3866,7 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
                 vlm_video_resolution=vlm_video_resolution,
                 enable_caching=enable_caching,
                 media_config=media_config,
+                target_audio=target_audio,
                 reference_images=ref_imgs,
                 **extra_kwargs,
             )
@@ -3854,13 +3877,7 @@ class UC_AdvancedMiniMaxH3RefMediaImageToVideo(io.ComfyNode):
         for entry_id in range(batch_size):
             item = slice_item_inputs(raw_args, entry_id)
             extra_kwargs = {k: v for k, v in item.items() if k not in base_keys}
-            ref_imgs = dict(item.get("reference_images")) if isinstance(item.get("reference_images"), dict) else {}
-            for k, v in extra_kwargs.items():
-                if k.startswith("reference_image_") and v is not None:
-                    ref_imgs[k] = v
-            if not ref_imgs and not isinstance(item.get("reference_images"), dict):
-                ref_imgs = item.get("reference_images")
-            item["reference_images"] = ref_imgs
+            item["reference_images"] = cls._collect_reference_images(item.get("reference_images"), extra_kwargs)
             items.append(item)
 
         mod = sys.modules.get(cls.__module__)
@@ -3964,12 +3981,7 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
 
         if not is_list:
             norm_fusion_method = normalize_h3_fusion_method(fusion_method, default=cls.DEFAULT_FUSION_METHOD)
-            ref_imgs = dict(reference_images) if isinstance(reference_images, dict) else {}
-            for k, v in kwargs.items():
-                if k.startswith("reference_image_") and v is not None:
-                    ref_imgs[k] = v
-            if not ref_imgs and not isinstance(reference_images, dict):
-                ref_imgs = reference_images
+            ref_imgs = cls._collect_reference_images(reference_images, kwargs)
 
             conditioning, latent = execute_advanced_minimax_h3_reference_media_image_to_video(
                 clip=clip,
@@ -4000,19 +4012,13 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
             return io.NodeOutput(conditioning, latent)
 
         batch_size = get_list_batch_size(raw_args)
-        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_image_pruning", "ref_image_prune_threshold", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "reference_images", "visual_fusion_config", "text_blend_config", "fusion_method"}
+        base_keys = {"clip", "vae", "prompt", "width", "height", "length", "first_frame", "last_frame", "reference_media", "audio_vae", "multiplier", "ref_image_size", "ref_image_pruning", "ref_image_prune_threshold", "vlm_resolution", "vlm_video_resolution", "enable_caching", "media_config", "target_audio", "reference_images", "visual_fusion_config", "text_blend_config", "fusion_method"}
         items = []
         for entry_id in range(batch_size):
             item = slice_item_inputs(raw_args, entry_id)
             norm_fusion_method = normalize_h3_fusion_method(item.get("fusion_method"), default=cls.DEFAULT_FUSION_METHOD)
             extra_kwargs = {k: v for k, v in item.items() if k not in base_keys}
-            ref_imgs = dict(item.get("reference_images")) if isinstance(item.get("reference_images"), dict) else {}
-            for k, v in extra_kwargs.items():
-                if k.startswith("reference_image_") and v is not None:
-                    ref_imgs[k] = v
-            if not ref_imgs and not isinstance(item.get("reference_images"), dict):
-                ref_imgs = item.get("reference_images")
-            item["reference_images"] = ref_imgs
+            item["reference_images"] = cls._collect_reference_images(item.get("reference_images"), extra_kwargs)
             item["temporal_fusion"] = True
             item["temporal_token_fusion"] = norm_fusion_method == "token_fusion"
             items.append(item)

@@ -617,7 +617,7 @@ def normalize_visual_fusion_method(method, default="conds_fusion"):
     raise ValueError(f"Unsupported visual fusion method: {method}")
 
 
-_NON_SLICED_DICT_KEYS = frozenset({"media_config", "reference_media", "continuation_media", "audio", "visual_fusion_config", "text_blend_config", "context_config"})
+_NON_SLICED_DICT_KEYS = frozenset({"media_config", "reference_media", "continuation_media", "audio", "target_audio", "visual_fusion_config", "text_blend_config", "context_config"})
 
 
 def _get_reference_media_list_len(ref_media) -> int:
@@ -650,6 +650,7 @@ def is_list_batch_call(args_dict: dict) -> bool:
         "reference_media",
         "video",
         "audio",
+        "target_audio",
         "continuation_media",
         "first_frame",
         "last_frame",
