@@ -222,6 +222,7 @@ DESCRIPTIONS = {
     "UC_MiniMaxH3LatentUpscale": "Enlarges a MiniMax H3 video before decoding using a scale factor, target size, or megapixels, while keeping its attached audio unchanged.",
     "UC_MiniMaxH3SpatialTilePatcher": "Renders high-resolution MiniMax H3 videos in overlapping tiles so they fit in less graphics memory without visible tile seams or color shifts.",
     "UC_MiniMaxH3RefTokenPruner": "Makes MiniMax H3 skip still, unchanged, or plain areas of a reference video for faster generation and lower GPU memory. Connect to ref_token_pruning on H3 Video Configurator.",
+    "UC_MiniMaxH3KeyframeUntil": "Turns off MiniMax H3 keyframe guidance (first frame and last frame) once noise drops below the chosen level so later steps follow your prompt and reference media more freely. Place it after UC_MiniMaxH3RadialAttentionConfig and UC_MiniMaxH3DiffusionCache in the model chain.",
 }
 
 EXTRA_ALIASES = {
@@ -317,6 +318,7 @@ EXTRA_ALIASES = {
     "UC_MiniMaxH3SpatialTilePatcher": ["minimax spatial tiles", "h3 tiled diffusion", "spatial tile patcher", "mmh3 split upscale", "h3 hires patcher", "tiled video upscale"],
     "UC_MiniMaxH3RefTokenPruner": ["minimax ref prune", "h3 token pruning", "ref2va prune", "reference compression"],
     "UC_MiniMaxH3MediaConfig": ["h3 video configurator", "minimax h3 media configurator", "minimax video config", "h3 media config", "ref token pruning", "temporal fusion", "video temporal fusion"],
+    "UC_MiniMaxH3KeyframeUntil": ["minimax keyframe until", "h3 keyframe cutoff", "keyframe release", "keyframe schedule"],
     "UC_HighResolutionTilingGuide": ["tiling guide", "hires guide", "minimax upscale guide", "h3 spatial tile guide", "upscale wiring"],
     "UC_SAM3Detect": ["sam3 detect", "sam3 tiled", "sam3 segment", "sam3.1 detect", "open vocabulary segment"],
     "UC_SAM3SegmentPicker": ["sam3 picker", "segment picker", "interactive segment", "click mask", "sam3 canvas", "mask expand feather"],

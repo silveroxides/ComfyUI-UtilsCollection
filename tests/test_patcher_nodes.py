@@ -3057,3 +3057,168 @@ def test_uc_vlm_token_pruner_contract():
             "model_state": dummy_state
         }),
     ]
+
+
+def test_uc_minimax_h3_keyframe_until_contract():
+    import comfy.conds
+    from comfy.ldm.minimax import model as minimax_model
+
+    WrappersMP = patcher_helpers.comfy.patcher_extension.WrappersMP
+
+    schema = patcher_nodes.UC_MiniMaxH3KeyframeUntil.define_schema()
+    assert schema.node_id == "UC_MiniMaxH3KeyframeUntil"
+    assert [inp.id for inp in schema.inputs] == ["model", "until"]
+    assert next(inp for inp in schema.inputs if inp.id == "until").default == 0.9
+    assert all(getattr(inp, "tooltip", None) for inp in schema.inputs)
+    assert all(getattr(out, "tooltip", None) for out in schema.outputs)
+
+    class _StubMiniMaxDM(minimax_model.MiniMaxH3Model):
+
+        def __init__(self):
+            torch.nn.Module.__init__(self)
+            self.blocks = torch.nn.ModuleList([torch.nn.Identity()])
+
+        def _cond_video_rows(self, payload, device):
+            n_kf = 4 * len(payload.get("keyframes") or ())
+            return torch.arange(n_kf + 28, device=device, dtype=torch.float32).unsqueeze(1)
+
+    class _StubModel(torch.nn.Module):
+
+        def __init__(self, dm):
+            super().__init__()
+            self.diffusion_model = dm
+
+        def extra_conds(self, **kwargs):
+            return {"minimax_payload": comfy.conds.CONDRegular({"refs": list(kwargs.get("refs") or [])})}
+
+    def _make_patcher(dm):
+        model_wrap = _StubModel(dm)
+        model_wrap.train(False)
+        return comfy.model_patcher.ModelPatcher(model_wrap, load_device=torch.device("cpu"), offload_device=torch.device("cpu"), size=1)
+
+    def _dispatch_diffusion_wrappers(mp, final_exec, x_in, ts, ctx_in, opts, minimax_payload=None, **kw):
+        chain = final_exec
+        for group in reversed(list(mp.wrappers.get(WrappersMP.DIFFUSION_MODEL, {}).values())):
+            for wrapper in reversed(group):
+                prev = chain
+
+                def _step(_x, _ts, _ctx, _opts, _w=wrapper, _prev=prev, minimax_payload=None, **_kw):
+                    return _w(_prev, _x, _ts, _ctx, _opts, minimax_payload=minimax_payload, **_kw)
+
+                chain = _step
+        return chain(x_in, ts, ctx_in, opts, minimax_payload=minimax_payload, **kw)
+
+    base_mp = _make_patcher(_StubMiniMaxDM())
+    with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+        patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=1.5)
+
+    non_h3_mp = _make_patcher(torch.nn.Linear(2, 2))
+    with pytest.raises(ValueError, match="MiniMax H3"):
+        patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(non_h3_mp, until=0.9)
+
+    pruned_mp = patcher_nodes.UC_MiniMaxH3RefTokenPruner.execute(base_mp, enabled=True).args[0]
+    until_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(pruned_mp, until=0.9).args[0]
+    patched_cond_rows = until_mp.get_model_object("diffusion_model._cond_video_rows")
+
+    vid_keep = torch.zeros((7, 2, 2), dtype=torch.bool)
+    vid_keep[:, 0, :] = True  # 14 of 28 tokens kept
+    text_rows = torch.ones(6, dtype=torch.bool)
+    ref_vid = torch.full((1, 24, 7, 4, 4), 1.0)
+    ref_aud = torch.full((1, 32, 2, 14), 2.0)
+    kf_vid = torch.full((1, 24, 1, 4, 4), 3.0)
+    kf_aud = torch.full((1, 32, 2, 2), 4.0)
+    refs = [{
+        "kind": "video_audio",
+        "latent": ref_vid,
+        "audio_latent": ref_aud,
+        "latent_t": 7,
+        "latent_h": 4,
+        "latent_w": 4,
+        "ref_audio_t": 14,
+        "uc_ref_prune": {
+            "keep": vid_keep,
+            "text_rows": text_rows
+        },
+    }]
+    keyframes = [{"resolved_frame_index": 0, "latent": kf_vid, "audio_latent": kf_aud}]
+
+    seen = {}
+
+    def _final_exec(x_in, ts, ctx_in, opts, minimax_payload=None, **kw):
+        seen["payload"] = minimax_payload
+        seen["rows"] = patched_cond_rows(minimax_payload, x_in[0].device)
+        return x_in
+
+    x = [torch.zeros(1, 24, 7, 4, 4), torch.zeros(1, 32, 2, 14)]
+    ctx = torch.zeros(1, 6, 8)
+    payload = {
+        "keyframes": keyframes,
+        "refs": refs,
+        "cond_video_latents": [kf_vid, ref_vid],
+        "cond_audio_latents": [kf_aud, ref_aud],
+    }
+
+    # High-noise step (sigma = 0.95 >= 0.9): preserves keyframes and full cond latents
+    _dispatch_diffusion_wrappers(until_mp, _final_exec, x, torch.tensor([950.0]), ctx, {}, minimax_payload=payload)
+    assert seen["payload"]["keyframes"] == keyframes
+    assert len(seen["payload"]["cond_video_latents"]) == 2
+    assert len(seen["payload"]["cond_audio_latents"]) == 2
+    high_seq_len = seen["payload"]["layout"].seq_len
+
+    # Low-noise step (sigma = 0.5 < 0.9): drops keyframes, rebuilds latents from refs, keeps ref pruning intact
+    _dispatch_diffusion_wrappers(until_mp, _final_exec, x, torch.tensor([500.0]), ctx, {}, minimax_payload=payload)
+    assert seen["payload"]["keyframes"] is None
+    assert len(seen["payload"]["cond_video_latents"]) == len(refs)
+    assert len(seen["payload"]["cond_audio_latents"]) == len(refs)
+    assert seen["payload"]["cond_video_latents"] == [ref_vid]
+    assert seen["payload"]["cond_audio_latents"] == [ref_aud]
+    assert seen["payload"]["layout"] is not None
+    assert seen["payload"]["layout"].seq_len < high_seq_len
+    assert seen["rows"].shape[0] == int(vid_keep.sum().item())
+
+    # Boundary until=1.0 turns keyframes off immediately even at sigma=1.0 (timestep=1000.0)
+    immediate_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=1.0).args[0]
+    _dispatch_diffusion_wrappers(immediate_mp, lambda x_in, ts, ctx_in, opts, minimax_payload=None, **kw: seen.update({"imm_payload": minimax_payload}) or x_in, x, torch.tensor([1000.0]), ctx, {}, minimax_payload=payload)
+    assert seen["imm_payload"]["keyframes"] is None
+    assert len(seen["imm_payload"]["cond_video_latents"]) == len(refs)
+    assert len(seen["imm_payload"]["cond_audio_latents"]) == len(refs)
+
+    # Boundary until=0.0 keeps keyframes active even at sigma=0.01 (timestep=10.0)
+    always_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=0.0).args[0]
+    _dispatch_diffusion_wrappers(always_mp, lambda x_in, ts, ctx_in, opts, minimax_payload=None, **kw: seen.update({"always_payload": minimax_payload}) or x_in, x, torch.tensor([10.0]), ctx, {}, minimax_payload=payload)
+    assert seen["always_payload"]["keyframes"] == keyframes
+    assert len(seen["always_payload"]["cond_video_latents"]) == 2
+    assert len(seen["always_payload"]["cond_audio_latents"]) == 2
+
+    # Standalone UC_MiniMaxH3KeyframeUntil (without RefTokenPruner) with uc_ref_prune metadata on refs:
+    # must set layout=None at sigma < until and match unpruned _cond_video_rows cleanly.
+    standalone_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=0.9).args[0]
+    standalone_cond_rows = standalone_mp.get_model_object("diffusion_model._cond_video_rows")
+
+    def _standalone_exec(x_in, ts, ctx_in, opts, minimax_payload=None, **kw):
+        seen["standalone_payload"] = minimax_payload
+        seen["standalone_rows"] = standalone_cond_rows(minimax_payload, x_in[0].device)
+        return x_in
+
+    _dispatch_diffusion_wrappers(standalone_mp, _standalone_exec, x, torch.tensor([500.0]), ctx, {}, minimax_payload=payload)
+    assert seen["standalone_payload"]["keyframes"] is None
+    assert seen["standalone_payload"]["layout"] is None
+    assert seen["standalone_rows"].shape[0] == 28
+
+    # Reverse node order: UC_MiniMaxH3KeyframeUntil -> UC_MiniMaxH3RefTokenPruner
+    rev_until_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=0.9).args[0]
+    rev_mp = patcher_nodes.UC_MiniMaxH3RefTokenPruner.execute(rev_until_mp, enabled=True).args[0]
+    rev_cond_rows = rev_mp.get_model_object("diffusion_model._cond_video_rows")
+
+    def _rev_final(x_in, ts, ctx_in, opts, minimax_payload=None, **kw):
+        seen["rev_payload"] = minimax_payload
+        seen["rev_rows"] = rev_cond_rows(minimax_payload, x_in[0].device)
+        return x_in
+
+    _dispatch_diffusion_wrappers(rev_mp, _rev_final, x, torch.tensor([500.0]), ctx, {}, minimax_payload=payload)
+    assert seen["rev_payload"]["keyframes"] is None
+    assert len(seen["rev_payload"]["cond_video_latents"]) == len(refs)
+    assert len(seen["rev_payload"]["cond_audio_latents"]) == len(refs)
+    assert seen["rev_payload"]["layout"] is not None
+    assert seen["rev_payload"]["layout"].seq_len < high_seq_len
+    assert seen["rev_rows"].shape[0] == int(vid_keep.sum().item())

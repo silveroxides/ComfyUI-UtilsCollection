@@ -1335,22 +1335,8 @@ class MiniMaxH3DiffusionCache(MiniMaxH3Cache):
 
     def _normalize_sigma(self, timestep: float) -> float:
         if self.sigmas is not None:
-            s_max = self.sigma_max
-            s_min = self.sigma_min
-            high = max(s_max, s_min)
-            low = min(s_max, s_min)
-            if timestep > 1.5 and high <= 1.05:
-                current = timestep / 1000.0
-            elif timestep <= 1.5 and high > 50.0:
-                current = timestep * 1000.0
-            else:
-                current = timestep
-            span = max(1e-6, high - low)
-            norm = (current - low) / span
-            return float(max(0.0, min(1.0, norm)))
-        else:
-            current = timestep / 1000.0 if timestep > 1.5 else timestep
-            return float(max(0.0, min(1.0, current)))
+            return _normalize_sigma(timestep, sigma_min=self.sigma_min, sigma_max=self.sigma_max)
+        return _normalize_sigma(timestep)
 
     def __call__(self, args: dict[str, Any], extra_options: dict[str, Any]) -> dict[str, Any]:
         original_block = extra_options["original_block"]
@@ -6344,6 +6330,44 @@ def _log_h3_sampler_token_pruning(payload: dict[str, Any], text_rows: torch.Tens
     logging.info("[UC MiniMax H3 Prune] Sampler layout (target=%s, media=%s): %s", target_str, media_str, " | ".join(parts))
 
 
+def _extract_h3_layout_dims(x: Any, context: Any, prior_sig: tuple[Any, ...] | None = None) -> tuple[int, int, int, int, int] | None:
+    """Resolve (text_len, lat_t, lat_h, lat_w, audio_t) from runtime tensors or prior layout signature."""
+    text_len: int | None = None
+    if prior_sig is not None and len(prior_sig) >= 1:
+        text_len = int(prior_sig[0])
+    elif torch.is_tensor(context) and context.ndim >= 2:
+        text_len = int(context.shape[1])
+    if text_len is None:
+        return None
+    video_x = x[0] if isinstance(x, (list, tuple)) else x
+    audio_x = x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else None
+    if torch.is_tensor(video_x) and video_x.ndim >= 5:
+        lat_t = int(video_x.shape[2])
+        lat_h = (int(video_x.shape[3]) + 1) // 2 * 2
+        lat_w = (int(video_x.shape[4]) + 1) // 2 * 2
+        audio_t = int(audio_x.shape[-1]) if audio_x is not None and torch.is_tensor(audio_x) else 0
+        return (text_len, lat_t, lat_h, lat_w, audio_t)
+    if prior_sig is not None and len(prior_sig) >= 5:
+        return (text_len, int(prior_sig[1]), int(prior_sig[2]), int(prior_sig[3]), int(prior_sig[4]))
+    return None
+
+
+def _rebuild_pruned_h3_layout(payload: dict[str, Any], x: Any, context: Any, keyframes: Any, info: tuple[Any, tuple[Any, ...]] | None = None, prior_layout: Any = None) -> _PrunedPackedLayout | None:
+    """Rebuild and attach pruned MiniMax H3 layout/cond_keep on payload when dimensions and prune info are available."""
+    prune_info = info if info is not None else _extract_h3_ref_prune_info(payload)
+    prior_sig = getattr(prior_layout, "signature", None) if prior_layout is not None else None
+    dims = _extract_h3_layout_dims(x, context, prior_sig=prior_sig)
+    if prune_info is None or dims is None:
+        payload["layout"] = None
+        return None
+    text_len, lat_t, lat_h, lat_w, audio_t = dims
+    text_rows, keeps = prune_info
+    lay = build_pruned_minimax_h3_layout(text_len, lat_t, lat_h, lat_w, audio_t, keyframes, payload.get("refs"), text_rows, keeps)
+    payload["layout"] = lay
+    payload["_uc_ref_prune_cond_keep"] = lay.cond_keep
+    return lay
+
+
 class _MiniMaxH3RefPruneWrapper:
     """Reversible DIFFUSION_MODEL wrapper applying pruned layout and condition-row narrowing."""
 
@@ -6361,32 +6385,31 @@ class _MiniMaxH3RefPruneWrapper:
         if info is None:
             return executor(x, timestep, context, options, minimax_payload=minimax_payload, **kwargs)
 
-        video_x = x[0] if isinstance(x, (list, tuple)) else x
-        audio_x = x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else None
-        lat_t = int(video_x.shape[2])
-        lat_h = (int(video_x.shape[3]) + 1) // 2 * 2
-        lat_w = (int(video_x.shape[4]) + 1) // 2 * 2
-        audio_t = int(audio_x.shape[-1]) if audio_x is not None else 0
+        dims = _extract_h3_layout_dims(x, context)
+        if dims is None:
+            return executor(x, timestep, context, options, minimax_payload=minimax_payload, **kwargs)
+        text_len, lat_t, lat_h, lat_w, audio_t = dims
         text_rows, keeps = info
         kfs_sig = tuple((kf.get("resolved_frame_index"), None if kf.get("latent") is None else tuple(kf["latent"].shape), None if kf.get("audio_latent") is None else tuple(kf["audio_latent"].shape)) for kf in (payload.get("keyframes") or ()))
         refs_sig = tuple((r.get("kind"), r.get("latent_t"), r.get("latent_h"), r.get("latent_w"), r.get("ref_audio_t")) for r in (payload.get("refs") or ()))
         keeps_sig = tuple(None if k is None else (id(k), tuple(k.shape)) for k in keeps)
-        cache_key = (int(context.shape[1]), lat_t, lat_h, lat_w, audio_t, kfs_sig, refs_sig, None if text_rows is None else id(text_rows), keeps_sig)
+        cache_key = (text_len, lat_t, lat_h, lat_w, audio_t, kfs_sig, refs_sig, None if text_rows is None else id(text_rows), keeps_sig)
 
+        new_payload = dict(payload)
         cached = self._layout_cache.get(cache_key)
         if cached is not None and cached[1] is text_rows and len(cached[2]) == len(keeps) and all(a is b for a, b in zip(cached[2], keeps)):
             lay = cached[0]
+            new_payload["layout"] = lay
+            new_payload["_uc_ref_prune_cond_keep"] = lay.cond_keep
         else:
-            lay = build_pruned_minimax_h3_layout(int(context.shape[1]), lat_t, lat_h, lat_w, audio_t, payload.get("keyframes"), payload.get("refs"), text_rows, keeps)
-            if len(self._layout_cache) >= 8:
-                self._layout_cache.pop(next(iter(self._layout_cache)))
-            # Retain references to the small boolean keep masks while cached so Python cannot reuse their object ids.
-            self._layout_cache[cache_key] = (lay, text_rows, tuple(keeps))
-            _log_h3_sampler_token_pruning(payload, text_rows, keeps, lay)
+            lay = _rebuild_pruned_h3_layout(new_payload, x, context, payload.get("keyframes"), info=info)
+            if lay is not None:
+                if len(self._layout_cache) >= 8:
+                    self._layout_cache.pop(next(iter(self._layout_cache)))
+                # Retain references to the small boolean keep masks while cached so Python cannot reuse their object ids.
+                self._layout_cache[cache_key] = (lay, text_rows, tuple(keeps))
+                _log_h3_sampler_token_pruning(payload, text_rows, keeps, lay)
 
-        new_payload = dict(payload)
-        new_payload["layout"] = lay
-        new_payload["_uc_ref_prune_cond_keep"] = lay.cond_keep
         return executor(x, timestep, context, options, minimax_payload=new_payload, **kwargs)
 
 
@@ -6451,6 +6474,79 @@ def patch_minimax_h3_ref_token_pruner(model: Any, enabled: bool = True) -> Any:
     patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_REF_PRUNE_WRAPPER_KEY, wrapper)
     if hasattr(patched, "add_callback_with_key"):
         patched.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_CLEANUP, MINIMAX_H3_REF_PRUNE_WRAPPER_KEY, lambda _mp: wrapper.clear_cache())
+    return patched
+
+
+def _normalize_sigma(timestep: Any, sigma_min: float | None = None, sigma_max: float | None = None) -> float:
+    """Normalize a raw sigma or 0..1000-scaled timestep onto [0.0, 1.0]."""
+    if torch.is_tensor(timestep):
+        ts = float(timestep.flatten()[0].item()) if timestep.numel() > 0 else 0.0
+    else:
+        ts = float(timestep)
+    if sigma_min is not None and sigma_max is not None:
+        high = max(sigma_max, sigma_min)
+        low = min(sigma_max, sigma_min)
+        if ts > 1.5 and high <= 1.05:
+            current = ts / 1000.0
+        elif ts <= 1.5 and high > 50.0:
+            current = ts * 1000.0
+        else:
+            current = ts
+        span = max(1e-6, high - low)
+        norm = (current - low) / span
+        return float(max(0.0, min(1.0, norm)))
+    current = ts / 1000.0 if ts > 1.5 else ts
+    return float(max(0.0, min(1.0, current)))
+
+
+MINIMAX_H3_KEYFRAME_UNTIL_WRAPPER_KEY = "uc_h3_keyframe_until"
+
+
+class _MiniMaxH3KeyframeUntilWrapper:
+    """Reversible DIFFUSION_MODEL wrapper releasing MiniMax H3 keyframe conditioning below a sigma cutoff."""
+
+    def __init__(self, until: float) -> None:
+        self.until = float(until)
+
+    def __call__(self, executor, x, timestep, context, transformer_options, minimax_payload=None, **kwargs):
+        sigma = _normalize_sigma(timestep)
+        should_release = self.until >= 1.0 or (self.until > 0.0 and sigma < self.until)
+        if isinstance(minimax_payload, dict) and minimax_payload.get("keyframes") and should_release:
+            refs = minimax_payload.get("refs") or []
+            prior_layout = minimax_payload.get("layout")
+            had_pruned_layout = isinstance(prior_layout, _PrunedPackedLayout) or (minimax_payload.get("_uc_ref_prune_cond_keep") is not None)
+            new_payload = dict(minimax_payload)
+            new_payload["keyframes"] = None
+            new_payload["cond_video_latents"] = [r["latent"] for r in refs if "latent" in r]
+            new_payload["cond_audio_latents"] = [r["audio_latent"] for r in refs if r.get("audio_latent") is not None]
+            new_payload.pop("_uc_ref_prune_cond_keep", None)
+
+            if had_pruned_layout:
+                _rebuild_pruned_h3_layout(new_payload, x, context, None, prior_layout=prior_layout)
+            else:
+                new_payload["layout"] = None
+
+            return executor(x, timestep, context, transformer_options, minimax_payload=new_payload, **kwargs)
+
+        return executor(x, timestep, context, transformer_options, minimax_payload=minimax_payload, **kwargs)
+
+
+def patch_minimax_h3_keyframe_until(model: Any, until: float = 0.9) -> Any:
+    """Patch a MiniMax H3 model to drop keyframe conditioning once noise drops below `until`."""
+    if isinstance(until, bool):
+        raise ValueError(f"MiniMax H3 Keyframe Until 'until' must be a float between 0.0 and 1.0; received {until!r}.")
+    until_f = float(until)
+    if not math.isfinite(until_f) or until_f < 0.0 or until_f > 1.0:
+        raise ValueError(f"MiniMax H3 Keyframe Until 'until' must be between 0.0 and 1.0; received {until}.")
+
+    diffusion_model = model.get_model_object("diffusion_model") if hasattr(model, "get_model_object") else model.model.diffusion_model
+    if not isinstance(diffusion_model, minimax_model.MiniMaxH3Model):
+        raise ValueError(f"MiniMax H3 Keyframe Until requires a MiniMax H3 diffusion model; received {type(diffusion_model).__name__}.")
+
+    patched = model.clone()
+    if hasattr(patched, "remove_wrappers_with_key"):
+        patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_KEYFRAME_UNTIL_WRAPPER_KEY)
+    patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_KEYFRAME_UNTIL_WRAPPER_KEY, _MiniMaxH3KeyframeUntilWrapper(until_f))
     return patched
 
 

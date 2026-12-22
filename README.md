@@ -70,6 +70,8 @@ All MiniMax H3 image-to-video encoders preserve joint Qwen encoding regardless o
 
 `UC_MiniMaxH3MediaConfig` ("H3 Video Configurator") optionally fuses offset video frame samples within the normal video token budget across all MiniMax H3 encoders when `temporal_fusion_mode` is set to `conds_fusion` or `token_fusion` with `temporal_density` above 1 (`off` or density 1 keeps normal single-pass sampling). `consensus` uses optional `text_blend_config` from `UC_TextConsensusBlendConfig`; `spatial` uses optional `visual_fusion_config` from `UC_VisualFusionConfig`.
 
+`UC_MiniMaxH3KeyframeUntil` patches a MiniMax H3 model to turn off keyframe guidance (`first_frame` and `last_frame`) once noise drops below `until` (default `0.9`), so later denoising steps follow your prompt and reference media more freely. Lower `until` to hold keyframes longer; `0.0` keeps keyframes active through the end, and `1.0` turns keyframes off immediately (from step 0 / `sigma=1.0`). Place `UC_MiniMaxH3KeyframeUntil` after `UC_MiniMaxH3RadialAttentionConfig` and `UC_MiniMaxH3DiffusionCache` in the model chain.
+
 `UC_MiniMaxH3VLMGuide` inserts an independently encoded timestamp/image block before the prompt in compatible H3 conditioning. `UC_MiniMaxH3VLMFrameGuide` is its frame-indexed child node using zero-based indexing (0 is first frame, 1 is second frame, -1 is last frame) at 24 fps, accepting an optional AV latent to resolve negative frame indices when conditioning lacks frame-count metadata. Chained guides retain insertion order. This experiment does not re-encode the original prompt jointly with the guide.
 
 `UC_MiniMaxH3FirstFrameReferences`, `UC_AdvancedMiniMaxH3ImageToVideoCombined`, and `UC_AdvMiniMaxH3ImageToVideoCombinedTokenFusion` were removed. Workflows using these IDs report missing nodes; no aliases or migration are provided.
@@ -384,6 +386,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_MiniMaxH3ContextPatcher`
 - `UC_MiniMaxH3SpatialTilePatcher`
 - `UC_MiniMaxH3RefTokenPruner`
+- `UC_MiniMaxH3KeyframeUntil`: Turns off MiniMax H3 `first_frame` / `last_frame` keyframe guidance once noise drops below `until` (`0.0` holds through the end; `1.0` turns keyframes off immediately from step 0 / `sigma=1.0`). Place after `UC_MiniMaxH3RadialAttentionConfig` and `UC_MiniMaxH3DiffusionCache` in the model chain.
 - `UC_MiniMaxH3PDDAcc`
 - `UC_MiniMaxH3LatentUpscaleLoader`
 - `UC_MiniMaxH3LatentUpscale`
