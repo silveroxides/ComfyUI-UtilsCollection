@@ -1266,3 +1266,81 @@ def test_slice_pruned_minimax_token_tags_matches_pruned_sequence_length():
     cond = [[torch.zeros((1, int(text_rows.sum().item()), 4)), {"minimax_token_tags": torch.tensor([0, 1, 1, 0, 1], dtype=torch.long)}]]
     ref_media_helpers.slice_pruned_minimax_token_tags(cond, text_rows)
     assert cond[0][1]["minimax_token_tags"].tolist() == [0, 1, 1]
+
+
+def test_ref_media_target_audio_masks_and_autogrow_list_batch():
+    from utils_collection_minimax_h3_refs_test.nodes import encoder_nodes
+
+    class _RecordingVideoVae:
+
+        def encode(self, frames):
+            t_lat = 2 + max(0, (frames.shape[0] - 5) // 17) * 5
+            return torch.full((1, 24, t_lat, frames.shape[1] // 16, frames.shape[2] // 16), float(frames.mean()))
+
+    class _RecordingAudioVae:
+        audio_sample_rate = 32000
+        downscale_ratio = 800
+
+        def __init__(self):
+            self.recorded_sample_counts = []
+
+        def encode(self, samples):
+            self.recorded_sample_counts.append(int(samples.shape[1]))
+            return torch.full((1, 32, 2, max(1, samples.shape[1] // 800)), 0.25)
+
+    class _TextClip:
+        clip_name = "qwen3vl_32b"
+        clip = clip_name
+
+        def __init__(self):
+            self.cond_stage_model = self
+            self.tokenizer = self
+
+        def tokenize(self, text, images=None, minimax_ref_items=None, **_kwargs):
+            return {"qwen3vl_32b": [[(1, 1.0)]]}
+
+        def encode_from_tokens_scheduled(self, tokens):
+            return [[torch.zeros((1, 1, 8)), {"minimax_token_tags": torch.tensor([0])}]]
+
+    audio_vae = _RecordingAudioVae()
+    partial_audio = {"waveform": torch.full((1, 1, 16000), 0.25), "sample_rate": 32000}
+    _cond, partial_latent = encoder_nodes.UC_AdvancedMiniMaxH3RefMediaImageToVideo.execute(
+        clip=_TextClip(),
+        prompt="partial target audio",
+        width=64,
+        height=64,
+        length=22,
+        audio_vae=audio_vae,
+        target_audio=partial_audio,
+        enable_caching="disabled",
+    ).args
+    _video_lat, partial_audio_lat = partial_latent["samples"].unbind()
+    video_mask, partial_audio_mask = partial_latent["noise_mask"].unbind()
+    assert partial_audio_lat.shape[-1] > 20
+    assert torch.allclose(partial_audio_lat[..., :20], torch.full_like(partial_audio_lat[..., :20], 0.25))
+    assert torch.all(partial_audio_lat[..., 20:] == 0)
+    assert torch.all(video_mask == 1)
+    assert torch.all(partial_audio_mask[..., :20] == 0)
+    assert torch.all(partial_audio_mask[..., 20:] == 1)
+
+    long_audio = {"waveform": torch.full((1, 1, 64000), 0.25), "sample_rate": 32000}
+    ref_img = torch.full((1, 64, 64, 3), 0.6)
+    batch_conds, batch_lats = encoder_nodes.UC_AdvancedMiniMaxH3RefMediaImageToVideo.execute(
+        clip=[_TextClip()],
+        vae=[_RecordingVideoVae()],
+        prompt=["full audio batch"],
+        width=[64],
+        height=[64],
+        length=[22],
+        audio_vae=[audio_vae],
+        target_audio=[long_audio],
+        enable_caching=["disabled"],
+        **{
+            "reference_images.reference_image_1": [ref_img]
+        },
+    ).args
+    assert audio_vae.recorded_sample_counts[-1] < 64000
+    assert len(batch_conds[0][0][1]["minimax_refs"]) == 1
+    full_v_mask, full_a_mask = batch_lats[0]["noise_mask"].unbind()
+    assert torch.all(full_v_mask == 1)
+    assert torch.all(full_a_mask == 0)
