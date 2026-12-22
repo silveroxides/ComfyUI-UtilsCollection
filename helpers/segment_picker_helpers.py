@@ -266,23 +266,12 @@ def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, widt
     return union_mask, stack, bboxes
 
 
-def _segment_chebyshev_distance(gx: torch.Tensor, gy: torch.Tensor, ax: float, ay: float, bx: float, by: float) -> torch.Tensor:
-    """Exact minimum L-infinity distance from grid points to segment (ax, ay)-(bx, by)."""
-    dx, dy = bx - ax, by - ay
-    ax_g, ay_g = gx - ax, gy - ay
-    candidates = [torch.maximum(ax_g.abs(), ay_g.abs()), torch.maximum((gx - bx).abs(), (gy - by).abs())]
-    for denom, numer in ((dx + dy, ax_g + ay_g), (dx - dy, ax_g - ay_g)):
-        if abs(denom) > 1e-8:
-            u = (numer / denom).clamp(0.0, 1.0)
-            candidates.append(torch.maximum((ax_g - u * dx).abs(), (ay_g - u * dy).abs()))
-    out = candidates[0]
-    for cand in candidates[1:]:
-        out = torch.minimum(out, cand)
-    return out
-
-
 def rasterize_strokes(strokes: list[dict], height: int, width: int, base: torch.Tensor | None = None) -> torch.Tensor:
-    """Rasterize normalized brush/eraser strokes into a float32 [H, W] mask in [0, 1]."""
+    """Rasterize normalized brush/eraser strokes into a float32 [H, W] mask in [0, 1].
+
+    Uses OpenCV distanceTransform on each stroke's tight ROI so multi-point strokes run
+    in O(W_roi * H_roi) C++ time independent of segment count rather than O(N_seg * W * H).
+    """
     mask = torch.zeros((height, width), dtype=torch.float32) if base is None else base.detach().cpu().float().clamp(0.0, 1.0).clone()
     for stroke in strokes:
         pts = [(float(x) * width, float(y) * height) for x, y in stroke.get("pts") or ()]
@@ -300,24 +289,19 @@ def rasterize_strokes(strokes: list[dict], height: int, width: int, base: torch.
         y1 = min(height, int(math.ceil(max(ys) + radius)) + 2)
         if x1 <= x0 or y1 <= y0:
             continue
-        gy, gx = torch.meshgrid(torch.arange(y0, y1, dtype=torch.float32), torch.arange(x0, x1, dtype=torch.float32), indexing="ij")
         if len(pts) == 1:
+            gy, gx = torch.meshgrid(torch.arange(y0, y1, dtype=torch.float32), torch.arange(x0, x1, dtype=torch.float32), indexing="ij")
             px, py = pts[0]
             dist = torch.maximum((gx - px).abs(), (gy - py).abs()) if shape == "square" else torch.hypot(gx - px, gy - py)
         else:
-            dist = torch.full_like(gx, float("inf"))
-            for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
-                if shape == "square":
-                    seg_dist = _segment_chebyshev_distance(gx, gy, ax, ay, bx, by)
-                else:
-                    dx, dy = bx - ax, by - ay
-                    len_sq = dx * dx + dy * dy
-                    if len_sq <= 1e-8:
-                        seg_dist = torch.hypot(gx - ax, gy - ay)
-                    else:
-                        proj = ((gx - ax) * dx + (gy - ay) * dy).div(len_sq).clamp(0.0, 1.0)
-                        seg_dist = torch.hypot(gx - (ax + proj * dx), gy - (ay + proj * dy))
-                dist = torch.minimum(dist, seg_dist)
+            roi = np.full((y1 - y0, x1 - x0), 255, dtype=np.uint8)
+            poly = np.array([[round(px - x0), round(py - y0)] for px, py in pts], dtype=np.int32)
+            cv2.polylines(roi, [poly], isClosed=False, color=0, thickness=1, lineType=cv2.LINE_8)
+            if not (roi == 0).any():
+                continue
+            dist_type = cv2.DIST_C if shape == "square" else cv2.DIST_L2
+            mask_size = 3 if shape == "square" else cv2.DIST_MASK_PRECISE
+            dist = torch.from_numpy(cv2.distanceTransform(roi, dist_type, mask_size))
         t = dist / radius
         if hardness >= 1.0:
             falloff = (t <= 1.0).to(torch.float32)
