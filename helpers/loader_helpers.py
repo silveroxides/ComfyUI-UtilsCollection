@@ -622,12 +622,6 @@ def apply_lora_stack_to_model(
 
         logging.info("[UtilsCollection LoraStack] Applying '%s' @ %.2f", lora_name, strength)
         lora_path = folder_paths.get_full_path_or_raise("loras", lora_name)
-        ref_row_patched = _maybe_apply_minimax_h3_ref_row_lora(model, lora_path, strength)
-        if ref_row_patched is not None:
-            if bypass:
-                logging.warning("[BypassLoRA] bypass=True is not supported for MiniMax H3 ref-row LoRA '%s'; applying standard patch.", lora_name)
-            model = ref_row_patched
-            continue
         cached_entry = cache.get(lora_path)
         si_patched, si_loaded = _maybe_apply_minimax_h3_step_interval_lora(
             model,
