@@ -1,6 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { buildOutputClosure } from "./staged_queue.js";
+import { buildOutputClosure, updatePromptNodeInputs } from "./staged_queue.js";
 import {
   STAGED_INPUT_STYLE,
   bindHoldRepeat,
@@ -9,23 +9,31 @@ import {
   createStagedNumericControl,
 } from "./staged_editor_controls.js";
 import {
+  VISIBLE_LAYER_ROWS,
   editorWidgetHeight,
   flexContentWidth,
   growNodeSize,
   inlinePanelLayout,
   naturalEditorWidth,
   previewHeight,
+  visibleLayerListHeight,
   wrapConnectionRefresh,
 } from "./staged_editor_layout.js";
 import {
   CUTOUT_COLOR,
   PICKER_PALETTE,
+  PREVIEW_MAX_SIDE,
   allocateEntryId,
+  applyBrushStrokeToState,
+  boundPreviewDimensions,
+  collectObjectStrokesForReplay,
+  computeAlphaBoundsAndArea,
   findImageEraserEntry,
+  getLocalObjectsFromState,
   hitTestObjects,
+  normalizePickerStroke,
   objectDisplayColor,
   parsePickerState,
-  partitionPaintStrokes,
   resolveBrushTarget,
   serializePickerState,
 } from "./segment_picker_model.js";
@@ -33,25 +41,52 @@ import {
 import {
   DEFAULT_BRUSH_SETTINGS,
   PaintLayerCanvas,
-  interpolatedPoints,
   normalizeBrushSettings,
 } from "./paint_brush.js";
 
 const NODE_TYPES = new Set(["UC_SAM3SegmentPicker"]);
 const ACTIVE_INSTANCES = new WeakMap();
+const ACTIVE_CONTROLLERS = new Set();
+let latestOutputs = {};
 let activePickerQueueNodeId = null;
 let pickerQueueHookInstalled = false;
+let hookedApiQueuePrompt = null;
 
 function ensurePickerQueueHook() {
-  if (pickerQueueHookInstalled || typeof api?.queuePrompt !== "function") return;
+  if (typeof api?.queuePrompt !== "function") return;
+  if (pickerQueueHookInstalled && api.queuePrompt === hookedApiQueuePrompt) return;
   pickerQueueHookInstalled = true;
   const originalApiQueuePrompt = api.queuePrompt;
-  api.queuePrompt = async function(index, prompt, ...args) {
-    const filteredPrompt = activePickerQueueNodeId && prompt?.output
-      ? { ...prompt, output: buildOutputClosure(prompt.output, activePickerQueueNodeId) }
-      : prompt;
-    return originalApiQueuePrompt.call(this, index, filteredPrompt, ...args);
+  const wrapped = async function(index, prompt, ...args) {
+    const relevant = prompt?.output
+      ? [...ACTIVE_CONTROLLERS].filter((controller) => !controller.disposed && prompt.output[String(controller.node?.id)])
+      : [...ACTIVE_CONTROLLERS].filter((controller) => !controller.disposed);
+    await Promise.all(relevant.map((controller) => controller.flushPendingEdits()));
+    const updates = relevant
+      .filter((controller) => controller.stateWidget && !Array.isArray(prompt?.output?.[String(controller.node?.id)]?.inputs?.picker_state))
+      .map((controller) => ({
+        nodeId: controller.node.id,
+        inputs: { picker_state: controller.stateWidget.value },
+        serializedNode: controller.node.serialize?.(),
+      }));
+    const currentPrompt = updatePromptNodeInputs(prompt, updates);
+    const queuedPrompt = activePickerQueueNodeId && currentPrompt?.output
+      ? { ...currentPrompt, output: buildOutputClosure(currentPrompt.output, activePickerQueueNodeId) }
+      : currentPrompt;
+    return originalApiQueuePrompt.call(this, index, queuedPrompt, ...args);
   };
+  api.queuePrompt = wrapped;
+  hookedApiQueuePrompt = wrapped;
+}
+
+function descriptorUrl(descriptor) {
+  if (!descriptor?.filename) return null;
+  const query = new URLSearchParams({
+    filename: descriptor.filename,
+    subfolder: descriptor.subfolder || "",
+    type: descriptor.type || "temp",
+  });
+  return api.apiURL(`/view?${query}`);
 }
 const BRUSH_SETTINGS_KEY = "uc_sam3_picker_brush_settings";
 const DEFAULT_BRUSH_RADIUS = 0.025;
@@ -101,38 +136,54 @@ const element = (tag, style = {}, attrs = {}) => {
 
 const rgbaString = (rgb, alpha = 1) => `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha})`;
 
-async function loadMaskBuffers(maskUrl, color) {
-  const response = await fetch(api.apiURL(maskUrl), { cache: "no-store" });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const blob = await response.blob();
-  const bitmap = await createImageBitmap(blob);
-  const w = bitmap.width;
-  const h = bitmap.height;
+const rgbToHex = (rgb) => `#${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("")}`;
 
-  const rawCanvas = document.createElement("canvas");
-  rawCanvas.width = w;
-  rawCanvas.height = h;
-  const rawCtx = rawCanvas.getContext("2d");
-  rawCtx.drawImage(bitmap, 0, 0);
-  bitmap.close?.();
-
-  const srcData = rawCtx.getImageData(0, 0, w, h).data;
-  const hit = new Uint8Array(w * h);
-  const fillData = rawCtx.createImageData(w, h);
-  const edgeData = rawCtx.createImageData(w, h);
-  const [cr, cg, cb] = color;
-
+function extractAlphaFromPaintLayer(paintLayer) {
+  const w = paintLayer?.canvas?.width || 0;
+  const h = paintLayer?.canvas?.height || 0;
+  if (w <= 0 || h <= 0) return new Uint8Array(0);
+  const rgba = paintLayer.context.getImageData(0, 0, w, h).data;
+  const alpha = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i += 1) {
-    if (srcData[i * 4 + 3] > 127) {
-      hit[i] = 1;
-      const p = i * 4;
-      fillData.data[p] = cr;
-      fillData.data[p + 1] = cg;
-      fillData.data[p + 2] = cb;
-      fillData.data[p + 3] = 255;
-    }
+    alpha[i] = rgba[i * 4 + 3];
   }
+  return alpha;
+}
 
+function writeAlphaToPaintLayer(paintLayer, alpha, w, h, color) {
+  if (!paintLayer || w <= 0 || h <= 0) return;
+  paintLayer.resize(w, h);
+  const ctx = paintLayer.context;
+  const imgData = ctx.createImageData(w, h);
+  const [cr, cg, cb] = color;
+  const total = w * h;
+  for (let i = 0; i < total; i += 1) {
+    const a = alpha[i] || 0;
+    if (!a) continue;
+    const p = i * 4;
+    imgData.data[p] = cr;
+    imgData.data[p + 1] = cg;
+    imgData.data[p + 2] = cb;
+    imgData.data[p + 3] = a;
+  }
+  ctx.putImageData(imgData, 0, 0);
+  paintLayer.history?.clear?.();
+}
+
+function buildMaskDerivedFromAlpha(alpha, w, h, color, targetEdgeCanvas = null) {
+  const total = w * h;
+  const hit = new Uint8Array(total);
+  for (let i = 0; i < total; i += 1) {
+    if ((alpha[i] || 0) > 127) hit[i] = 1;
+  }
+  const edgeCanvas = targetEdgeCanvas || document.createElement("canvas");
+  if (edgeCanvas.width !== w || edgeCanvas.height !== h) {
+    edgeCanvas.width = w;
+    edgeCanvas.height = h;
+  }
+  const edgeCtx = edgeCanvas.getContext("2d");
+  const edgeData = edgeCtx.createImageData(w, h);
+  const [cr, cg, cb] = color;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
       const idx = y * w + x;
@@ -147,18 +198,106 @@ async function loadMaskBuffers(maskUrl, color) {
       edgeData.data[p + 3] = 255;
     }
   }
+  edgeCtx.putImageData(edgeData, 0, 0);
+  return { hit, edge: edgeCanvas };
+}
 
-  const fillCanvas = document.createElement("canvas");
-  fillCanvas.width = w;
-  fillCanvas.height = h;
-  fillCanvas.getContext("2d").putImageData(fillData, 0, 0);
+function createBlankMaskEntry(w, h, color, url = null, baseAlpha = null) {
+  const paintLayer = new PaintLayerCanvas();
+  paintLayer.resize(w, h);
+  const edge = document.createElement("canvas");
+  edge.width = w;
+  edge.height = h;
+  return {
+    url,
+    w,
+    h,
+    color,
+    paintLayer,
+    baseAlpha,
+    hit: new Uint8Array(w * h),
+    edge,
+  };
+}
 
-  const edgeCanvas = document.createElement("canvas");
-  edgeCanvas.width = w;
-  edgeCanvas.height = h;
-  edgeCanvas.getContext("2d").putImageData(edgeData, 0, 0);
+function replayStrokesOntoPaintLayer(paintLayer, strokes, color) {
+  if (!paintLayer || !Array.isArray(strokes) || !strokes.length) return;
+  const pw = paintLayer.canvas.width;
+  const ph = paintLayer.canvas.height;
+  if (pw <= 0 || ph <= 0) return;
+  const hex = rgbToHex(color);
+  for (const raw of strokes) {
+    const stroke = normalizePickerStroke(raw);
+    if (!stroke || !stroke.pts.length) continue;
+    const [x0, y0] = stroke.pts[0];
+    paintLayer.begin(
+      { x: x0 * pw, y: y0 * ph },
+      {
+        shape: stroke.shape ?? DEFAULT_BRUSH_SETTINGS.shape,
+        color: hex,
+        size: Math.max(1, stroke.r * pw),
+        opacity: stroke.opacity ?? DEFAULT_BRUSH_SETTINGS.opacity,
+        hardness: stroke.hardness ?? DEFAULT_BRUSH_SETTINGS.hardness,
+        erasing: Boolean(stroke.erase),
+      },
+      { x: 1, y: 1 },
+    );
+    if (stroke.pts.length > 1) {
+      paintLayer.move(stroke.pts.slice(1).map(([x, y]) => ({ x: x * pw, y: y * ph })));
+    }
+    paintLayer.end(false);
+  }
+  paintLayer.history?.clear?.();
+}
 
-  return { w, h, hit, canvas: fillCanvas, edge: edgeCanvas };
+function getUnbakedObjectEditStrokes(state, imageKey, targetId, bakedEdits = 0) {
+  const baked = Math.max(0, Number(bakedEdits || 0));
+  if (baked === 0) {
+    return collectObjectStrokesForReplay(state, imageKey, targetId).editStrokes;
+  }
+  const added = Array.isArray(state?.added) ? state.added : [];
+  const normalizedImageKey = String(imageKey || "");
+  const targetKey = String(targetId || "");
+  const matchingEntries = [];
+  for (const entry of added) {
+    if (!entry || String(entry.target || "") !== targetKey || !Array.isArray(entry.strokes) || !entry.strokes.length) continue;
+    if (entry.image && normalizedImageKey && String(entry.image) !== normalizedImageKey) continue;
+    matchingEntries.push(entry);
+  }
+  const unbaked = [];
+  for (const entry of matchingEntries.slice(baked)) {
+    for (const stroke of entry.strokes) {
+      const normalized = normalizePickerStroke(stroke);
+      if (normalized) unbaked.push(normalized);
+    }
+  }
+  return unbaked;
+}
+
+async function loadMaskBuffers(maskUrl, color) {
+  const response = await fetch(api.apiURL(maskUrl), { cache: "no-store" });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const blob = await response.blob();
+  const bitmap = await createImageBitmap(blob);
+  const { width: w, height: h } = boundPreviewDimensions(bitmap.width, bitmap.height, PREVIEW_MAX_SIDE);
+
+  const rawCanvas = document.createElement("canvas");
+  rawCanvas.width = w;
+  rawCanvas.height = h;
+  const rawCtx = rawCanvas.getContext("2d");
+  rawCtx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close?.();
+
+  const srcData = rawCtx.getImageData(0, 0, w, h).data;
+  const alpha = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i += 1) {
+    alpha[i] = srcData[i * 4 + 3];
+  }
+  const paintLayer = new PaintLayerCanvas();
+  writeAlphaToPaintLayer(paintLayer, alpha, w, h, color);
+  const { hit, edge } = buildMaskDerivedFromAlpha(alpha, w, h, color);
+
+  return { w, h, color, paintLayer, alpha, hit, edge };
 }
 
 export class SegmentPickerController {
@@ -171,11 +310,13 @@ export class SegmentPickerController {
     this.frameImageSrc = null;
     this.previewImage = null;
     this.previewSource = null;
+    this.previewDimensions = null;
+    this.previewGeneration = 0;
     this.loadedMasks = new Map();
     this.mode = "select";
     this.hoveredId = null;
     this.draftPoints = [];
-    this.draftStrokes = [];
+    this.activePaint = null;
     this.brushSettings = loadBrushSettings();
     this.brushPreview = new PaintLayerCanvas();
     this.history = { undo: [], redo: [] };
@@ -184,6 +325,7 @@ export class SegmentPickerController {
     this.shiftHeld = false;
     this.busyMessage = "";
     this.errorMessage = "";
+    this.pendingAsyncPromise = null;
 
     this.drawFrame = 0;
     this.layoutFrame = 0;
@@ -198,6 +340,8 @@ export class SegmentPickerController {
     this.disposed = false;
     this.mutationEpoch = 0;
 
+    ACTIVE_CONTROLLERS.add(this);
+    ensurePickerQueueHook();
     this.createDom();
     this.installWidget();
     this.wrapNodeLifecycle();
@@ -284,6 +428,8 @@ export class SegmentPickerController {
       padding: "2px",
       boxSizing: "border-box",
       minHeight: "0",
+      maxHeight: "100%",
+      overflowY: "auto",
       alignItems: "stretch",
       alignSelf: "flex-start",
     });
@@ -561,8 +707,9 @@ export class SegmentPickerController {
     this.canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     this.canvas.addEventListener("pointerdown", (event) => this.onPointerDown(event));
     this.canvas.addEventListener("pointermove", (event) => this.onPointerMove(event));
-    this.canvas.addEventListener("pointerup", () => this.onPointerEnd());
-    this.canvas.addEventListener("pointercancel", () => this.onPointerEnd());
+    this.canvas.addEventListener("pointerup", (event) => this.onPointerEnd(event, false));
+    this.canvas.addEventListener("pointercancel", (event) => this.onPointerEnd(event, true));
+    this.canvas.addEventListener("lostpointercapture", (event) => this.onPointerEnd(event, true));
     this.canvas.addEventListener("pointerleave", () => {
       this.pointerCursor = null;
       if (!this.painting) this.shiftHeld = false;
@@ -661,6 +808,7 @@ export class SegmentPickerController {
     };
     api.addEventListener("execution_success", this.onExecutionDone);
     api.addEventListener("execution_error", this.onExecutionDone);
+    api.addEventListener("execution_interrupted", this.onExecutionDone);
 
     const originalRemoved = this.node.onRemoved;
     this.node.onRemoved = (...args) => {
@@ -672,6 +820,13 @@ export class SegmentPickerController {
   dispose() {
     this.disposed = true;
     this.mutationEpoch += 1;
+    this.previewGeneration += 1;
+    if (this.activePaint) {
+      this.activePaint.paintLayer.end(true);
+      this.activePaint = null;
+    }
+    this.painting = false;
+    ACTIVE_CONTROLLERS.delete(this);
     for (const stop of this.stopRepeat || []) stop();
     this.stopRepeat = [];
     if (this.drawFrame) cancelAnimationFrame(this.drawFrame);
@@ -691,6 +846,7 @@ export class SegmentPickerController {
     window.removeEventListener("keyup", this.onWindowShiftKey);
     api.removeEventListener("execution_success", this.onExecutionDone);
     api.removeEventListener("execution_error", this.onExecutionDone);
+    api.removeEventListener("execution_interrupted", this.onExecutionDone);
   }
 
   stylePixels(target, names) {
@@ -716,9 +872,40 @@ export class SegmentPickerController {
     if (this.panelData?.width && this.panelData?.height) {
       return { width: this.panelData.width, height: this.panelData.height };
     }
+    if (this.previewDimensions?.width && this.previewDimensions?.height) {
+      return { width: this.previewDimensions.width, height: this.previewDimensions.height };
+    }
     const imgW = this.previewImage?.naturalWidth || this.previewImage?.width || 0;
     const imgH = this.previewImage?.naturalHeight || this.previewImage?.height || 0;
     return { width: Math.max(64, imgW || 1024), height: Math.max(64, imgH || 576) };
+  }
+
+  previewDims() {
+    const dims = this.dimensions();
+    return boundPreviewDimensions(dims.width, dims.height, PREVIEW_MAX_SIDE);
+  }
+
+  updateObjectListHeight() {
+    if (!this.objectList) return;
+    const chips = [...this.objectList.children];
+    const style = getComputedStyle(this.objectList);
+    const gap = Number.parseFloat(style.rowGap || style.gap) || 0;
+    const chrome = this.stylePixels(this.objectList, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
+    let rowHeights = [];
+    if (chips.length && chips.every((chip) => Number.isFinite(chip.offsetTop))) {
+      const byTop = new Map();
+      for (const chip of chips) {
+        const top = chip.offsetTop;
+        const h = Number.isFinite(chip.offsetHeight) && chip.offsetHeight > 0 ? chip.offsetHeight : 24;
+        byTop.set(top, Math.max(byTop.get(top) || 0, h));
+      }
+      rowHeights = [...byTop.values()].slice(0, VISIBLE_LAYER_ROWS);
+    } else if (chips.length) {
+      rowHeights = [Math.max(24, ...chips.map((chip) => Number(chip.offsetHeight) || 0))];
+    } else {
+      rowHeights = [24];
+    }
+    this.objectList.style.maxHeight = `${Math.max(28, visibleLayerListHeight(rowHeights, gap, chrome))}px`;
   }
 
   scheduleLayout() {
@@ -732,6 +919,7 @@ export class SegmentPickerController {
 
   updateLayout() {
     if (this.disposed || !this.root.isConnected) return;
+    this.updateObjectListHeight();
     const rootHorizontalChrome = this.stylePixels(this.root, ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"]);
     const widgetMargins = (this.editorWidget?.margin || 0) * 2;
     const computed = this.baseComputeSize?.() || this.node.computeSize?.() || this.node.size || [0, 0];
@@ -757,10 +945,11 @@ export class SegmentPickerController {
     const stageWidth = panelLayout.previewWidth;
     const dims = this.dimensions();
     const stageHeight = previewHeight(stageWidth, dims.width, dims.height);
-    this.stageRow.style.minHeight = "0";
+    this.stageRow.style.minHeight = `${stageHeight}px`;
     this.stage.style.minHeight = "0";
     this.stage.style.height = "auto";
     this.stage.style.aspectRatio = "auto";
+    this.sidePanel.style.height = `${stageHeight}px`;
     this.sidePanel.style.maxHeight = "100%";
     this.sidePanel.style.overflowY = "auto";
 
@@ -820,10 +1009,25 @@ export class SegmentPickerController {
     this.node.graph?.setDirtyCanvas?.(true);
   }
 
-  captureHistorySnapshot() {
+  captureHistorySnapshot(maskIds = [], preAlphas = null) {
+    const ids = [...new Set((maskIds || []).map(String))];
+    const maskAlphas = new Map();
+    const baseAlphas = new Map();
+    for (const id of ids) {
+      const entry = this.loadedMasks.get(id);
+      if (preAlphas?.has(id)) {
+        const pre = preAlphas.get(id);
+        maskAlphas.set(id, pre ? new Uint8Array(pre) : null);
+      } else {
+        maskAlphas.set(id, entry?.paintLayer ? extractAlphaFromPaintLayer(entry.paintLayer) : null);
+      }
+      baseAlphas.set(id, entry?.baseAlpha ? new Uint8Array(entry.baseAlpha) : null);
+    }
     return {
       state: parsePickerState(serializePickerState(this.state)),
       objects: Array.isArray(this.panelData?.objects) ? this.panelData.objects.map((obj) => ({ ...obj })) : null,
+      maskAlphas,
+      baseAlphas,
     };
   }
 
@@ -831,6 +1035,8 @@ export class SegmentPickerController {
     if (!snapshot) return;
     this.mutationEpoch += 1;
     this.busyMessage = "";
+    this.activePaint = null;
+    this.painting = false;
     this.state = snapshot.state ? parsePickerState(serializePickerState(snapshot.state)) : parsePickerState(serializePickerState(snapshot));
     if (this.panelData && Array.isArray(snapshot.objects)) {
       const nextObjects = snapshot.objects.map((obj) => ({ ...obj }));
@@ -839,36 +1045,80 @@ export class SegmentPickerController {
       for (const [id, cached] of [...this.loadedMasks.entries()]) {
         const prev = prevById.get(id);
         const next = nextById.get(id);
-        if (!next || cached?.url !== next.mask_url || prev?.mask_url !== next.mask_url || prev?.entry !== next.entry) {
+        if (!next || (!snapshot.maskAlphas?.has(id) && (cached?.url !== next.mask_url || prev?.mask_url !== next.mask_url || prev?.entry !== next.entry))) {
           this.loadedMasks.delete(id);
         }
       }
       this.panelData = { ...this.panelData, objects: nextObjects };
+      if (snapshot.maskAlphas instanceof Map) {
+        const { width: pw, height: ph } = this.previewDims();
+        for (const [id, alpha] of snapshot.maskAlphas.entries()) {
+          const nextObj = nextById.get(id);
+          if (!nextObj || alpha === null) {
+            this.loadedMasks.delete(id);
+            continue;
+          }
+          const color = objectDisplayColor(nextObjects, id);
+          let entry = this.loadedMasks.get(id);
+          if (!entry || entry.url !== (nextObj.mask_url ?? null)) {
+            entry = createBlankMaskEntry(pw, ph, color, nextObj.mask_url ?? null, null);
+            this.loadedMasks.set(id, entry);
+          } else {
+            entry.color = color;
+          }
+          writeAlphaToPaintLayer(entry.paintLayer, alpha, entry.w, entry.h, color);
+          const { hit, edge } = buildMaskDerivedFromAlpha(alpha, entry.w, entry.h, color, entry.edge);
+          entry.hit = hit;
+          entry.edge = edge;
+          if (snapshot.baseAlphas?.has(id)) {
+            const capturedBase = snapshot.baseAlphas.get(id);
+            entry.baseAlpha = capturedBase ? new Uint8Array(capturedBase) : null;
+          }
+          const imageKey = this.panelData?.image_key || "";
+          if (!nextObj.mask_url) {
+            const { allStrokes } = collectObjectStrokesForReplay(this.state, imageKey, id);
+            entry.strokeSignature = JSON.stringify(allStrokes);
+          } else {
+            const bakedEdits = Number(nextObj._bakedEdits || 0);
+            const unbaked = getUnbakedObjectEditStrokes(this.state, imageKey, id, bakedEdits);
+            entry.editSignature = `${bakedEdits}:${JSON.stringify(unbaked)}`;
+          }
+        }
+      }
     }
     this.saveState();
     this.syncControls();
+    this.scheduleLayout();
     this.requestDraw();
-    void this.ensureMaskAssets();
+    const needsAssets = this.objects().some((obj) => {
+      const cached = this.loadedMasks.get(obj.id);
+      return obj.mask_url ? cached?.url !== obj.mask_url : !cached;
+    });
+    if (needsAssets) void this.ensureMaskAssets();
   }
 
-  pushUndoSnapshot() {
-    this.history.undo.push(this.captureHistorySnapshot());
+  pushUndoSnapshot(maskIds = [], preAlphas = null) {
+    this.history.undo.push(this.captureHistorySnapshot(maskIds, preAlphas));
     if (this.history.undo.length > MAX_UNDO_STEPS) this.history.undo.shift();
     this.history.redo = [];
   }
 
   undoState() {
     if (!this.history.undo.length) return;
-    this.history.redo.push(this.captureHistorySnapshot());
+    const nextSnapshot = this.history.undo.pop();
+    const maskIds = nextSnapshot?.maskAlphas ? [...nextSnapshot.maskAlphas.keys()] : [];
+    this.history.redo.push(this.captureHistorySnapshot(maskIds));
     if (this.history.redo.length > MAX_UNDO_STEPS) this.history.redo.shift();
-    this.restoreHistorySnapshot(this.history.undo.pop());
+    this.restoreHistorySnapshot(nextSnapshot);
   }
 
   redoState() {
     if (!this.history.redo.length) return;
-    this.history.undo.push(this.captureHistorySnapshot());
+    const nextSnapshot = this.history.redo.pop();
+    const maskIds = nextSnapshot?.maskAlphas ? [...nextSnapshot.maskAlphas.keys()] : [];
+    this.history.undo.push(this.captureHistorySnapshot(maskIds));
     if (this.history.undo.length > MAX_UNDO_STEPS) this.history.undo.shift();
-    this.restoreHistorySnapshot(this.history.redo.pop());
+    this.restoreHistorySnapshot(nextSnapshot);
   }
 
   onKeyDown(event) {
@@ -903,8 +1153,8 @@ export class SegmentPickerController {
 
   setMode(nextMode) {
     if (nextMode !== this.mode) {
+      if (this.activePaint) this.onPointerEnd(null, true);
       this.draftPoints = [];
-      this.draftStrokes = [];
       this.painting = false;
     }
     this.mode = nextMode;
@@ -922,15 +1172,90 @@ export class SegmentPickerController {
     return link ? { link, node: this.node.graph?._nodes_by_id?.[link.origin_id] } : null;
   }
 
+  upstreamUpdated(nodeId) {
+    const origin = this.inputOrigin("image");
+    if (String(origin?.link?.origin_id) !== String(nodeId)) return;
+    this.refreshConnectedPreview(true);
+  }
+
+  _applyPreviewImage(img, generation) {
+    if (this.disposed || generation !== this.previewGeneration) return;
+    const natW = Number(img?.naturalWidth || img?.width || 0);
+    const natH = Number(img?.naturalHeight || img?.height || 0);
+    if (natW <= 0 || natH <= 0) {
+      this.previewImage = null;
+      this.previewDimensions = null;
+      this.syncControls();
+      this.scheduleLayout();
+      this.requestDraw();
+      return;
+    }
+    this.previewDimensions = { width: natW, height: natH };
+    if (Math.max(natW, natH) > PREVIEW_MAX_SIDE) {
+      const bounded = boundPreviewDimensions(natW, natH, PREVIEW_MAX_SIDE);
+      const offscreen = document.createElement("canvas");
+      offscreen.width = bounded.width;
+      offscreen.height = bounded.height;
+      const offCtx = offscreen.getContext("2d");
+      offCtx.drawImage(img, 0, 0, bounded.width, bounded.height);
+      this.previewImage = offscreen;
+    } else {
+      this.previewImage = img;
+    }
+    this.syncControls();
+    this.scheduleLayout();
+    this.requestDraw();
+  }
+
   refreshConnectedPreview(force = false) {
     const origin = this.inputOrigin("image");
-    const candidate = origin?.node && ![2, 4].includes(origin.node.mode) ? origin.node.imgs?.[0] : null;
-    const src = candidate?.complete && (candidate.naturalWidth || candidate.width) ? candidate.currentSrc || candidate.src : null;
-    if (!force && src === this.previewSource) return;
-    this.previewSource = src;
-    this.previewImage = candidate || null;
-    this.requestDraw();
+    let source = null;
+    let candidate = null;
+    if (origin?.node && ![2, 4].includes(origin.node.mode)) {
+      const img = origin.node.imgs?.[0];
+      if (img?.complete && (img.naturalWidth || img.width)) {
+        const nw = img.naturalWidth || img.width;
+        const nh = img.naturalHeight || img.height;
+        source = `element:${origin.link.origin_id}:${img.currentSrc || img.src || `${nw}x${nh}`}`;
+        candidate = img;
+      } else if (img && (img.currentSrc || img.src)) {
+        source = img.currentSrc || img.src;
+      } else {
+        const descriptor = latestOutputs[String(origin.link.origin_id)]?.images?.[0];
+        const url = descriptorUrl(descriptor);
+        if (url) source = url;
+      }
+    }
+    if (!force && source === this.previewSource) return;
+    this.previewSource = source;
+    const generation = ++this.previewGeneration;
+
+    if (candidate) {
+      this._applyPreviewImage(candidate, generation);
+      return;
+    }
+    if (source) {
+      const img = new Image();
+      img.onload = () => {
+        if (this.disposed || generation !== this.previewGeneration) return;
+        this._applyPreviewImage(img, generation);
+      };
+      img.onerror = () => {
+        if (this.disposed || generation !== this.previewGeneration) return;
+        this.previewImage = null;
+        this.previewDimensions = null;
+        this.syncControls();
+        this.scheduleLayout();
+        this.requestDraw();
+      };
+      img.src = source;
+      return;
+    }
+    this.previewImage = null;
+    this.previewDimensions = null;
+    this.syncControls();
     this.scheduleLayout();
+    this.requestDraw();
   }
 
   fitRect(canvasW, canvasH) {
@@ -992,19 +1317,56 @@ export class SegmentPickerController {
     }
 
     if (this.panelData) {
+      const activeTargetId = this.activePaint?.targetId ?? null;
       const drawOrder = [...this.objects()].sort((a, b) => (b.area ?? 0) - (a.area ?? 0));
       for (const obj of drawOrder) {
         const mask = this.loadedMasks.get(obj.id);
         if (!mask) continue;
         const sel = this.isSelected(obj.id);
         const hov = this.hoveredId === obj.id;
-        if (sel || hov) {
-          ctx.globalAlpha = sel ? (hov ? 0.6 : 0.45) : 0.3;
-          ctx.drawImage(mask.canvas, fit.x, fit.y, fit.w, fit.h);
+        const isActiveTarget = obj.id === activeTargetId;
+        if (sel || hov || isActiveTarget) {
+          ctx.globalAlpha = (sel || isActiveTarget) ? (hov ? 0.6 : 0.45) : 0.3;
+          if (mask.paintLayer?.stroke != null) {
+            if (this.brushPreview.canvas.width !== mask.w || this.brushPreview.canvas.height !== mask.h) {
+              this.brushPreview.resize(mask.w, mask.h);
+            }
+            const scratchCtx = this.brushPreview.context;
+            scratchCtx.setTransform(1, 0, 0, 1, 0, 0);
+            scratchCtx.clearRect(0, 0, mask.w, mask.h);
+            mask.paintLayer.draw(scratchCtx, 0, 0, mask.w, mask.h);
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(fit.x, fit.y, fit.w, fit.h);
+            ctx.clip();
+            ctx.drawImage(this.brushPreview.canvas, fit.x, fit.y, fit.w, fit.h);
+            ctx.restore();
+          } else if (mask.paintLayer?.canvas) {
+            ctx.drawImage(mask.paintLayer.canvas, fit.x, fit.y, fit.w, fit.h);
+          } else if (mask.canvas) {
+            ctx.drawImage(mask.canvas, fit.x, fit.y, fit.w, fit.h);
+          }
         }
-        if (this.mode !== "select" && !sel && !hov) continue;
-        ctx.globalAlpha = sel || hov ? 1 : 0.72;
-        ctx.drawImage(mask.edge, fit.x, fit.y, fit.w, fit.h);
+        if (this.mode !== "select" && !sel && !hov && !isActiveTarget) continue;
+        ctx.globalAlpha = sel || hov || isActiveTarget ? 1 : 0.72;
+        if (mask.edge) ctx.drawImage(mask.edge, fit.x, fit.y, fit.w, fit.h);
+      }
+      if (this.activePaint?.isNew) {
+        const { paintLayer, pw, ph } = this.activePaint;
+        if (this.brushPreview.canvas.width !== pw || this.brushPreview.canvas.height !== ph) {
+          this.brushPreview.resize(pw, ph);
+        }
+        const scratchCtx = this.brushPreview.context;
+        scratchCtx.setTransform(1, 0, 0, 1, 0, 0);
+        scratchCtx.clearRect(0, 0, pw, ph);
+        paintLayer.draw(scratchCtx, 0, 0, pw, ph);
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.beginPath();
+        ctx.rect(fit.x, fit.y, fit.w, fit.h);
+        ctx.clip();
+        ctx.drawImage(this.brushPreview.canvas, fit.x, fit.y, fit.w, fit.h);
+        ctx.restore();
       }
       ctx.globalAlpha = 1;
     }
@@ -1022,64 +1384,19 @@ export class SegmentPickerController {
       ctx.stroke();
     }
 
-    if (this.isBrushMode()) {
-      if (this.draftStrokes.length) {
-        if (this.brushPreview.strokeCanvas.width !== this.canvas.width || this.brushPreview.strokeCanvas.height !== this.canvas.height) {
-          this.brushPreview.resize(this.canvas.width, this.canvas.height);
-        }
-        const strokeCtx = this.brushPreview.strokeContext;
-        for (const stroke of this.draftStrokes) {
-          if (!stroke.pts?.length) continue;
-          const erasing = this.isCutMode() !== Boolean(stroke.erase);
-          const rPx = Math.max(1, stroke.r * fit.w);
-          const texRadius = Math.min(250, Math.max(1, Math.round(rPx)));
-          const texture = this.brushPreview.texture({
-            shape: stroke.shape ?? DEFAULT_BRUSH_SETTINGS.shape,
-            color: erasing ? "#141414" : "#ff00ff",
-            size: texRadius,
-            opacity: 1,
-            hardness: stroke.hardness ?? DEFAULT_BRUSH_SETTINGS.hardness,
-          });
-          const drawSide = texture.width * (rPx / texRadius);
-          const spacing = Math.max(1, rPx * 0.2);
-          const toCanvasPt = ([nx, ny]) => ({ x: fit.x + nx * fit.w, y: fit.y + ny * fit.h });
-          const stampAt = (pt) => strokeCtx.drawImage(texture, pt.x - drawSide / 2, pt.y - drawSide / 2, drawSide, drawSide);
-
-          strokeCtx.setTransform(1, 0, 0, 1, 0, 0);
-          strokeCtx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-          strokeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          let prev = toCanvasPt(stroke.pts[0]);
-          stampAt(prev);
-          for (let i = 1; i < stroke.pts.length; i++) {
-            const next = toCanvasPt(stroke.pts[i]);
-            for (const pt of interpolatedPoints(prev, next, spacing)) {
-              stampAt(pt);
-            }
-            prev = next;
-          }
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(fit.x, fit.y, fit.w, fit.h);
-          ctx.clip();
-          ctx.globalAlpha = (stroke.opacity ?? DEFAULT_BRUSH_SETTINGS.opacity) * (erasing ? 0.65 : 0.55);
-          ctx.drawImage(this.brushPreview.strokeCanvas, 0, 0, width, height);
-          ctx.restore();
-        }
-      }
-      if (this.pointerCursor) {
-        const effectiveErase = this.isCutMode() !== Boolean(this.shiftHeld);
-        const rPx = Math.max(1, this.brushSettings.radius * fit.w);
-        const cx = fit.x + this.pointerCursor.x * fit.w;
-        const cy = fit.y + this.pointerCursor.y * fit.h;
-        ctx.lineWidth = Math.max(1, fit.w / 500);
-        ctx.strokeStyle = effectiveErase ? "#f43f5e" : "#ffffff";
-        if (this.brushSettings.shape === "square") {
-          ctx.strokeRect(cx - rPx, cy - rPx, rPx * 2, rPx * 2);
-        } else {
-          ctx.beginPath();
-          ctx.arc(cx, cy, rPx, 0, 2 * Math.PI);
-          ctx.stroke();
-        }
+    if (this.isBrushMode() && this.pointerCursor) {
+      const effectiveErase = this.isCutMode() !== Boolean(this.shiftHeld);
+      const rPx = Math.max(1, this.brushSettings.radius * fit.w);
+      const cx = fit.x + this.pointerCursor.x * fit.w;
+      const cy = fit.y + this.pointerCursor.y * fit.h;
+      ctx.lineWidth = Math.max(1, fit.w / 500);
+      ctx.strokeStyle = effectiveErase ? "#f43f5e" : "#ffffff";
+      if (this.brushSettings.shape === "square") {
+        ctx.strokeRect(cx - rPx, cy - rPx, rPx * 2, rPx * 2);
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, cy, rPx, 0, 2 * Math.PI);
+        ctx.stroke();
       }
     }
   }
@@ -1196,23 +1513,139 @@ export class SegmentPickerController {
     this.requestDraw();
   }
 
+  reconcileLocalObjectsFromState() {
+    if (!this.panelData) return;
+    const imageKey = this.panelData.image_key || "";
+    const { objects: localObjects, editCounts } = getLocalObjectsFromState(this.state, imageKey);
+    const localIds = new Set(localObjects.map((obj) => obj.id));
+    const kept = [];
+    for (const obj of this.panelData.objects || []) {
+      if (!obj.mask_url && !localIds.has(obj.id)) {
+        this.loadedMasks.delete(obj.id);
+        continue;
+      }
+      if (!obj.mask_url) {
+        kept.push({ ...obj, edits: editCounts[obj.id] || 0 });
+      } else {
+        const bakedEdits = Number(obj._bakedEdits ?? 0);
+        kept.push({ ...obj, _bakedEdits: bakedEdits, edits: editCounts[obj.id] || 0 });
+      }
+    }
+    const existingIds = new Set(kept.map((obj) => obj.id));
+    for (const localObj of localObjects) {
+      if (!existingIds.has(localObj.id)) {
+        kept.push(localObj);
+      }
+    }
+    this.panelData = { ...this.panelData, objects: kept };
+  }
+
   async ensureMaskAssets() {
-    if (this.disposed) return;
+    if (this.disposed || !this.panelData) return;
+    const epoch = this.mutationEpoch;
     const objs = this.objects();
+    const imageKey = this.panelData.image_key || "";
+    const { width: pw, height: ph } = this.previewDims();
     await Promise.all(
-      objs.map(async (obj, index) => {
-        if (this.disposed || this.loadedMasks.get(obj.id)?.url === obj.mask_url) return;
-        const color = obj.remove ? CUTOUT_COLOR : PICKER_PALETTE[index % PICKER_PALETTE.length];
+      objs.map(async (obj) => {
+        if (this.disposed || epoch !== this.mutationEpoch) return;
+        const color = objectDisplayColor(objs, obj.id);
+        if (!obj.mask_url) {
+          const { baseStrokes, editStrokes, allStrokes } = collectObjectStrokesForReplay(this.state, imageKey, obj.id);
+          const nextStrokeSig = JSON.stringify(allStrokes);
+          const existing = this.loadedMasks.get(obj.id);
+          if (existing && existing.url === null && existing.w === pw && existing.h === ph && existing.strokeSignature === nextStrokeSig) {
+            return;
+          }
+          if (!allStrokes.length) return;
+          const paintLayer = new PaintLayerCanvas();
+          paintLayer.resize(pw, ph);
+          replayStrokesOntoPaintLayer(paintLayer, baseStrokes, color);
+          const baseAlpha = extractAlphaFromPaintLayer(paintLayer);
+          replayStrokesOntoPaintLayer(paintLayer, editStrokes, color);
+          const alpha = extractAlphaFromPaintLayer(paintLayer);
+          const { hit, edge } = buildMaskDerivedFromAlpha(alpha, pw, ph, color);
+          const stats = computeAlphaBoundsAndArea(alpha, pw, ph);
+          if (stats.nonZeroCount > 0) {
+            obj.area = stats.area;
+            obj.box = stats.box;
+          }
+          this.loadedMasks.set(obj.id, {
+            url: null,
+            w: pw,
+            h: ph,
+            color,
+            paintLayer,
+            baseAlpha,
+            hit,
+            edge,
+            strokeSignature: nextStrokeSig,
+          });
+          return;
+        }
+        const bakedEdits = Number(obj._bakedEdits || 0);
+        const unbakedStrokes = getUnbakedObjectEditStrokes(this.state, imageKey, obj.id, bakedEdits);
+        const nextEditSig = `${bakedEdits}:${JSON.stringify(unbakedStrokes)}`;
+        const existing = this.loadedMasks.get(obj.id);
+        if (existing && existing.url === obj.mask_url) {
+          if (existing.editSignature === nextEditSig) return;
+          if (existing.baseAlpha && bakedEdits === 0) {
+            writeAlphaToPaintLayer(existing.paintLayer, existing.baseAlpha, existing.w, existing.h, color);
+            replayStrokesOntoPaintLayer(existing.paintLayer, unbakedStrokes, color);
+            const alpha = extractAlphaFromPaintLayer(existing.paintLayer);
+            const { hit, edge } = buildMaskDerivedFromAlpha(alpha, existing.w, existing.h, color, existing.edge);
+            existing.hit = hit;
+            existing.edge = edge;
+            existing.color = color;
+            existing.editSignature = nextEditSig;
+            const stats = computeAlphaBoundsAndArea(alpha, existing.w, existing.h);
+            if (stats.nonZeroCount > 0) {
+              obj.area = stats.area;
+              obj.box = stats.box;
+            }
+            return;
+          }
+        }
         try {
           const buffers = await loadMaskBuffers(obj.mask_url, color);
-          if (this.disposed) return;
-          this.loadedMasks.set(obj.id, { url: obj.mask_url, ...buffers });
+          if (this.disposed || epoch !== this.mutationEpoch) return;
+          const currentObj = this.objects().find((o) => o.id === obj.id);
+          if (!currentObj || currentObj.mask_url !== obj.mask_url) return;
+          const currentBakedEdits = Number(currentObj._bakedEdits || 0);
+          const currentUnbaked = getUnbakedObjectEditStrokes(this.state, imageKey, currentObj.id, currentBakedEdits);
+          const currentEditSig = `${currentBakedEdits}:${JSON.stringify(currentUnbaked)}`;
+          const baseAlpha = currentBakedEdits === 0 ? new Uint8Array(buffers.alpha) : null;
+          let hit = buffers.hit;
+          let edge = buffers.edge;
+          if (currentUnbaked.length > 0) {
+            replayStrokesOntoPaintLayer(buffers.paintLayer, currentUnbaked, color);
+            const alpha = extractAlphaFromPaintLayer(buffers.paintLayer);
+            const derived = buildMaskDerivedFromAlpha(alpha, buffers.w, buffers.h, color, buffers.edge);
+            hit = derived.hit;
+            edge = derived.edge;
+            const stats = computeAlphaBoundsAndArea(alpha, buffers.w, buffers.h);
+            if (stats.nonZeroCount > 0) {
+              currentObj.area = stats.area;
+              currentObj.box = stats.box;
+            }
+          }
+          this.loadedMasks.set(obj.id, {
+            url: obj.mask_url,
+            w: buffers.w,
+            h: buffers.h,
+            color,
+            paintLayer: buffers.paintLayer,
+            baseAlpha,
+            hit,
+            edge,
+            editSignature: currentEditSig,
+          });
         } catch {
           /* ignore transient asset errors */
         }
       }),
     );
-    if (this.disposed) return;
+    if (this.disposed || epoch !== this.mutationEpoch) return;
     this.requestDraw();
   }
 
@@ -1233,124 +1666,140 @@ export class SegmentPickerController {
     this.busyMessage = entry.text ? `Finding "${entry.text}"...` : "Segmenting...";
     this.errorMessage = "";
     this.syncControls();
-    let committed = false;
+    const run = (async () => {
+      let committed = false;
+      try {
+        const res = await this.postJson("/uc/api/segment_picker/add", { session: this.panelData.session, entry });
+        if (this.disposed || epoch !== this.mutationEpoch) return false;
+        if (!res.objects?.length) {
+          this.errorMessage = entry.text ? `Nothing found for "${entry.text}".` : "Empty mask produced.";
+          return false;
+        }
+        if (recordUndo) this.pushUndoSnapshot(res.objects.map((obj) => obj.id));
+        this.state.added = [...this.state.added.filter((item) => item.id !== entry.id), entry];
+        const numMatch = entry.id.match(/(\d+)$/);
+        this.state.next = Math.max(this.state.next, Number(numMatch?.[1] || 0) + 1);
+        this.panelData = {
+          ...this.panelData,
+          objects: [...this.panelData.objects.filter((obj) => obj.entry !== entry.id), ...res.objects],
+        };
+        for (const obj of res.objects) {
+          if (!this.isSelected(obj.id)) this.state.selected.push(obj.id);
+        }
+        this.saveState();
+        await this.ensureMaskAssets();
+        if (this.disposed || epoch !== this.mutationEpoch) return false;
+        committed = true;
+      } catch (err) {
+        if (!this.disposed && epoch === this.mutationEpoch) {
+          this.errorMessage = String(err.message || err);
+        }
+      } finally {
+        if (!this.disposed && epoch === this.mutationEpoch) {
+          this.busyMessage = "";
+          this.syncControls();
+          this.scheduleLayout();
+          this.requestDraw();
+        }
+      }
+      return committed;
+    })();
+    this.pendingAsyncPromise = run;
     try {
-      const res = await this.postJson("/uc/api/segment_picker/add", { session: this.panelData.session, entry });
-      if (this.disposed || epoch !== this.mutationEpoch) return false;
-      if (!res.objects?.length) {
-        this.errorMessage = entry.text ? `Nothing found for "${entry.text}".` : "Empty mask produced.";
-        return false;
-      }
-      if (recordUndo) this.pushUndoSnapshot();
-      this.state.added = [...this.state.added.filter((item) => item.id !== entry.id), entry];
-      const numMatch = entry.id.match(/(\d+)$/);
-      this.state.next = Math.max(this.state.next, Number(numMatch?.[1] || 0) + 1);
-      this.panelData = {
-        ...this.panelData,
-        objects: [...this.panelData.objects.filter((obj) => obj.entry !== entry.id), ...res.objects],
-      };
-      for (const obj of res.objects) {
-        if (!this.isSelected(obj.id)) this.state.selected.push(obj.id);
-      }
-      this.saveState();
-      await this.ensureMaskAssets();
-      committed = true;
-    } catch (err) {
-      if (!this.disposed && epoch === this.mutationEpoch) {
-        this.errorMessage = String(err.message || err);
-      }
+      return await run;
     } finally {
-      if (!this.disposed && epoch === this.mutationEpoch) {
-        this.busyMessage = "";
-        this.syncControls();
-        this.scheduleLayout();
-        this.requestDraw();
-      }
-    }
-    return committed;
-  }
-
-  async applyTargetEdit(targetId, strokes) {
-    if (!this.panelData) return;
-    const epoch = this.mutationEpoch;
-    const entry = {
-      id: allocateEntryId(this.state, "g"),
-      image: this.panelData.image_key,
-      target: targetId,
-      strokes,
-    };
-    const nextAdded = [...this.state.added, entry];
-    const targetEdits = nextAdded.filter(
-      (item) => item.target === targetId && (!item.image || item.image === this.panelData.image_key),
-    );
-    this.busyMessage = "Updating mask...";
-    this.errorMessage = "";
-    this.syncControls();
-    try {
-      const res = await this.postJson("/uc/api/segment_picker/edit", {
-        session: this.panelData.session,
-        target: targetId,
-        edits: targetEdits,
-      });
-      if (this.disposed || epoch !== this.mutationEpoch) return;
-      this.pushUndoSnapshot();
-      this.state.added = nextAdded;
-      this.state.next += 1;
-      const updated = res.objects?.[0];
-      if (updated) {
-        this.panelData = { ...this.panelData, objects: this.panelData.objects.map((obj) => (obj.id === targetId ? updated : obj)) };
-      }
-      this.saveState();
-      await this.ensureMaskAssets();
-    } catch (err) {
-      if (!this.disposed && epoch === this.mutationEpoch) {
-        this.errorMessage = String(err.message || err);
-      }
-    } finally {
-      if (!this.disposed && epoch === this.mutationEpoch) {
-        this.busyMessage = "";
-        this.syncControls();
-        this.requestDraw();
-      }
+      if (this.pendingAsyncPromise === run) this.pendingAsyncPromise = null;
     }
   }
 
   async resetObjectEdits(targetId) {
     if (!this.panelData) return;
     const epoch = this.mutationEpoch;
-    this.pushUndoSnapshot();
-    const editIds = new Set(this.state.added.filter((item) => item.target === targetId).map((item) => item.id));
+    const obj = this.objects().find((item) => item.id === targetId);
+    this.pushUndoSnapshot([targetId]);
+    const imageKey = this.panelData.image_key || "";
+    const editIds = new Set(
+      this.state.added
+        .filter((item) => item.target === targetId && (!item.image || !imageKey || item.image === imageKey))
+        .map((item) => item.id),
+    );
     this.state.added = this.state.added.filter((item) => !editIds.has(item.id));
     this.saveState();
+
+    const maskEntry = this.loadedMasks.get(targetId);
+    if (maskEntry?.baseAlpha) {
+      writeAlphaToPaintLayer(maskEntry.paintLayer, maskEntry.baseAlpha, maskEntry.w, maskEntry.h, maskEntry.color);
+      const { hit, edge } = buildMaskDerivedFromAlpha(maskEntry.baseAlpha, maskEntry.w, maskEntry.h, maskEntry.color, maskEntry.edge);
+      maskEntry.hit = hit;
+      maskEntry.edge = edge;
+      const stats = computeAlphaBoundsAndArea(maskEntry.baseAlpha, maskEntry.w, maskEntry.h);
+      if (!maskEntry.url) {
+        const { allStrokes } = collectObjectStrokesForReplay(this.state, imageKey, targetId);
+        maskEntry.strokeSignature = JSON.stringify(allStrokes);
+      } else {
+        const bakedEdits = Number(obj?._bakedEdits || 0);
+        maskEntry.editSignature = `${bakedEdits}:[]`;
+      }
+      this.panelData = {
+        ...this.panelData,
+        objects: this.panelData.objects.map((item) =>
+          item.id === targetId ? { ...item, edits: 0, area: stats.area, box: stats.box } : item,
+        ),
+      };
+      this.syncControls();
+      this.requestDraw();
+      return;
+    }
+
+    if (!obj?.mask_url) {
+      this.panelData = {
+        ...this.panelData,
+        objects: this.panelData.objects.map((item) => (item.id === targetId ? { ...item, edits: 0 } : item)),
+      };
+      this.syncControls();
+      this.requestDraw();
+      return;
+    }
+
     this.busyMessage = "Restoring mask...";
     this.errorMessage = "";
     this.syncControls();
+    const run = (async () => {
+      try {
+        const res = await this.postJson("/uc/api/segment_picker/edit", { session: this.panelData.session, target: targetId, edits: [] });
+        if (this.disposed || epoch !== this.mutationEpoch) return;
+        const restored = res.objects?.[0];
+        if (restored) {
+          const normalizedRestored = { ...restored, _bakedEdits: 0 };
+          this.panelData = { ...this.panelData, objects: this.panelData.objects.map((item) => (item.id === targetId ? normalizedRestored : item)) };
+        }
+        await this.ensureMaskAssets();
+      } catch (err) {
+        if (!this.disposed && epoch === this.mutationEpoch) {
+          this.errorMessage = String(err.message || err);
+        }
+      } finally {
+        if (!this.disposed && epoch === this.mutationEpoch) {
+          this.busyMessage = "";
+          this.syncControls();
+          this.requestDraw();
+        }
+      }
+    })();
+    this.pendingAsyncPromise = run;
     try {
-      const res = await this.postJson("/uc/api/segment_picker/edit", { session: this.panelData.session, target: targetId, edits: [] });
-      if (this.disposed || epoch !== this.mutationEpoch) return;
-      const restored = res.objects?.[0];
-      if (restored) {
-        this.panelData = { ...this.panelData, objects: this.panelData.objects.map((obj) => (obj.id === targetId ? restored : obj)) };
-      }
-      await this.ensureMaskAssets();
-    } catch (err) {
-      if (!this.disposed && epoch === this.mutationEpoch) {
-        this.errorMessage = String(err.message || err);
-      }
+      await run;
     } finally {
-      if (!this.disposed && epoch === this.mutationEpoch) {
-        this.busyMessage = "";
-        this.syncControls();
-        this.requestDraw();
-      }
+      if (this.pendingAsyncPromise === run) this.pendingAsyncPromise = null;
     }
   }
 
   removeAddedEntry(entryId) {
-    this.pushUndoSnapshot();
-    this.state.added = this.state.added.filter((item) => item.id !== entryId);
-    const removedIds = new Set(this.objects().filter((obj) => obj.entry === entryId).map((obj) => obj.id));
-    this.state.selected = this.state.selected.filter((id) => !removedIds.has(id));
+    const removedIds = this.objects().filter((obj) => obj.entry === entryId).map((obj) => obj.id);
+    this.pushUndoSnapshot(removedIds);
+    const removedSet = new Set(removedIds);
+    this.state.added = this.state.added.filter((item) => item.id !== entryId && !removedSet.has(item.target));
+    this.state.selected = this.state.selected.filter((id) => !removedSet.has(id));
     if (this.panelData) {
       this.panelData = { ...this.panelData, objects: this.panelData.objects.filter((obj) => obj.entry !== entryId) };
     }
@@ -1377,63 +1826,21 @@ export class SegmentPickerController {
     if (!this.errorMessage) this.setMode("select");
   }
 
-  async commitStrokes() {
-    if (!this.draftStrokes.length || !this.panelData) return;
-    const epoch = this.mutationEpoch;
-    const allStrokes = this.draftStrokes;
-    this.draftStrokes = [];
-    if (this.mode === "eraser") {
-      const existingEraser = findImageEraserEntry(this.state, this.panelData.image_key);
-      if (existingEraser) {
-        const savedMasks = [];
-        for (const obj of this.objects()) {
-          if (obj.entry === existingEraser.id && this.loadedMasks.has(obj.id)) {
-            savedMasks.push([obj.id, this.loadedMasks.get(obj.id)]);
-            this.loadedMasks.delete(obj.id);
-          }
-        }
-        const ok = await this.addEntry({
-          ...existingEraser,
-          strokes: [...(existingEraser.strokes || []), ...allStrokes],
-        });
-        if (this.disposed || epoch !== this.mutationEpoch) return;
-        if (!ok) {
-          for (const [id, cached] of savedMasks) this.loadedMasks.set(id, cached);
-          this.requestDraw();
-        }
-        return;
+  async flushPendingEdits() {
+    if (this.disposed) return;
+    if (this.activePaint) {
+      this.onPointerEnd(null, false);
+    }
+    this.saveState();
+    while (this.pendingAsyncPromise) {
+      const pending = this.pendingAsyncPromise;
+      try {
+        await pending;
+      } catch {
+        /* ignore surfaced errors during queue flush */
       }
+      if (this.pendingAsyncPromise === pending) break;
     }
-    const targetId = this.mode === "brush" ? resolveBrushTarget(allStrokes[0], this.objects(), this.state.selected, this.loadedMasks) : null;
-    if (targetId) {
-      await this.applyTargetEdit(targetId, allStrokes);
-      return;
-    }
-    const { keep, cut } = partitionPaintStrokes(allStrokes, this.isCutMode());
-    if (keep.length && cut.length) {
-      const beforeSplit = this.captureHistorySnapshot();
-      const keepOk = await this.addEntry(
-        { id: allocateEntryId(this.state, "b"), image: this.panelData.image_key, strokes: keep },
-        { recordUndo: false },
-      );
-      if (this.disposed || epoch !== this.mutationEpoch || !keepOk) return;
-      const cutOk = await this.addEntry(
-        { id: allocateEntryId(this.state, "e"), remove: true, image: this.panelData.image_key, strokes: cut },
-        { recordUndo: false },
-      );
-      if (this.disposed || epoch !== this.mutationEpoch) return;
-      if (!cutOk) {
-        this.restoreHistorySnapshot(beforeSplit);
-        return;
-      }
-      this.history.undo.push(beforeSplit);
-      if (this.history.undo.length > MAX_UNDO_STEPS) this.history.undo.shift();
-      this.history.redo = [];
-      this.syncControls();
-      return;
-    }
-    if (keep.length) await this.addEntry({ id: allocateEntryId(this.state, "b"), image: this.panelData.image_key, strokes: keep });
-    if (cut.length) await this.addEntry({ id: allocateEntryId(this.state, "e"), remove: true, image: this.panelData.image_key, strokes: cut });
   }
 
   async queueNodeRun() {
@@ -1474,18 +1881,119 @@ export class SegmentPickerController {
       return;
     }
     if (this.isBrushMode()) {
+      if (event.button !== undefined && event.button !== 0) return;
+      if (this.activePaint) this.onPointerEnd(null, true);
+      const pointerId = event.pointerId ?? 1;
+      const shiftKey = Boolean(event.shiftKey);
       this.painting = true;
-      this.shiftHeld = event.shiftKey;
-      this.canvas.setPointerCapture?.(event.pointerId);
-      const isErasing = Boolean(event.shiftKey);
-      this.draftStrokes.push({
-        r: this.brushSettings.radius,
-        shape: this.brushSettings.shape,
-        opacity: this.brushSettings.opacity,
-        hardness: this.brushSettings.hardness,
-        pts: [[pt.x, pt.y]],
-        ...(isErasing ? { erase: true } : {}),
-      });
+      this.shiftHeld = shiftKey;
+      this.canvas.setPointerCapture?.(pointerId);
+
+      const objs = this.objects();
+      const imageKey = this.panelData.image_key || "";
+      let targetId = null;
+      let isNew = false;
+      let remove = false;
+      let erasing = false;
+
+      if (this.mode === "eraser") {
+        const existingEraser = findImageEraserEntry(this.state, imageKey);
+        erasing = shiftKey;
+        if (existingEraser) {
+          targetId = existingEraser.id;
+        } else {
+          targetId = allocateEntryId(this.state, "e");
+          isNew = true;
+        }
+        remove = true;
+      } else {
+        const resolvedId = resolveBrushTarget({ pts: [[pt.x, pt.y]] }, objs, this.state.selected, this.loadedMasks);
+        if (resolvedId) {
+          targetId = resolvedId;
+          const targetObj = objs.find((item) => item.id === targetId);
+          remove = Boolean(targetObj?.remove);
+          erasing = shiftKey;
+        } else if (shiftKey) {
+          const existingEraser = findImageEraserEntry(this.state, imageKey);
+          if (existingEraser) {
+            targetId = existingEraser.id;
+          } else {
+            targetId = allocateEntryId(this.state, "e");
+            isNew = true;
+          }
+          remove = true;
+          erasing = false;
+        } else {
+          targetId = allocateEntryId(this.state, "b");
+          isNew = true;
+          remove = false;
+          erasing = false;
+        }
+      }
+
+      const color = remove
+        ? CUTOUT_COLOR
+        : isNew
+          ? PICKER_PALETTE[objs.length % PICKER_PALETTE.length]
+          : objectDisplayColor(objs, targetId);
+
+      let pw;
+      let ph;
+      let paintLayer;
+      if (isNew) {
+        ({ width: pw, height: ph } = this.previewDims());
+        paintLayer = new PaintLayerCanvas();
+        paintLayer.resize(pw, ph);
+      } else {
+        let maskEntry = this.loadedMasks.get(targetId);
+        if (!maskEntry) {
+          ({ width: pw, height: ph } = this.previewDims());
+          const targetObj = objs.find((item) => item.id === targetId);
+          maskEntry = createBlankMaskEntry(pw, ph, color, targetObj?.mask_url ?? null, targetObj?.mask_url ? null : new Uint8Array(pw * ph));
+          if (!targetObj?.mask_url) {
+            const { baseStrokes, editStrokes } = collectObjectStrokesForReplay(this.state, imageKey, targetId);
+            replayStrokesOntoPaintLayer(maskEntry.paintLayer, baseStrokes, color);
+            maskEntry.baseAlpha = extractAlphaFromPaintLayer(maskEntry.paintLayer);
+            replayStrokesOntoPaintLayer(maskEntry.paintLayer, editStrokes, color);
+            const alpha = extractAlphaFromPaintLayer(maskEntry.paintLayer);
+            const derived = buildMaskDerivedFromAlpha(alpha, pw, ph, color, maskEntry.edge);
+            maskEntry.hit = derived.hit;
+            maskEntry.edge = derived.edge;
+          }
+          this.loadedMasks.set(targetId, maskEntry);
+        } else {
+          pw = maskEntry.w;
+          ph = maskEntry.h;
+        }
+        paintLayer = maskEntry.paintLayer;
+      }
+
+      paintLayer.begin(
+        { x: pt.x * pw, y: pt.y * ph },
+        {
+          shape: this.brushSettings.shape,
+          color: rgbToHex(color),
+          size: Math.max(1, this.brushSettings.radius * pw),
+          opacity: this.brushSettings.opacity,
+          hardness: this.brushSettings.hardness,
+          erasing,
+        },
+        { x: 1, y: 1 },
+      );
+
+      this.activePaint = {
+        pointerId,
+        targetId,
+        isNew,
+        remove,
+        erasing,
+        color,
+        pw,
+        ph,
+        paintLayer,
+        strokeSettings: { ...this.brushSettings },
+        strokePoints: [[pt.x, pt.y]],
+      };
       this.requestDraw();
     }
   }
@@ -1494,9 +2002,17 @@ export class SegmentPickerController {
     if (!this.panelData) return;
     const pt = this.normalizedPointer(event);
     this.pointerCursor = pt;
-    this.shiftHeld = event.shiftKey;
-    if (this.painting && this.draftStrokes.length) {
-      this.draftStrokes[this.draftStrokes.length - 1].pts.push([pt.x, pt.y]);
+    this.shiftHeld = Boolean(event.shiftKey);
+    if (this.activePaint && (event.pointerId == null || event.pointerId === this.activePaint.pointerId)) {
+      const coalesced = event.getCoalescedEvents?.();
+      const events = coalesced && coalesced.length ? coalesced : [event];
+      const moved = [];
+      for (const item of events) {
+        const p = this.normalizedPointer(item);
+        this.activePaint.strokePoints.push([p.x, p.y]);
+        moved.push({ x: p.x * this.activePaint.pw, y: p.y * this.activePaint.ph });
+      }
+      this.activePaint.paintLayer.move(moved);
       this.requestDraw();
       return;
     }
@@ -1511,10 +2027,108 @@ export class SegmentPickerController {
     }
   }
 
-  onPointerEnd() {
-    if (!this.painting) return;
+  onPointerEnd(event = null, cancelled = false) {
+    const active = this.activePaint;
+    if (!active) {
+      this.painting = false;
+      return;
+    }
+    if (event?.pointerId != null && event.pointerId !== active.pointerId) return;
     this.painting = false;
-    this.commitStrokes();
+    this.activePaint = null;
+    if (active.pointerId != null && (!this.canvas.hasPointerCapture || this.canvas.hasPointerCapture(active.pointerId))) {
+      this.canvas.releasePointerCapture?.(active.pointerId);
+    }
+
+    const preStrokeAlpha = active.isNew ? null : extractAlphaFromPaintLayer(active.paintLayer);
+    const changed = active.paintLayer.end(Boolean(cancelled));
+    if (cancelled || !changed) {
+      this.requestDraw();
+      return;
+    }
+
+    const alpha = extractAlphaFromPaintLayer(active.paintLayer);
+    const stats = computeAlphaBoundsAndArea(alpha, active.pw, active.ph);
+    if (active.isNew && stats.nonZeroCount === 0) {
+      this.requestDraw();
+      return;
+    }
+
+    const stroke = normalizePickerStroke({
+      r: active.strokeSettings.radius,
+      shape: active.strokeSettings.shape,
+      opacity: active.strokeSettings.opacity,
+      hardness: active.strokeSettings.hardness,
+      pts: active.strokePoints,
+      ...(active.erasing ? { erase: true } : {}),
+    });
+    if (!stroke) {
+      this.requestDraw();
+      return;
+    }
+
+    const preAlphas = new Map([[active.targetId, preStrokeAlpha]]);
+    this.pushUndoSnapshot([active.targetId], preAlphas);
+
+    const prevObjects = this.objects();
+    const prevObj = prevObjects.find((item) => item.id === active.targetId);
+    const prevEdits = Number(prevObj?.edits || 0);
+    const applied = applyBrushStrokeToState({
+      state: this.state,
+      objects: prevObjects,
+      imageKey: this.panelData.image_key || "",
+      targetId: active.targetId,
+      isNew: active.isNew,
+      remove: active.remove,
+      stroke,
+      area: stats.area,
+      box: stats.box,
+    });
+    this.state = applied.state;
+    this.panelData = { ...this.panelData, objects: applied.objects };
+
+    const imageKey = this.panelData.image_key || "";
+    if (active.isNew) {
+      const { hit, edge } = buildMaskDerivedFromAlpha(alpha, active.pw, active.ph, active.color);
+      const { allStrokes } = collectObjectStrokesForReplay(this.state, imageKey, applied.targetId);
+      this.loadedMasks.set(applied.targetId, {
+        url: null,
+        w: active.pw,
+        h: active.ph,
+        color: active.color,
+        paintLayer: active.paintLayer,
+        baseAlpha: new Uint8Array(alpha),
+        hit,
+        edge,
+        strokeSignature: JSON.stringify(allStrokes),
+      });
+    } else {
+      const maskEntry = this.loadedMasks.get(applied.targetId);
+      if (maskEntry) {
+        if (!maskEntry.baseAlpha && prevEdits === 0 && preStrokeAlpha) {
+          maskEntry.baseAlpha = preStrokeAlpha;
+        }
+        const derived = buildMaskDerivedFromAlpha(alpha, maskEntry.w, maskEntry.h, maskEntry.color, maskEntry.edge);
+        maskEntry.hit = derived.hit;
+        maskEntry.edge = derived.edge;
+        if (!maskEntry.url) {
+          const { allStrokes } = collectObjectStrokesForReplay(this.state, imageKey, applied.targetId);
+          maskEntry.strokeSignature = JSON.stringify(allStrokes);
+        } else {
+          const targetObj = this.objects().find((item) => item.id === applied.targetId);
+          const bakedEdits = Number(targetObj?._bakedEdits || 0);
+          const unbaked = getUnbakedObjectEditStrokes(this.state, imageKey, applied.targetId, bakedEdits);
+          maskEntry.editSignature = `${bakedEdits}:${JSON.stringify(unbaked)}`;
+        }
+      }
+    }
+
+    this.saveState();
+    this.syncControls();
+    if (applied.objects.length !== prevObjects.length) {
+      this.scheduleLayout();
+    }
+    this.requestDraw();
   }
 
   setOutput(payload) {
@@ -1528,13 +2142,20 @@ export class SegmentPickerController {
     if (sessionChanged) {
       this.loadedMasks.clear();
     }
-    if (imageChanged) {
-      this.draftStrokes = [];
+    if (imageChanged && this.activePaint) {
+      this.onPointerEnd(null, true);
     }
     if (sessionChanged || imageChanged) {
       this.history = { undo: [], redo: [] };
     }
-    this.panelData = payload;
+    const normalizedObjects = Array.isArray(payload.objects)
+      ? payload.objects.map((obj) => ({
+          ...obj,
+          _bakedEdits: obj.mask_url ? Number(obj._bakedEdits ?? obj.edits ?? 0) : 0,
+        }))
+      : [];
+    this.panelData = { ...payload, objects: normalizedObjects };
+    this.reconcileLocalObjectsFromState();
     const nextUrl = api.apiURL(payload.image_url);
     const nextKey = payload.image_key ? `${nextUrl}${nextUrl.includes("?") ? "&" : "?"}k=${encodeURIComponent(payload.image_key)}` : nextUrl;
     if (nextKey !== this.frameImageSrc || !this.frameImage) {
@@ -1557,6 +2178,7 @@ export class SegmentPickerController {
       img.src = nextKey;
     }
     this.ensureMaskAssets().then(() => {
+      if (this.disposed) return;
       this.syncControls();
       this.scheduleLayout();
       this.requestDraw();
@@ -1566,10 +2188,27 @@ export class SegmentPickerController {
   reloadFromWidget() {
     this.mutationEpoch += 1;
     this.busyMessage = "";
+    if (this.activePaint) this.onPointerEnd(null, true);
     this.state = parsePickerState(this.stateWidget?.value || "{}");
+    if (this.panelData) {
+      this.reconcileLocalObjectsFromState();
+    }
     this.syncControls();
+    this.scheduleLayout();
     this.requestDraw();
+    if (this.panelData) {
+      void this.ensureMaskAssets();
+    }
   }
+}
+
+function install(node) {
+  if (ACTIVE_INSTANCES.has(node)) return ACTIVE_INSTANCES.get(node);
+  const controller = new SegmentPickerController(node);
+  ACTIVE_INSTANCES.set(node, controller);
+  const output = latestOutputs[String(node.id)];
+  if (output?.uc_segment_picker?.[0]) controller.setOutput(output.uc_segment_picker[0]);
+  return controller;
 }
 
 app.registerExtension({
@@ -1578,7 +2217,29 @@ app.registerExtension({
     ensurePickerQueueHook();
   },
   nodeCreated(node) {
-    if (!NODE_TYPES.has(node.comfyClass) || ACTIVE_INSTANCES.has(node)) return;
-    ACTIVE_INSTANCES.set(node, new SegmentPickerController(node));
+    if (!NODE_TYPES.has(node.comfyClass) && !NODE_TYPES.has(node.type)) return;
+    install(node);
+  },
+  loadedGraphNode(node) {
+    if (!NODE_TYPES.has(node.comfyClass) && !NODE_TYPES.has(node.type)) return;
+    const controller = install(node);
+    controller.reloadFromWidget();
+    controller.refreshConnectedPreview(true);
+    controller.scheduleLayout();
+  },
+  onNodeOutputsUpdated(outputs) {
+    latestOutputs = { ...latestOutputs, ...outputs };
+    for (const [nodeId] of Object.entries(outputs || {})) {
+      for (const controller of ACTIVE_CONTROLLERS) {
+        if (!controller.disposed) controller.upstreamUpdated(nodeId);
+      }
+    }
+    for (const [nodeId, output] of Object.entries(outputs || {})) {
+      for (const controller of ACTIVE_CONTROLLERS) {
+        if (!controller.disposed && String(controller.node?.id) === String(nodeId)) {
+          controller.setOutput(output?.uc_segment_picker?.[0]);
+        }
+      }
+    }
   },
 });

@@ -149,6 +149,46 @@ def test_uc_sam3_segment_picker_contract(monkeypatch):
     assert bool(((feathered_mask > 0.05) & (feathered_mask < 0.95)).any())
     assert float(feathered_mask[0, 60, 48]) > 0.99 and float(feathered_stack[:, 60, 48].amax()) < 0.9
 
+    # Client-created b*, e*, and g* target edits execute directly from picker_state without prior /add or /edit HTTP calls
+    client_only_state = json.dumps({
+        "selected": ["a1", "b1", "e1"],
+        "added": [
+            {
+                "id": "b1",
+                "image": image_key,
+                "strokes": [{
+                    "r": 0.10,
+                    "pts": [[0.15, 0.2]]
+                }]
+            },
+            {
+                "id": "e1",
+                "remove": True,
+                "image": image_key,
+                "strokes": [{
+                    "r": 0.08,
+                    "pts": [[0.4, 0.4]]
+                }]
+            },
+            {
+                "id": "g9",
+                "target": "a1",
+                "image": image_key,
+                "strokes": [{
+                    "r": 0.08,
+                    "pts": [[0.08, 0.08]]
+                }]
+            },
+        ],
+        "next": 10,
+    })
+    assert UC_SAM3SegmentPicker.check_lazy_status(picker_state=client_only_state, **run_kwargs) == []
+    client_out = UC_SAM3SegmentPicker.execute(model=None, clip=None, picker_state=client_only_state, **run_kwargs)
+    client_mask = client_out.args[0]
+    assert float(client_mask[0, 10, 13]) > 0.5  # g9 brush edit applied onto a1
+    assert float(client_mask[0, 48, 64]) == 0.0  # e1 cutout applied over a1
+    assert next(o for o in client_out.ui["uc_segment_picker"][0]["objects"] if o["id"] == "a1")["edits"] == 1
+
     # Verify live /add (after model=None lazy runs), /edit, and /asset route handlers, plus upstream ckpt_name invalidation
     add_res = asyncio.run(picker_helpers.handle_segment_picker_add(_FakeRequest({"session": session_id, "entry": {"id": "t3", "text": "hat"}})))
     assert add_res.status == 200
