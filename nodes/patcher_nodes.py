@@ -26,6 +26,7 @@ from ..helpers.patcher_helpers import (
     patch_minimax_h3_clip_projection,
     patch_minimax_h3_context_windows,
     patch_minimax_h3_diffusion_cache_model,
+    patch_minimax_h3_keyframe_until,
     patch_minimax_h3_pdd_model,
     patch_minimax_h3_ref_token_pruner,
     patch_minimax_h3_spatial_tiles,
@@ -943,4 +944,29 @@ class UC_MiniMaxH3RefTokenPruner(io.ComfyNode):
     @classmethod
     def execute(cls, model, enabled: bool = True) -> io.NodeOutput:
         patched = patch_minimax_h3_ref_token_pruner(model=model, enabled=enabled)
+        return io.NodeOutput(patched)
+
+
+class UC_MiniMaxH3KeyframeUntil(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="UC_MiniMaxH3KeyframeUntil",
+            display_name="MiniMax H3 Keyframe Until",
+            category="advanced/model/patches",
+            description="Stops MiniMax H3 keyframe guidance (first frame, last frame, or pinned keyframes) after the early high-noise steps so later denoising steps follow your prompt and reference media more freely.",
+            search_aliases=["minimax keyframe until", "h3 keyframe cutoff", "keyframe release", "keyframe schedule"],
+            inputs=[
+                io.Model.Input("model", tooltip="Your MiniMax H3 model. Place MiniMax H3 Keyframe Until after MiniMax H3 Radial Attention Config or MiniMax H3 Diffusion-Aware Cache in the model chain so it wraps outside them and strips keyframes before attention layouts and masks are built."),
+                io.Float.Input("until", default=0.9, min=0.0, max=1.0, step=0.01, tooltip="Noise level below which keyframe guidance turns off (default 0.9 keeps keyframes active for the highest-noise early steps, then releases them). Lower values hold keyframes longer; 0.0 keeps keyframes active through the end, and 1.0 turns them off immediately."),
+            ],
+            outputs=[
+                io.Model.Output("model", display_name="model", tooltip="MiniMax H3 model patched to release keyframe guidance below the chosen noise level. Connect to your sampler or next model node."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, model, until: float = 0.9) -> io.NodeOutput:
+        patched = patch_minimax_h3_keyframe_until(model=model, until=until)
         return io.NodeOutput(patched)
