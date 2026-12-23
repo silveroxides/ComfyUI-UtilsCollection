@@ -151,6 +151,13 @@ def test_text_generate_schema_accepts_video_components_outputs():
     signature = inspect.signature(textgen_nodes.UC_TextGenerate.execute).parameters
     assert {"video", "video_fps", "sample_fps", "videos", "audios"} <= set(signature)
     assert [v.id for v in schema_inputs[-3:]] == ["videos", "audios", "image_inputs"]
+    for group_id, prefix in (("videos", "video"), ("audios", "audio"), ("image_inputs", "image")):
+        group = inputs[group_id]
+        assert group.optional is True
+        assert group.template.min == 0
+        assert group.template.input.optional is True
+        assert group.template.input.id == f"{prefix}_1"
+        assert group.template.names == [f"{prefix}_{i}" for i in range(1, 101)]
 
 
 def test_qwen3vl_video_sampling_uses_source_fps_and_target_sample_fps(monkeypatch):
