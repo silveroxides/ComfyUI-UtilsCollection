@@ -23,7 +23,7 @@ DESCRIPTIONS = {
     "UC_ModifyMask": "Expands, contracts, blurs, or otherwise adjusts a mask.",
     "UC_SAM31CheckpointLoader": "Loads a SAM 3.1 model with automatic precision or full precision for consistent results.",
     "UC_SAM3Detect": "Finds and cuts out objects in images using text, boxes, or points with SAM 3 and 3.1. Scans the image in overlapping tiles for cleaner results and outputs masks and boxes.",
-    "UC_SAM3SegmentPicker": "Lets you pick and cut out objects with SAM 3 and 3.1 on a live canvas. Finds objects automatically, lets you click or paint to edit masks, soften or grow edges, and outputs masks, boxes, and previews.",
+    "UC_SAM3SegmentPicker": "Lets you pick and cut out objects with SAM 3 and 3.1 on a live canvas. Finds objects automatically, lets you click or paint to edit masks, optionally fills interior holes automatically (fill_holes, on by default, skipping pixels owned by other detected objects) and bridges small edge gaps (close_radius), softens or grows edges, and outputs masks, boxes, and previews.",
     "UC_YOLODetectorLoader": "Loads a YOLOv8 or YOLO11 detector file from models/yolo so YOLO Detect can find objects or draw cutout masks.",
     "UC_YOLODetect": "Finds faces, people, hands, skin, hair, or watermarks in images or video frames using YOLOv8 or YOLO11, and outputs masks and boxes.",
     "UC_DepthAnythingV3Loader": "Loads a Depth Anything V3 model file from models/depthanything3 to estimate distance from one image or multiple camera views.",
