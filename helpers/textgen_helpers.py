@@ -412,12 +412,13 @@ def _strip_thinking_and_fences(text: str) -> str:
     return cleaned
 
 
-def _extract_balanced_json(text: str, expect_array: bool = False) -> Any:
+def _try_extract_balanced_json(text: str, expect_array: bool = False) -> tuple[Any, bool]:
     cleaned = _strip_thinking_and_fences(text)
+    fallback: Any = [] if expect_array else {}
     if not cleaned:
-        return [] if expect_array else {}
+        return fallback, False
     try:
-        return json.loads(cleaned)
+        return json.loads(cleaned), True
     except Exception:
         pass
 
@@ -429,7 +430,7 @@ def _extract_balanced_json(text: str, expect_array: bool = False) -> Any:
             start = alt_start
             open_ch = cleaned[start]
         else:
-            return [] if expect_array else {}
+            return fallback, False
 
     stack: list[str] = []
     in_str = False
@@ -464,13 +465,18 @@ def _extract_balanced_json(text: str, expect_array: bool = False) -> Any:
         candidate += "".join(reversed(stack))
 
     try:
-        return json.loads(candidate)
+        return json.loads(candidate), True
     except Exception:
         repaired = re.sub(r",\s*([}\]])", r"\1", candidate)
         try:
-            return json.loads(repaired)
+            return json.loads(repaired), True
         except Exception:
-            return [] if expect_array else {}
+            return fallback, False
+
+
+def _extract_balanced_json(text: str, expect_array: bool = False) -> Any:
+    extracted, _ = _try_extract_balanced_json(text, expect_array=expect_array)
+    return extracted
 
 
 def _default_for_schema(schema: dict[str, Any]) -> Any:
@@ -614,59 +620,63 @@ def _conform_value_to_schema(value: Any, schema: dict[str, Any]) -> Any:
 
 
 def conform_and_validate_response_schema(text: str, response_schema: dict[str, Any] | None) -> tuple[str, bool]:
+    """Extract balanced JSON and validate the raw parsed instance against ``response_schema`` without pre-filling defaults."""
     if not isinstance(response_schema, dict) or not response_schema:
         return text, True
     expect_array = response_schema.get("type") == "array"
-    extracted = _extract_balanced_json(text, expect_array=expect_array)
-    had_content = bool(extracted)
-    conformed = _conform_value_to_schema(extracted, response_schema)
-    valid = had_content
+    extracted, parsed_ok = _try_extract_balanced_json(text, expect_array=expect_array)
+    if not parsed_ok:
+        return text, False
+    valid = True
     if jsonschema is not None:
         try:
-            jsonschema.validate(instance=conformed, schema=response_schema)
+            jsonschema.validate(instance=extracted, schema=response_schema)
         except Exception:
             valid = False
-    serialized = json.dumps(conformed, ensure_ascii=False, separators=(",", ":"))
+    serialized = json.dumps(extracted, ensure_ascii=False, separators=(",", ":"))
     return serialized, valid
 
 
 def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] | None, *, max_errors: int = 8) -> list[str]:
-    """Return formatted JSON schema validation errors for repair prompts, preferring raw extracted JSON."""
+    """Return formatted JSON schema validation errors directly from raw extracted JSON for repair prompts."""
     if not isinstance(response_schema, dict) or not response_schema:
         return []
     expect_array = response_schema.get("type") == "array"
-    extracted = _extract_balanced_json(text, expect_array=expect_array)
-    if not extracted:
+    extracted, parsed_ok = _try_extract_balanced_json(text, expect_array=expect_array)
+    if not parsed_ok:
         return [f"Output contained no valid JSON {'array' if expect_array else 'object'}."]
     if jsonschema is None:
         return []
-    validator = jsonschema.validators.validator_for(response_schema)(response_schema)
-
-    def _collect(instance: Any) -> list[str]:
-        formatted = []
-        for err in sorted(validator.iter_errors(instance), key=lambda e: ([str(p) for p in e.absolute_path], e.message)):
-            path = "$"
-            for part in err.absolute_path:
-                path += f"[{part}]" if isinstance(part, int) else f".{part}"
-            formatted.append(f"{path}: {err.message}")
-            if len(formatted) >= max_errors:
-                break
-        return formatted
-
-    errors = _collect(extracted)
-    if not errors:
-        errors = _collect(_conform_value_to_schema(extracted, response_schema))
-    return errors
+    try:
+        validator = jsonschema.validators.validator_for(response_schema)(response_schema)
+        errors = sorted(validator.iter_errors(extracted), key=lambda e: ([str(p) for p in e.absolute_path], e.message))
+    except Exception as exc:
+        return [f"Invalid response_schema: {exc}"]
+    formatted = []
+    for err in errors:
+        path = "$"
+        for part in err.absolute_path:
+            path += f"[{part}]" if isinstance(part, int) else f".{part}"
+        detail = err.message
+        if err.validator == "minItems" and isinstance(err.instance, list):
+            detail = f"{detail} (got {len(err.instance)} items, minItems={err.validator_value})"
+        elif err.validator == "minLength" and isinstance(err.instance, str):
+            detail = f"{detail} (got length {len(err.instance)}, minLength={err.validator_value})"
+        formatted.append(f"{path}: {detail}")
+        if len(formatted) >= max_errors:
+            break
+    return formatted
 
 
 def build_schema_repair_prompt(errors: list[str], temp: dict[str, str], *, expect_array: bool, close_thinking: bool, close_assistant: bool) -> tuple[str, str]:
-    """Build a follow-up repair turn prompt that continues saved conversation state without thinking."""
+    """Build a follow-up repair turn prompt without thinking, reusing saved conversation state when available or falling back to a stateless re-prompt when pending chat state is unavailable."""
     repair_prefill = "[" if expect_array else "{"
-    user_suffix = temp.get("user_suffix", "")
+    user_suffix = temp.get("user_suffix") or ""
+    suppress_thinking = temp.get("suppress_thinking") or ""
     close_prefix = ("\n</think>" + user_suffix) if close_thinking else (user_suffix if close_assistant else "")
     error_lines = "\n".join(f"- {msg}" for msg in (errors or ["Output failed response_schema validation."]))
     repair_user = f"Your previous JSON response did not match the required schema:\n{error_lines}\nReturn ONLY the corrected valid JSON matching the schema. Do not include any explanation or markdown fences."
-    prompt = close_prefix + temp.get("user_prefix", "") + repair_user + user_suffix + temp.get("assistant_prefix", "") + temp.get("suppress_thinking", "") + repair_prefill
+    prompt = close_prefix + (temp.get("user_prefix") or "") + repair_user + user_suffix + (temp.get("assistant_prefix") or "") + suppress_thinking + repair_prefill
     return prompt, repair_prefill
 
 
