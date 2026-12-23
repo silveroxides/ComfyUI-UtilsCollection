@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from .json_helpers import parse_llm_json
+from .minimax_h3_autocorrect_helpers import autocorrect_h3_compiled_fields, detect_h3_flagged_lines, find_h3_pronoun_matches, mask_h3_tags
 from .text_helpers import compile_h3_base_prompt, compile_h3_prompt, default_h3_base_prompt_state, default_h3_prompt_state
 
 MINIMAX_H3_VLM_PRESET_PREFIX = "video_timeline_minimax_h3_"
@@ -38,7 +39,7 @@ _H3_SPEAKER_GROUP_RE = re.compile(r"\(?(S[1-9][0-9]*(?:,\s*S[1-9][0-9]*)*)\)?")
 _H3_SUBJECT_TAG_RE = re.compile(r"<Subject\s+([1-9][0-9]*)>")
 _H3_AUDIO_TAG_RE = re.compile(r"<Audio\s+([1-9][0-9]*)>")
 _H3_VIDEO_TAG_RE = re.compile(r"<Video\s+([1-9][0-9]*)>")
-_H3_BAD_SUBJECT_SUFFIX_RE = re.compile(r"<Subject\s+\d+>(?:'s|\u2019s|[a-zA-Z]|-)")
+_H3_BAD_SUBJECT_SUFFIX_RE = re.compile(r"<Subject\s+\d+>(?:\s*['\u2019][sS]?|[a-zA-Z]|-)")
 _H3_PRONOUN_EXT_RE = re.compile(r"\b(?:he|she|him|her|his|their|theirs|they|them|both|the\s+subjects|the\s+couple|the\s+pair)\b", re.IGNORECASE)
 _H3_PRONOUN_COMPACT_RE = re.compile(r"\b(?:he|she|him|her|his|their|they|them|both|the\s+subjects|the\s+couple)\b", re.IGNORECASE)
 _H3_BARE_SUBJECT_RE = re.compile(r"(?<!<)\bSubject\s+\d+\b|\bthe\s+subjects?\b", re.IGNORECASE)
@@ -1741,17 +1742,55 @@ def _renumber_h3_timeline_speakers(segments: list[dict[str, Any]], definitions: 
     return synced_retention
 
 
-def validate_compiled_h3_prompt(prompt: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+_VALIDATION_CONFIG_KEYS = (
+    "base_preset",
+    "envelope",
+    "alias_policy",
+    "storyboard_ban",
+    "video_scope",
+    "def_tags",
+    "ret_tags",
+    "allow_audio_ref_sx",
+    "retention_schema_mode",
+    "fl2va",
+    "audio_mode",
+    "separate_audio1_override",
+    "required_standalone_videos",
+    "required_standalone_audios",
+    "music_na_required",
+    "single_subject_per_speech",
+    "min_segments",
+    "max_segments",
+    "_empty_visual_segments",
+    "declared_downstream_pictures",
+    "declared_downstream_videos",
+    "declared_downstream_audios",
+)
+
+
+def _mask_dialogue_only(text: str) -> str:
+    """Mask `<d>...</d>` dialogue spans via `mask_h3_tags` while keeping non-dialogue tags intact."""
+    if not text or "<" not in text:
+        return text
+    masked, meta = mask_h3_tags(text)
+    for tok, raw_tag in meta["tag_map"].items():
+        masked = masked.replace(tok, raw_tag)
+    return masked
+
+
+def validate_compiled_h3_prompt(prompt: str, config: dict[str, Any] | None = None, *, alias_errors_as_warnings: bool = False) -> dict[str, Any]:
     """Run preset-grounded deterministic H3 contract validation on a compiled prompt and return structured diagnostics."""
     cfg = config if isinstance(config, dict) else {}
     envelope = str(cfg.get("envelope") or ("standalone_4" if "integrated_multimodal_description:" in prompt else "reference_6"))
     errors: list[str] = []
     warnings: list[str] = []
+    alias_target = warnings if alias_errors_as_warnings else errors
+    dialogue_masked_prompt = _mask_dialogue_only(prompt)
 
     if _H3_MEDIA_RANGE_RE.search(prompt):
         errors.append("Media identifier ranges (e.g. '<Picture 1>-<Picture 3>') are forbidden; list every tag individually.")
-    if _H3_BAD_SUBJECT_SUFFIX_RE.search(prompt):
-        errors.append("Forbidden possessive or suffix attached directly to '<Subject N>' (e.g. \"<Subject 1>'s\").")
+    if _H3_BAD_SUBJECT_SUFFIX_RE.search(dialogue_masked_prompt):
+        alias_target.append("Forbidden possessive or suffix attached directly to '<Subject N>' (e.g. \"<Subject 1>'s\").")
     if cfg.get("storyboard_ban") and _H3_STORYBOARD_LEAK_RE.search(prompt):
         errors.append("Storyboard or comic-strip terminology leaked into compiled prompt.")
 
@@ -1933,20 +1972,31 @@ def validate_compiled_h3_prompt(prompt: str, config: dict[str, Any] | None = Non
 
     # Pronoun / bare-subject check strictly gated by preset alias_policy (NEVER flag sparse_allowed or relaxed presets!).
     alias_policy = cfg.get("alias_policy", "relaxed")
-    defined_subjects = set(re.findall(r"<Subject\s+\d+>", prompt))
-    if alias_policy in ("strict_ext", "strict_compact") and defined_subjects:
-        pronoun_re = _H3_PRONOUN_EXT_RE if alias_policy == "strict_ext" else _H3_PRONOUN_COMPACT_RE
+    if alias_policy in ("strict_ext", "strict_compact"):
         if sum_text:
-            sum_pm = pronoun_re.findall(sum_text)
+            masked_sum = _mask_dialogue_only(sum_text)
+            sum_pm = find_h3_pronoun_matches(masked_sum, alias_policy)
             if sum_pm:
-                errors.append(f"'summary:' uses banned pronoun/group word(s) {sorted(set(p.lower() for p in sum_pm))} under {alias_policy} alias policy.")
+                alias_target.append(f"'summary:' uses banned pronoun/group word(s) {sorted(set(p.lower() for p in sum_pm))} under {alias_policy} alias policy.")
+            sum_bm = _H3_BARE_SUBJECT_RE.findall(masked_sum)
+            if sum_bm:
+                alias_target.append(f"'summary:' uses bare subject token(s) {sorted(set(b.lower() for b in sum_bm))} without '<Subject N>' syntax.")
         for vis_line in re.findall(r"^\[VISUAL\]:\s*(.+)$", tl_section, re.MULTILINE):
-            pm = pronoun_re.findall(vis_line)
+            masked_vis = _mask_dialogue_only(vis_line)
+            pm = find_h3_pronoun_matches(masked_vis, alias_policy)
             if pm:
-                errors.append(f"[VISUAL] uses banned pronoun/group word(s) {sorted(set(p.lower() for p in pm))} under {alias_policy} alias policy.")
-            bm = _H3_BARE_SUBJECT_RE.findall(vis_line)
+                alias_target.append(f"[VISUAL] uses banned pronoun/group word(s) {sorted(set(p.lower() for p in pm))} under {alias_policy} alias policy.")
+            bm = _H3_BARE_SUBJECT_RE.findall(masked_vis)
             if bm:
-                errors.append(f"[VISUAL] uses bare subject token(s) {sorted(set(b.lower() for b in bm))} without '<Subject N>' syntax.")
+                alias_target.append(f"[VISUAL] uses bare subject token(s) {sorted(set(b.lower() for b in bm))} without '<Subject N>' syntax.")
+        for sp_line in re.findall(r"^\[SPEECH\]:\s*(.+)$", tl_section, re.MULTILINE):
+            masked_sp = _mask_dialogue_only(sp_line)
+            sp_pm = find_h3_pronoun_matches(masked_sp, alias_policy)
+            if sp_pm:
+                alias_target.append(f"[SPEECH] uses banned pronoun/group word(s) {sorted(set(p.lower() for p in sp_pm))} under {alias_policy} alias policy.")
+            sp_bm = _H3_BARE_SUBJECT_RE.findall(masked_sp)
+            if sp_bm:
+                alias_target.append(f"[SPEECH] uses bare subject token(s) {sorted(set(b.lower() for b in sp_bm))} without '<Subject N>' syntax.")
 
     if cfg.get("single_subject_per_speech"):
         for sp_line in re.findall(r"^\[SPEECH\]:\s*(.+)$", tl_section, re.MULTILINE):
@@ -1966,7 +2016,16 @@ def validate_compiled_h3_prompt(prompt: str, config: dict[str, Any] | None = Non
         if max_seg > 0 and seg_count > max_seg:
             errors.append(f"Timeline has {seg_count} segment(s), exceeding max_segments={max_seg}.")
 
-    return {"valid": len(errors) == 0, "envelope": envelope, "base_preset": cfg.get("base_preset", "auto"), "errors": errors, "warnings": warnings}
+    return {
+        "valid": len(errors) == 0,
+        "envelope": envelope,
+        "base_preset": cfg.get("base_preset", "auto"),
+        "alias_policy": alias_policy,
+        "errors": errors,
+        "warnings": warnings,
+        "autocorrections": [],
+        "flagged_lines": [],
+    }
 
 
 def compile_h3_json_to_prompt_state(
@@ -1975,6 +2034,7 @@ def compile_h3_json_to_prompt_state(
     tag_validation_policy: str = "raise_error",
     time_precision: int = 2,
     fallback_segment_duration: float = 2.5,
+    auto_correct_aliases: bool = True,
 ) -> tuple[str, str, str]:
     """Parse structured MiniMax H3 VLM JSON, validate bounds, rectify timeline, compile to exact preset envelope, and validate."""
     doc = _extract_h3_json_object(vlm_json)
@@ -2143,7 +2203,8 @@ def compile_h3_json_to_prompt_state(
                         else:
                             target = str(entry.get("media_target") or "").strip()
                             marker = str(entry.get("relationship_marker") or entry.get("marker") or "").strip()
-                        descriptor = _normalize_bare_h3_media_tags(str(entry.get("descriptor") or "").strip(), config)
+                        raw_descriptor = str(entry.get("descriptor") or "").strip()
+                        descriptor = raw_descriptor if policy == "ignore" else _normalize_bare_h3_media_tags(raw_descriptor, config)
                         if target and marker:
                             retention_lines.append(f"{target}: {marker} - {descriptor}" if descriptor else f"{target}: {marker}")
 
@@ -2390,36 +2451,68 @@ def compile_h3_json_to_prompt_state(
             cut_tol = max(0.0, float(config.get("scene_cut_tolerance", 0.5) if config.get("scene_cut_tolerance") is not None else 0.5))
             scene_cut_warnings, scene_cut_log_summary = _apply_detected_scene_cuts_to_segments(segments, raw_cfg_cuts, cut_tol, precision)
 
-    # Normalize bare Subject N / Picture N / Video N / Audio N references to canonical <...> tags when active.
+    # Normalize bare tags and run deterministic Tier 1 alias/possessive/pronoun autocorrection when active.
     defined_subject_ids = {int(d["id"]) for d in definitions if d.get("kind") == "subject" and isinstance(d.get("id"), int)}
     for entry in definitions:
-        if entry.get("raw"):
-            entry["raw"] = _normalize_bare_h3_media_tags(entry["raw"], config, defined_subject_ids)
-        if entry.get("text"):
-            entry["text"] = _normalize_bare_h3_media_tags(entry["text"], config, defined_subject_ids)
-    retention_lines = [_normalize_bare_h3_media_tags(line, config, defined_subject_ids) for line in retention_lines]
-    summary_caption = _normalize_bare_h3_media_tags(summary_caption, config, defined_subject_ids)
-    overall_soundscape = _normalize_bare_h3_media_tags(overall_soundscape, config, defined_subject_ids)
-    non_diegetic_music = _normalize_bare_h3_media_tags(non_diegetic_music, config, defined_subject_ids)
-    for seg in segments:
-        seg["visual"] = _normalize_bare_h3_media_tags(seg["visual"], config, defined_subject_ids)
-        seg["sounds"]["text"] = _normalize_bare_h3_media_tags(seg["sounds"]["text"], config, defined_subject_ids)
-        seg["music"]["text"] = _normalize_bare_h3_media_tags(seg["music"]["text"], config, defined_subject_ids)
-        sp_items = seg["speech"] if isinstance(seg["speech"], list) else [seg["speech"]]
-        for sp in sp_items:
-            if isinstance(sp, dict) and sp.get("enabled"):
-                if sp.get("subject"):
-                    sp["subject"] = _normalize_bare_h3_media_tags(sp["subject"], config, defined_subject_ids)
-                if sp.get("delivery"):
-                    sp["delivery"] = _normalize_bare_h3_media_tags(sp["delivery"], config, defined_subject_ids)
-                if sp.get("post_note"):
-                    sp["post_note"] = _normalize_bare_h3_media_tags(sp["post_note"], config, defined_subject_ids)
-                if sp.get("raw"):
-                    d_match = re.match(r"^(.*?)(<d>\[[^\]]*\]\s*.*?</d>)(.*)$", str(sp["raw"]), flags=re.DOTALL)
-                    if d_match:
-                        pre = _normalize_bare_h3_media_tags(d_match.group(1), config, defined_subject_ids)
-                        post = _normalize_bare_h3_media_tags(d_match.group(3), config, defined_subject_ids)
-                        sp["raw"] = f"{pre}{d_match.group(2)}{post}".strip()
+        if entry.get("kind") is None and entry.get("raw"):
+            for sid_str in _H3_SUBJECT_TAG_RE.findall(str(entry["raw"])):
+                defined_subject_ids.add(int(sid_str))
+
+    alias_policy = str((config or {}).get("alias_policy") or "relaxed")
+    autocorrections_log: list[dict[str, str]] = []
+    autocorrect_warnings: list[str] = []
+    tier1_flags: list[dict[str, Any]] = []
+
+    if policy != "ignore":
+        if auto_correct_aliases:
+            fields_bundle = {
+                "definitions": definitions,
+                "summary_caption": summary_caption,
+                "retention_lines": retention_lines,
+                "overall_soundscape": overall_soundscape,
+                "non_diegetic_music": non_diegetic_music,
+                "segments": segments,
+            }
+            autocorrections_log, autocorrect_warnings, tier1_flags = autocorrect_h3_compiled_fields(
+                fields_bundle,
+                defined_subject_ids=defined_subject_ids,
+                alias_policy=alias_policy,
+                config=config,
+                normalize_media_tags=True,
+                auto_correct_aliases=True,
+            )
+            summary_caption = fields_bundle["summary_caption"]
+            overall_soundscape = fields_bundle["overall_soundscape"]
+            non_diegetic_music = fields_bundle["non_diegetic_music"]
+        else:
+            for entry in definitions:
+                if entry.get("raw"):
+                    entry["raw"] = _normalize_bare_h3_media_tags(entry["raw"], config, defined_subject_ids)
+                if entry.get("text"):
+                    entry["text"] = _normalize_bare_h3_media_tags(entry["text"], config, defined_subject_ids)
+            retention_lines = [_normalize_bare_h3_media_tags(line, config, defined_subject_ids) for line in retention_lines]
+            summary_caption = _normalize_bare_h3_media_tags(summary_caption, config, defined_subject_ids)
+            overall_soundscape = _normalize_bare_h3_media_tags(overall_soundscape, config, defined_subject_ids)
+            non_diegetic_music = _normalize_bare_h3_media_tags(non_diegetic_music, config, defined_subject_ids)
+            for seg in segments:
+                seg["visual"] = _normalize_bare_h3_media_tags(seg["visual"], config, defined_subject_ids)
+                seg["sounds"]["text"] = _normalize_bare_h3_media_tags(seg["sounds"]["text"], config, defined_subject_ids)
+                seg["music"]["text"] = _normalize_bare_h3_media_tags(seg["music"]["text"], config, defined_subject_ids)
+                sp_items = seg["speech"] if isinstance(seg["speech"], list) else [seg["speech"]]
+                for sp in sp_items:
+                    if isinstance(sp, dict) and sp.get("enabled"):
+                        if sp.get("subject"):
+                            sp["subject"] = _normalize_bare_h3_media_tags(sp["subject"], config, defined_subject_ids)
+                        if sp.get("delivery"):
+                            sp["delivery"] = _normalize_bare_h3_media_tags(sp["delivery"], config, defined_subject_ids)
+                        if sp.get("post_note"):
+                            sp["post_note"] = _normalize_bare_h3_media_tags(sp["post_note"], config, defined_subject_ids)
+                        if sp.get("raw"):
+                            d_match = re.match(r"^(.*?)(<d>\[[^\]]*\]\s*.*?</d>)(.*)$", str(sp["raw"]), flags=re.DOTALL)
+                            if d_match:
+                                pre = _normalize_bare_h3_media_tags(d_match.group(1), config, defined_subject_ids)
+                                post = _normalize_bare_h3_media_tags(d_match.group(3), config, defined_subject_ids)
+                                sp["raw"] = f"{pre}{d_match.group(2)}{post}".strip()
 
     # Tag bound verification (honors flexible None bounds while rejecting <= 0 or > explicit max).
     if config and policy != "ignore":
@@ -2498,9 +2591,27 @@ def compile_h3_json_to_prompt_state(
     validation_cfg = dict(config) if config else {"envelope": envelope}
     if empty_visual_count > 0:
         validation_cfg["_empty_visual_segments"] = empty_visual_count
-    report = validate_compiled_h3_prompt(compiled_prompt, validation_cfg)
+    alias_errors_as_warnings = policy == "sanitize_and_warn"
+    report = validate_compiled_h3_prompt(compiled_prompt, validation_cfg, alias_errors_as_warnings=alias_errors_as_warnings)
+    if autocorrect_warnings:
+        report["warnings"].extend(autocorrect_warnings)
     if scene_cut_warnings:
         report["warnings"].extend(scene_cut_warnings)
+    report["autocorrections"] = autocorrections_log
+    report["flagged_lines"] = ([] if policy == "ignore" else detect_h3_flagged_lines(
+        compiled_prompt,
+        report,
+        defined_subject_ids=defined_subject_ids,
+        alias_policy=alias_policy,
+        tier1_flags=tier1_flags,
+    ))
+    persisted_validation_cfg: dict[str, Any] = {}
+    for k in _VALIDATION_CONFIG_KEYS:
+        if k in validation_cfg:
+            val = validation_cfg[k]
+            persisted_validation_cfg[k] = list(val) if isinstance(val, tuple) else val
+    persisted_validation_cfg["alias_errors_as_warnings"] = alias_errors_as_warnings
+    report["validation_config"] = persisted_validation_cfg
     final_shots = max((int(seg.get("shot", 1)) for seg in segments), default=1)
     total_dur = float(segments[-1]["end"]) if segments else 0.0
     cut_part = f" | scene_cuts={scene_cut_log_summary}" if scene_cut_log_summary else ""

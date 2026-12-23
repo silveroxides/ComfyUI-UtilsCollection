@@ -213,6 +213,7 @@ class SamplingUtils(ComfyExtension):
             UC_MiniMaxH3DiffusionCache,
             UC_ConditioningConsensusBlend,
             UC_TextGenerate,
+            UC_MiniMaxH3PromptRepair,
             UC_TextGenerateQwen35SystemPrompt,
             UC_ColorConvertNode,
             UC_ExtractBoundingBox,

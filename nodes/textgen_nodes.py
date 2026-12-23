@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from enum import Enum
@@ -9,6 +10,8 @@ from comfy.text_encoders.qwen_vl import qwen2vl_mrope_position_ids
 from comfy_api.latest import io
 
 from ..helpers.encoder_helpers import evaluate_tensor_expression, fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
+from ..helpers.minimax_h3_autocorrect_helpers import apply_h3_repair_output, build_h3_repair_messages
+from ..helpers.minimax_h3_response_schema_helpers import get_minimax_h3_preset_spec
 from ..helpers.textgen_helpers import (
     GenerationEarlyStop,
     _qwen_execution_context,
@@ -25,6 +28,7 @@ from ..helpers.textgen_helpers import (
     schema_guided_generation_context,
     scoped_textgen_attention_backend,
 )
+from ..helpers.textgen_helpers import _load_qwen_generation_model as _load_qwen_textgen_model
 from ..helpers.vlm_token_prune_helpers import read_vlm_token_prune_config, strip_excessive_formatting_filler
 
 VisualFusionConfig = io.Custom("VISUAL_FUSION_CONFIG")
@@ -1071,3 +1075,166 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
         if schema_active:
             generated_text, _ = conform_and_validate_response_schema(generated_text, response_schema)
         return io.NodeOutput(generated_text)
+
+
+class UC_MiniMaxH3PromptRepair(io.ComfyNode):
+    """Text-only Qwen3.5 repair pass for MiniMax H3 lines still flagged after deterministic Tier 1 autocorrection."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="UC_MiniMaxH3PromptRepair",
+            display_name="H3 Prompt Repair",
+            category="advanced/textgen",
+            description="Fixes leftover multi-subject pronouns and subject-tag mistakes flagged by H3 JSON to Prompt using your loaded Qwen text model. Passes clean prompts straight through without loading the model.",
+            search_aliases=["h3 prompt repair", "minimax h3 repair", "pronoun repair", "alias autocorrect"],
+            inputs=[
+                io.Clip.Input("clip", tooltip="Qwen language model used to rewrite only the lines flagged with leftover pronoun or subject-tag warnings."),
+                io.String.Input("prompt", force_input=True, tooltip="Compiled MiniMax H3 prompt from H3 JSON to Prompt."),
+                io.String.Input("prompt_state", force_input=True, tooltip="Structured prompt state JSON from H3 JSON to Prompt so repaired lines stay in sync with prompt builder outputs."),
+                io.String.Input("validation_report", force_input=True, tooltip="Validation report JSON from H3 JSON to Prompt. If no lines are flagged, this node passes everything through unchanged without using GPU memory."),
+            ],
+            outputs=[
+                io.String.Output("prompt", display_name="prompt", tooltip="Repaired MiniMax H3 prompt, or the original prompt unchanged when no lines were flagged."),
+                io.String.Output("prompt_state", display_name="prompt_state", tooltip="Updated prompt state JSON matching the repaired prompt."),
+                io.String.Output("validation_report", display_name="validation_report", tooltip="Updated validation report JSON after checking any repaired lines."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, clip, prompt: str, prompt_state: str, validation_report: str) -> io.NodeOutput:
+        try:
+            report = json.loads(validation_report) if isinstance(validation_report, str) and validation_report.strip() else {}
+        except Exception:
+            report = {}
+        if not isinstance(report, dict):
+            report = {}
+
+        flagged_lines = report.get("flagged_lines") or []
+        if not isinstance(flagged_lines, list) or not flagged_lines:
+            return io.NodeOutput(prompt, prompt_state, validation_report)
+
+        parsed_state = None
+        if isinstance(prompt_state, str) and prompt_state.strip():
+            try:
+                parsed_state = json.loads(prompt_state)
+            except Exception:
+                parsed_state = None
+
+        state_obj = parsed_state if isinstance(parsed_state, dict) else None
+        has_summary_dict = isinstance(state_obj.get("summary"), dict) if state_obj is not None else False
+        segments_val = state_obj.get("segments") if state_obj is not None else None
+        has_nonempty_segments = isinstance(segments_val, list) and len(segments_val) > 0
+        if state_obj is None or (not has_summary_dict and not has_nonempty_segments):
+            skip_msg = "Tier 2 repair skipped: prompt_state is empty, invalid JSON, or lacks repairable summary/segments."
+            logging.warning("[UC_MiniMaxH3PromptRepair] %s", skip_msg)
+            warnings_list = report.get("warnings")
+            if not isinstance(warnings_list, list):
+                warnings_list = []
+                report["warnings"] = warnings_list
+            if skip_msg not in warnings_list:
+                warnings_list.append(skip_msg)
+            return io.NodeOutput(prompt, prompt_state, json.dumps(report, ensure_ascii=False))
+
+        subject_defs: list[str] = []
+        defined_subject_ids: set[int] = set()
+        raw_defs = state_obj.get("definitions") or state_obj.get("subjects") or []
+        if isinstance(raw_defs, list):
+            for entry in raw_defs:
+                if isinstance(entry, str) and entry.strip():
+                    line = entry.strip()
+                    subject_defs.append(line)
+                    for sid_str in re.findall(r"<Subject\s+([1-9][0-9]*)>", line):
+                        defined_subject_ids.add(int(sid_str))
+                elif isinstance(entry, dict):
+                    raw_text = str(entry.get("raw") or "").strip()
+                    if entry.get("kind") == "subject" and isinstance(entry.get("id"), int):
+                        defined_subject_ids.add(int(entry["id"]))
+                    if raw_text:
+                        subject_defs.append(raw_text)
+                        for sid_str in re.findall(r"<Subject\s+([1-9][0-9]*)>", raw_text):
+                            defined_subject_ids.add(int(sid_str))
+                    elif entry.get("kind", entry.get("type", "subject")) == "subject":
+                        d_id = entry.get("id")
+                        details = str(entry.get("text") or "").strip()
+                        if isinstance(d_id, int):
+                            defined_subject_ids.add(d_id)
+                            if details.startswith(("is ", "are ")):
+                                subject_defs.append(f"<Subject {d_id}> {details}")
+                            elif details:
+                                subject_defs.append(f"<Subject {d_id}> is {details}")
+                            else:
+                                subject_defs.append(f"<Subject {d_id}> is a primary visual subject.")
+
+        if not subject_defs and isinstance(prompt, str) and prompt.strip():
+            sec_m = re.search(
+                r"^subject_definitions:\s*\n(.*?)(?=^(?:summary|retention_analysis|detailed_description|integrated_multimodal_description|overall_soundscape|non_diegetic_music):|\Z)",
+                prompt,
+                re.MULTILINE | re.DOTALL,
+            )
+            if sec_m:
+                for raw_line in sec_m.group(1).splitlines():
+                    line = raw_line.strip()
+                    if line:
+                        subject_defs.append(line)
+                        for sid_str in re.findall(r"<Subject\s+([1-9][0-9]*)>", line):
+                            defined_subject_ids.add(int(sid_str))
+
+        raw_cfg = report.get("validation_config")
+        if isinstance(raw_cfg, dict) and raw_cfg:
+            validation_cfg = dict(raw_cfg)
+        else:
+            preset_name = report.get("base_preset")
+            validation_cfg = dict(get_minimax_h3_preset_spec(preset_name)) if preset_name else {}
+            if report.get("envelope") and not validation_cfg.get("envelope"):
+                validation_cfg["envelope"] = report["envelope"]
+            if report.get("alias_policy") and not validation_cfg.get("alias_policy"):
+                validation_cfg["alias_policy"] = report["alias_policy"]
+        for tag_key in ("def_tags", "ret_tags"):
+            if isinstance(validation_cfg.get(tag_key), list):
+                validation_cfg[tag_key] = tuple(validation_cfg[tag_key])
+
+        sys_msg, user_msg, masked_items = build_h3_repair_messages(subject_defs, flagged_lines)
+        if not masked_items:
+            return io.NodeOutput(prompt, prompt_state, validation_report)
+
+        temp = MODEL_TEMPLATES["qwen35"]
+        full_prompt = ""
+        if sys_msg and sys_msg.strip():
+            full_prompt += temp["system_prefix"] + sys_msg + temp["system_suffix"]
+        full_prompt += temp["user_prefix"] + user_msg + temp["user_suffix"]
+        full_prompt += temp["assistant_prefix"]
+        if temp["suppress_thinking"]:
+            full_prompt += temp["suppress_thinking"]
+
+        tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=False)
+        _, device = _load_qwen_textgen_model(clip, tokens=tokens, mtp=False)
+        max_length = max(256, min(2048, len(user_msg) // 2 + 128))
+        with _qwen_execution_context(clip, device):
+            for _mtp_try in range(2):
+                try:
+                    generated_ids = clip.generate(tokens, do_sample=False, max_length=max_length, mtp=False)
+                    break
+                except RuntimeError as exc:
+                    if _mtp_try == 0 and is_mtp_cudagraph_pin_error(exc):
+                        logging.warning("[UC_MiniMaxH3PromptRepair] Core failed CUDA graph capture on an unpinned CPU tensor during MTP; retrying once with mtp=False.")
+                        continue
+                    raise
+        raw_output = clip.decode(generated_ids, skip_special_tokens=True)
+
+        repaired_prompt, repaired_state_str, updated_report = apply_h3_repair_output(
+            raw_output,
+            masked_items,
+            state_obj,
+            defined_subject_ids=defined_subject_ids,
+            validation_cfg=validation_cfg,
+            incoming_report=report,
+        )
+        logging.info(
+            "[UC_MiniMaxH3PromptRepair] flagged=%d | repaired=%d | remaining_flagged=%d | valid=%s",
+            len(flagged_lines),
+            sum(1 for a in updated_report.get("autocorrections", []) if a.get("rule") == "tier2_qwen_repair"),
+            len(updated_report.get("flagged_lines", [])),
+            updated_report.get("valid"),
+        )
+        return io.NodeOutput(repaired_prompt, repaired_state_str, json.dumps(updated_report, ensure_ascii=False))

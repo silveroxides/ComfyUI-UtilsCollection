@@ -771,13 +771,14 @@ class UC_MiniMaxH3JSONToPrompt(io.ComfyNode):
             node_id="UC_MiniMaxH3JSONToPrompt",
             display_name="H3 JSON to Prompt",
             category="advanced/text",
-            description="Turns structured JSON from an image/video AI helper (VLM) into a ready-to-use MiniMax H3 prompt, checking media tags and cleaning up scene timestamps.",
+            description="Turns structured JSON from an image/video AI helper (VLM) into a ready-to-use MiniMax H3 prompt, fixing common subject-tag wording mistakes, checking media tags, and cleaning up scene timestamps.",
             inputs=[
                 io.String.Input("vlm_json", multiline=True, dynamic_prompts=False, default="", tooltip="JSON text from a Gemini or vision-language node using H3 VLM Schema Presets. Extra code-block marks or surrounding text are removed automatically."),
                 MiniMaxH3CoordinatorConfig.Input("coordinator_config", tooltip="Settings connected from H3 VLM Schema Presets. Tells this node which prompt layout to expect, how many images/videos/audio clips are allowed, and which checks to run."),
                 io.Combo.Input("tag_validation_policy", options=list(MINIMAX_H3_TAG_VALIDATION_POLICIES), default="raise_error", tooltip="What to do if the JSON mentions more images, videos, or audio clips than coordinator_config allows: 'raise_error' stops and explains why, 'sanitize_and_warn' removes the extra tags and shows a warning, and 'ignore' leaves all tags as they are."),
                 io.Int.Input("time_precision", default=2, min=2, max=3, step=1, tooltip="Number of decimal places for timeline timestamps: 2 formats times as 00.00s and 3 formats times as 00.000s."),
                 io.Float.Input("fallback_segment_duration", default=2.5, min=0.5, max=10.0, step=0.1, tooltip="Default segment length in seconds used only when a timeline entry is missing valid start or end timestamps. Defaults to 2.5 seconds."),
+                io.Boolean.Input("auto_correct_aliases", default=True, tooltip="Automatically fixes common subject tag mistakes, such as turning possessives like <Subject 1>'s coat into 'the coat of <Subject 1>' and replacing single-subject pronouns with <Subject 1>, before validating the prompt. Turn off to keep the original wording unchanged."),
             ],
             outputs=[
                 io.String.Output("prompt", display_name="prompt", tooltip="Finished MiniMax H3 prompt formatted to match the active preset. Connect this straight to your MiniMax H3 video encoder node."),
@@ -787,13 +788,14 @@ class UC_MiniMaxH3JSONToPrompt(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, vlm_json: str, coordinator_config=None, tag_validation_policy: str = "raise_error", time_precision: int = 2, fallback_segment_duration: float = 2.5) -> io.NodeOutput:
+    def execute(cls, vlm_json: str, coordinator_config=None, tag_validation_policy: str = "raise_error", time_precision: int = 2, fallback_segment_duration: float = 2.5, auto_correct_aliases: bool = True) -> io.NodeOutput:
         compiled_prompt, prompt_state, validation_report = compile_h3_json_to_prompt_state(
             vlm_json=vlm_json,
             coordinator_config=coordinator_config,
             tag_validation_policy=tag_validation_policy,
             time_precision=time_precision,
             fallback_segment_duration=fallback_segment_duration,
+            auto_correct_aliases=auto_correct_aliases,
         )
         return io.NodeOutput(compiled_prompt, prompt_state, validation_report)
 
@@ -1393,6 +1395,7 @@ class UC_EncoderNodesGuide(io.ComfyNode):
                                               "The visible `vlm_resolution` independently prepares every Qwen copy. Frame VAE pixels continue to follow the generation canvas, and native references independently follow `ref_image_size`: `match` limits reference area to the generation canvas and `max` limits the short edge to 2048 pixels. The prompt is passed directly to the native H3 tokenizer without a system template.\n\n"
                                               "The generic advanced visual encoders also recognize `qwen3vl_32b` and use its raw `<Picture N>:` presentation, but provide Qwen-only visual conditioning. They do not create `minimax_keyframes` or an H3 latent. Their numbered placeholders and fused visual slot retain normal behavior. Keep `ref_latent_mode` off; H3 output must resolve to one conditioning batch.\n\n"
                                               "For segmented reference-video workflows paired with one full-video Gemini prompt, connect `UC_H3RefVideoSegments.scene_cuts` (full-video cuts, not `scene_cuts_list`) into `UC_MiniMaxH3VLMResponseSchemaPresets.detected_scene_cuts`, compile with `UC_MiniMaxH3JSONToPrompt`, slice that prompt with `UC_MiniMaxH3TimelineWindowSplitter` (`mode=clip_continuation`, `segment_lengths=lengths`, `tail_frames=tail_frames`, `trim_trailing_frames=trim_trailing_frames`), encode `window_prompts` + `lengths` (+ `frames_list`/`audio_list` when applicable) on `UC_MiniMaxH3ClipContinuationEncoder` with `context_config` unplugged, and sample `positive` + `latent` + `tail_frames` in `UC_MiniMaxH3ClipContinuationSampler`.\n\n"
+                                              "On `UC_MiniMaxH3JSONToPrompt`, keep `auto_correct_aliases` enabled to fix common `<Subject N>` possessives, contractions, and single-subject pronouns before validation. When multi-subject pronoun warnings still appear in `validation_report`, optionally connect `UC_MiniMaxH3PromptRepair` downstream with your loaded Qwen model to rewrite only the flagged lines.\n\n"
                                               "### System Edit Text Encode (Advanced)\n\n"
                                               "- `image_input_N` inserts the matching connected image at that prompt position.\n"
                                               "- A pipe expression such as `|a + b|` evaluates an image-tensor expression and inserts its result at that position.\n"
