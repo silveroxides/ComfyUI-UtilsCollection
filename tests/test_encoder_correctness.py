@@ -674,28 +674,46 @@ def test_minimax_h3_fusion_selector_preserves_legacy_defaults(monkeypatch, legac
 
 def test_minimax_h3_list_batch_execution_and_disabled_fusion(monkeypatch):
     calls = []
+    batch_caching = []
 
     def mock_execute(*args, **kwargs):
         prompt = kwargs.get("prompt", args[2] if len(args) > 2 else None)
-        calls.append({"prompt": prompt, "token_fusion": kwargs.get("token_fusion")})
+        calls.append({
+            "prompt": prompt,
+            "token_fusion": kwargs.get("token_fusion"),
+            "fusion_images": kwargs.get("fusion_images"),
+            "reference_images": kwargs.get("reference_images"),
+            "extra_keys": {k
+                           for k in kwargs if "reference_image_" in k},
+        })
         return [[torch.zeros(1, 4, 16), {}]], {"samples": torch.zeros(1, 16, 4, 4)}
 
+    orig_exec = encoder_nodes.execute_advanced_minimax_h3_image_to_video
     monkeypatch.setattr(encoder_nodes, "execute_advanced_minimax_h3_image_to_video", mock_execute)
 
     def mock_batch(items, **kwargs):
+        batch_caching.append(kwargs.get("enable_caching"))
         for it in items:
             mock_execute(**it)
         return [[[torch.zeros(1, 4, 16), {}]] for _ in items], [{"samples": torch.zeros(1, 16, 4, 4)} for _ in items], [0 for _ in items]
 
     monkeypatch.setattr(encoder_nodes, "execute_batch_minimax_h3_image_to_video", mock_batch)
 
-    # 1. Test "off" and "disabled" normalize to token_fusion=False
-    UC_AdvancedMiniMaxH3ImageToVideo.execute(object(), prompt="single", fusion_method="off")
-    assert calls[-1]["token_fusion"] is False
-    UC_AdvancedMiniMaxH3ImageToVideo.execute(object(), prompt="single", fusion_method="disabled")
-    assert calls[-1]["token_fusion"] is False
+    img_a = torch.zeros(1, 4, 4, 3)
+    img_b = torch.ones(1, 4, 4, 3)
+    fusion_dict = {"fusion_image_1": img_a}
 
-    # 2. Test ComfyUI list call with batch of 2 prompts and list-wrapped parameters
+    # 1. Test "off" and "disabled" normalize to token_fusion=False and suppress fusion_images
+    UC_AdvancedMiniMaxH3ImageToVideo.execute(object(), prompt="single", fusion_images=fusion_dict, fusion_method="off")
+    assert calls[-1]["token_fusion"] is False and calls[-1]["fusion_images"] is None
+    UC_AdvancedMiniMaxH3ImageToVideo.execute(object(), prompt="single", fusion_images=fusion_dict, fusion_method="disabled")
+    assert calls[-1]["token_fusion"] is False and calls[-1]["fusion_images"] is None
+    UC_AdvancedMiniMaxH3ImageToVideo.execute(object(), prompt="single", fusion_images=fusion_dict, fusion_method=None, reference_image_1=img_a, **{"reference_images.reference_image_2": img_b})
+    assert calls[-1]["fusion_images"] == fusion_dict
+    assert calls[-1]["reference_images"] == {"reference_image_1": img_a, "reference_image_2": img_b}
+    assert not calls[-1]["extra_keys"]
+
+    # 2. Test ComfyUI list call with batch of 2 prompts, list-wrapped parameters, flat ref link, and disabled fusion
     calls.clear()
     out = UC_AdvancedMiniMaxH3ImageToVideo.execute(
         clip=[object()],
@@ -703,13 +721,25 @@ def test_minimax_h3_list_batch_execution_and_disabled_fusion(monkeypatch):
         width=[1344],
         height=[768],
         length=[124],
-        fusion_method=["conds_fusion"],
+        fusion_images=[fusion_dict],
+        fusion_method=["disabled"],
+        reference_image_1=[img_a],
     )
     assert len(calls) == 2
     assert calls[0]["prompt"] == "prompt_alpha"
     assert calls[1]["prompt"] == "prompt_beta"
+    assert calls[0]["fusion_images"] is None and calls[1]["fusion_images"] is None
+    assert calls[0]["reference_images"] == {"reference_image_1": img_a}
+    assert not calls[0]["extra_keys"]
     assert len(out.args[0]) == 2  # list of 2 conditionings
     assert len(out.args[1]) == 2  # list of 2 latents
+
+    # 3. Test enable_caching=[None] coalesces to "all" on batch dispatch
+    monkeypatch.setattr(encoder_nodes, "execute_advanced_minimax_h3_image_to_video", orig_exec)
+    UC_AdvancedMiniMaxH3ImageToVideo.execute(clip=[object()], prompt=["p"], enable_caching=[None])
+    assert batch_caching[-1] == "all"
+    encoder_nodes.UC_MiniMaxH3ClipContinuationEncoder.execute(clip=[object()], prompt=["p"], enable_caching=[None])
+    assert batch_caching[-1] == "all"
 
 
 def test_continuation_encoder_list_batch_execution(monkeypatch):
@@ -1123,7 +1153,7 @@ def test_ref_media_temporal_fusion_execution():
             assert entry == alt
             assert torch.all(tensor[:, start:end] == (2.0 if entry[0] == "subject" else 1.0))
     assert count == 1
-    assert metadata["uc_minimax_h3_vlm_layout"]["prompt_start"] == tensor.shape[1]
+    assert metadata["uc_minimax_h3_vlm_layout"]["prompt_start"] == tensor.shape[1] - 1
 
 
 def test_minimax_h3_ref_media_image_to_video_with_all_reference_types():
@@ -1422,6 +1452,10 @@ def test_minimax_h3_media_config_schema_and_payload():
     assert cfg_out["temporal_fusion_mode"] == "token_fusion"
     assert cfg_out["text_blend_config"] == {"blend_preset": "custom"}
     assert cfg_out["temporal_visual_fusion_config"] == {"visual_fusion_method": "spatial-checkerboard"}
+    default_cfg = UC_MiniMaxH3MediaConfig.execute(legacy_unused=["x"]).args[0]
+    assert default_cfg["video_reference_resolution"] == 512
+    assert default_cfg["video_latent_fps"] == 24.0
+    assert default_cfg["refine_steps"] == 200
     assert inputs["video_latent_mode"].default == "full video"
     assert inputs["video_latent_mode"].options == ["full video", "pooled", "refined", "off"]
     assert "video_latent_keyframes" not in inputs
@@ -5145,3 +5179,247 @@ def test_advanced_visual_conditioning_outputs_latent():
     assert isinstance(latent, dict)
     assert "samples" in latent
     assert torch.is_tensor(latent["samples"])
+
+
+def test_minimax_h3_continuation_anchor_prefix_single_injection(monkeypatch):
+
+    class MockVAE:
+
+        @staticmethod
+        def encode(frames):
+            t_lat = 2 + max(0, (frames.shape[0] - 5) // 17) * 5
+            return torch.zeros(1, 24, t_lat, frames.shape[1] // 16, frames.shape[2] // 16)
+
+    tail = torch.zeros(5, 32, 64, 3)
+    cont_media = {"format_version": 1, "frame_rate": 24, "frames": tail, "media_type": "video only", "video_merge_mode": "replace"}
+    ref_img = torch.zeros(1, 32, 64, 3)
+    fusion_img = torch.ones(1, 32, 64, 3)
+    vf_cfg = {"visual_fusion_method": "spatial-checkerboard", "visual_block_size": 2, "dither_ratio": 0.5, "seed": 0, "visual_encoder_path": "grid-deepstack"}
+
+    # conds_fusion end-to-end
+    clip_cf = _MiniMaxH3TestClip()
+    cond_cf, _ = UC_AdvancedMiniMaxH3ImageToVideo.execute(
+        clip_cf,
+        MockVAE(),
+        "walk",
+        64,
+        32,
+        22,
+        reference_images={
+            "reference_image_1": ref_img
+        },
+        fusion_images={
+            "fusion_image_1": fusion_img
+        },
+        visual_fusion_config=vf_cfg,
+        fusion_method="conds_fusion",
+        continuation_media=cont_media,
+        ref_image_size="match",
+        vlm_resolution=0,
+        vlm_video_resolution=0,
+        enable_caching="disabled",
+    ).args
+    entries_cf = clip_cf.encoded_tokens[0]["qwen3vl_32b"][0]
+    anchor_cf = "".join(e[0] for e in entries_cf if isinstance(e[0], str))
+    assert anchor_cf.count("For the target video, at 00.00s into the target video,") == 1
+    assert "<Picture 2> is fully referenced." in anchor_cf
+    expected_len = len(encoder_helpers._minimax_h3_text_entries(clip_cf, encoder_helpers.minimax_h3_continuation_anchor_prefix(0, 2) + "walk"))
+    assert cond_cf[0][1]["uc_minimax_h3_vlm_layout"]["prompt_start"] == cond_cf[0][0].shape[1] - expected_len
+
+    # token_fusion token-capture check
+    captured = {}
+    clip_tf = _MiniMaxH3TestClip()
+
+    def _capture_slots(_clip, canonical_tokens, slot_sources, *_a, **_kw):
+        captured["canonical"] = canonical_tokens
+        captured["alternatives"] = slot_sources[0][1]
+        return _clip.encode_from_tokens_scheduled(canonical_tokens)
+
+    monkeypatch.setattr(encoder_helpers, "encode_token_fused_visual_slots", _capture_slots)
+    cond_tf, _ = UC_AdvancedMiniMaxH3ImageToVideo.execute(
+        clip_tf,
+        MockVAE(),
+        "walk",
+        64,
+        32,
+        22,
+        reference_images={
+            "reference_image_1": ref_img
+        },
+        fusion_images={
+            "fusion_image_1": fusion_img
+        },
+        visual_fusion_config=vf_cfg,
+        fusion_method="token_fusion",
+        continuation_media=cont_media,
+        ref_image_size="match",
+        vlm_resolution=0,
+        vlm_video_resolution=0,
+        enable_caching="disabled",
+    ).args
+    for tok_dict in (captured["canonical"], *captured["alternatives"]):
+        txt = "".join(e[0] for e in tok_dict["qwen3vl_32b"][0] if isinstance(e[0], str))
+        assert txt.count("For the target video, at 00.00s into the target video,") == 1
+        assert "<Picture 2> is fully referenced." in txt
+    assert cond_tf[0][1]["uc_minimax_h3_vlm_layout"]["prompt_start"] == cond_tf[0][0].shape[1] - expected_len
+
+
+def test_minimax_h3_continuation_audio_only_latent_trim_and_media_tag(monkeypatch):
+    import comfy.nested_tensor
+
+    class MockVAE:
+
+        @staticmethod
+        def encode(frames):
+            t_lat = 2 + max(0, (frames.shape[0] - 5) // 17) * 5
+            return torch.zeros(1, 24, t_lat, frames.shape[1] // 16, frames.shape[2] // 16)
+
+    class MockAudioVAE:
+        audio_sample_rate = 32000
+        downscale_ratio = 800
+
+        def __init__(self):
+            self.recorded = []
+
+        def encode(self, samples):
+            self.recorded.append(int(samples.shape[1]))
+            return torch.zeros(1, 32, 2, max(1, samples.shape[1] // 800))
+
+    # 1. "audio only" continuation allows first_frame and scales raw cont_audio sample rate (48kHz -> 32kHz)
+    cont_audio_48k = {"waveform": torch.ones(1, 2, 48000), "sample_rate": 48000}
+    cont_audio_only = {"format_version": 1, "frame_rate": 24, "frames": torch.zeros(5, 32, 64, 3), "audio": cont_audio_48k, "media_type": "audio only", "tail_frames": 22}
+    track_32k = {"waveform": torch.ones(1, 2, 64000), "sample_rate": 32000}
+    audio_vae = MockAudioVAE()
+    clip = _MiniMaxH3TestClip()
+    cond, _ = UC_AdvancedMiniMaxH3ImageToVideo.execute(
+        clip,
+        MockVAE(),
+        "speak",
+        64,
+        32,
+        22,
+        first_frame=torch.zeros(1, 32, 64, 3),
+        audio=track_32k,
+        audio_vae=audio_vae,
+        continuation_media=cont_audio_only,
+        audio_merge_mode="replace",
+        ref_image_size="match",
+        vlm_resolution=0,
+        enable_caching="disabled",
+    ).args
+    assert any(kf["resolved_frame_index"] == 0 and "latent" in kf for kf in cond[0][1]["minimax_keyframes"])
+    assert audio_vae.recorded[0] == 32000  # 64000 - round(48000 * 32000 / 48000)
+
+    # 2. Latent-saved continuation trims overlap audio only when media_type != "video only"
+    lat_v = torch.zeros(1, 24, 7, 2, 4)
+    lat_a = torch.zeros(1, 32, 2, 40)
+    latent_cont = {"samples": comfy.nested_tensor.NestedTensor((lat_v, lat_a))}
+    item_base = {
+        "clip": _MiniMaxH3TestClip(),
+        "vae": MockVAE(),
+        "audio_vae": MockAudioVAE(),
+        "prompt": "",
+        "width": 64,
+        "height": 32,
+        "length": 22,
+        "audio": track_32k,
+        "audio_merge_mode": "replace",
+    }
+    with encoder_helpers.H3EncoderCache("disabled") as cache:
+        res_va = encoder_helpers._minimax_h3_stage0_prepare(dict(item_base, continuation_media={"latent": latent_cont, "media_type": "video+audio", "tail_frames": 22}), cache)
+        res_vo = encoder_helpers._minimax_h3_stage0_prepare(dict(item_base, continuation_media={"latent": latent_cont, "media_type": "video only", "tail_frames": 22}), cache)
+    assert res_va["active_audio_tracks"][0]["waveform"].shape[-1] < 64000
+    assert res_vo["active_audio_tracks"][0]["waveform"].shape[-1] == 64000
+
+    # 3. Empty prompt + media_config emits standard pad token instead of [[]]
+    empty_tokens = encoder_helpers.tokenize_minimax_h3_media_prompt(_MiniMaxH3TestClip(), "", [], (), "0.0s", encoder_helpers.MINIMAX_H3_MEDIA_STRUCTURE)
+    assert len(empty_tokens["qwen3vl_32b"][0]) == 1
+
+    # 4. Pixel continuation tail passes media="video" to cache.encode_vae
+    seen_media = []
+    orig_encode_vae = encoder_helpers.H3EncoderCache.encode_vae
+
+    def spy_encode_vae(self, vae, samples, media="image"):
+        seen_media.append((samples.shape[0], media))
+        return orig_encode_vae(self, vae, samples, media=media)
+
+    monkeypatch.setattr(encoder_helpers.H3EncoderCache, "encode_vae", spy_encode_vae)
+    tail_cont = {"format_version": 1, "frame_rate": 24, "frames": torch.zeros(5, 32, 64, 3), "media_type": "video only"}
+    UC_AdvancedMiniMaxH3ImageToVideo.execute(_MiniMaxH3TestClip(), MockVAE(), "go", 64, 32, 22, continuation_media=tail_cont, vlm_resolution=0, enable_caching="disabled")
+    assert (5, "video") in seen_media
+
+
+def test_h3_encoder_cache_multi_clip_identity_and_scheduled_hooks(tmp_path, monkeypatch):
+    from utils_collection_encoder_test.helpers import minimax_h3_cache_helpers as cache_helpers
+
+    monkeypatch.setattr(cache_helpers.folder_paths, "get_temp_directory", lambda: str(tmp_path))
+
+    class FakeKeyframe:
+
+        def __init__(self, strength, start_percent, guarantee_steps=1):
+            self.strength = strength
+            self.start_percent = start_percent
+            self.guarantee_steps = guarantee_steps
+
+    class FakeHook:
+
+        def __init__(self, ref, strength):
+            self.hook_ref = ref
+            self.hook_type = "weight"
+            self.hook_scope = "all"
+            self._strength_clip = strength
+            self.strength = strength
+            self.hook_keyframe = types.SimpleNamespace(keyframes=[FakeKeyframe(strength, 0.0)])
+
+    class FakeHookGroup:
+
+        def __init__(self, hooks):
+            self.hooks = hooks
+
+        def get_hooks_for_clip_schedule(self):
+            return [((0.0, 1.0), [(hook, hook.hook_keyframe.keyframes[0]) for hook in self.hooks])]
+
+    class SharedModelClip:
+
+        def __init__(self, cond_stage_model, tag, forced_hooks=None):
+            self.cond_stage_model = cond_stage_model
+            self.tokenizer = cond_stage_model
+            self.layer_idx = None
+            self.tokenizer_options = {}
+            self.use_clip_schedule = forced_hooks is not None
+            self.apply_hooks_to_conds = True
+            self.patcher = types.SimpleNamespace(
+                patches_uuid=tag,
+                forced_hooks=forced_hooks,
+                object_patches={},
+                additional_models={},
+            )
+
+        def add_hooks_to_dict(self, meta):
+            return meta
+
+    shared_model = types.SimpleNamespace(
+        enable_attention_masks=False,
+        layer="last",
+        layer_idx=None,
+        layer_norm_hidden_state=True,
+        zero_out_masked=False,
+        return_projected_pooled=False,
+        return_attention_masks=False,
+    )
+    hook_a = FakeHook("lora_a", 0.5)
+    clip_a = SharedModelClip(shared_model, "patch_a", forced_hooks=FakeHookGroup([hook_a]))
+    clip_b = SharedModelClip(shared_model, "patch_b", forced_hooks=None)
+    computed = []
+    with cache_helpers.H3EncoderCache("all") as cache:
+        clip_a = cache.prepare_clip(clip_a)
+        clip_b = cache.prepare_clip(clip_b)
+        out_a = cache.encode_scheduled(clip_a, {"q": [[(1, 1.0)]]}, "grid-deepstack", lambda: (computed.append("a"), [[torch.full((1, 2), 1.0), {}]])[1])
+        out_b = cache.encode_scheduled(clip_b, {"q": [[(1, 1.0)]]}, "grid-deepstack", lambda: (computed.append("b"), [[torch.full((1, 2), 2.0), {}]])[1])
+        assert computed == ["a", "b"]
+        assert float(out_a[0][0].mean()) == 1.0
+        assert float(out_b[0][0].mean()) == 2.0
+        assert cache.misses["encoded_section"] == 2
+        direct_calls = []
+        cache.encode_preprocessed(shared_model, torch.zeros(1, 2, 2), None, 2, [], "grid-deepstack", None, lambda: (direct_calls.append(1), (torch.zeros(1, 2, 2), {}))[1])
+        assert direct_calls == [1]

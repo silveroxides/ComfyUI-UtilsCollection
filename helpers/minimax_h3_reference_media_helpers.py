@@ -25,9 +25,11 @@ from comfy.text_encoders.minimax import token_tags_from_embeds_info
 from .encoder_helpers import (
     MINIMAX_H3_TEMPORAL_FUSION_MODES,
     _active_clip_model,
+    _conditioning_token_span,
     _encode_preprocessed_clip_model,
     _encode_scheduled_with_visual_path,
     _minimax_h3_equivalent_square_pool_shape,
+    _minimax_h3_text_entries,
     _position_biased_similarity_scores,
     _resolve_clip_transformer,
     build_token_to_conditioning_map,
@@ -36,6 +38,7 @@ from .encoder_helpers import (
     minimax_h3_reference_video_size,
     qwen3vl_visual_encoder_path,
     resolve_consensus_blend_settings,
+    strip_contextual_weight_syntax,
     visual_fusion_grid,
 )
 from .minimax_h3_cache_helpers import H3EncoderCache, temporal_cache_settings
@@ -832,11 +835,12 @@ def extract_minimax_h3_reference_media(reference_media) -> tuple[list, list]:
 
 
 def _normalize_minimax_h3_ref_media_reference_images(reference_images, extra_kwargs: Mapping | None = None):
-    ref_imgs = dict(reference_images) if isinstance(reference_images, dict) else {}
+    ref_imgs = {k.split(".")[-1]: v for k, v in reference_images.items()} if isinstance(reference_images, dict) else {}
     if extra_kwargs:
         for k, v in extra_kwargs.items():
-            if k.startswith("reference_image_") and v is not None:
-                ref_imgs[k] = v
+            norm_k = k.split(".")[-1]
+            if norm_k.startswith("reference_image_") and v is not None:
+                ref_imgs[norm_k] = v
     if not ref_imgs and not isinstance(reference_images, dict):
         return reference_images
     return ref_imgs
@@ -985,6 +989,17 @@ def _minimax_h3_ref_media_stage0_prepare(item: dict, cache) -> dict:
                     flat_images.append(reference_images[i:i + 1])
             else:
                 flat_images.append(reference_images)
+
+    visual_sources = []
+    if first_frame is not None:
+        visual_sources.append(("first frame", first_frame))
+    if last_frame is not None:
+        visual_sources.append(("last frame", last_frame))
+    visual_sources.extend((f"reference image {index}", image) for index, image in enumerate(flat_images, start=1))
+    for label, image in visual_sources:
+        if not torch.is_tensor(image) or image.ndim != 4 or image.shape[0] != 1 or image.shape[1] < 1 or image.shape[2] < 1 or image.shape[3] < 3:
+            received = tuple(image.shape) if torch.is_tensor(image) else type(image).__name__
+            raise ValueError(f"MiniMax H3 {label} must contain exactly one BHWC image with at least three channels (got {received}).")
 
     target_audio = _unwrap_single(item.get("target_audio"))
     if target_audio is not None:
@@ -1394,14 +1409,22 @@ def _minimax_h3_ref_media_stage3_clip(item: dict, stage1_res: dict, cache):
 
     conditioning = encode_embedding_classical_scaled_bias(clip, prompt, tokenize_callback=tokenize_callback, visual_encoder_path="grid-deepstack", encode_callback=active_encode_callback, cache=cache)
 
+    actual_prompt = strip_contextual_weight_syntax(prompt or "")
+    prompt_entries = _minimax_h3_text_entries(clip, actual_prompt)
+    prompt_spans = [_conditioning_token_span(entry) for entry in prompt_entries]
+    if any(span is None for span in prompt_spans):
+        raise ValueError("MiniMax H3 prompt contains an unsupported embedding span.")
+    prompt_length = sum(prompt_spans)
+
     layout_conditioning = []
+    empty_padding = not actual_prompt and not reference_items
     for tensor, metadata in conditioning:
         metadata = metadata.copy()
         tags = metadata.get("minimax_token_tags")
         if not torch.is_tensor(tags) or tags.numel() != tensor.shape[1]:
             tags = token_tags_from_embeds_info(tensor.shape[1], metadata.get("embeds_info", {}))
             metadata["minimax_token_tags"] = tags
-        boundary = tensor.shape[1]
+        boundary = 0 if empty_padding else tensor.shape[1] - prompt_length
         metadata[LAYOUT_KEY] = build_layout(tensor, tags, boundary)
         layout_conditioning.append([tensor, metadata])
     conditioning = layout_conditioning
@@ -1496,19 +1519,28 @@ def execute_batch_minimax_h3_reference_media_image_to_video(items: list[dict], e
             raise ValueError("Advanced MiniMax H3 Reference Media to Video requires the qwen3vl_32b text encoder.")
 
     with H3EncoderCache(enable_caching) as cache:
-        stage_results = [_minimax_h3_ref_media_stage0_prepare(item, cache) for item in items]
+        stage_results = []
+        for item in items:
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            stage_results.append(_minimax_h3_ref_media_stage0_prepare(item, cache))
 
-        clip_results = [_minimax_h3_ref_media_stage3_clip(item, stage_results[i], cache) for i, item in enumerate(items)]
+        clip_results = []
+        for i, item in enumerate(items):
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            clip_results.append(_minimax_h3_ref_media_stage3_clip(item, stage_results[i], cache))
 
         for i, item in enumerate(items):
+            comfy.model_management.throw_exception_if_processing_interrupted()
             _minimax_h3_ref_media_stage2_vae(item, stage_results[i], cache)
 
         for i, item in enumerate(items):
+            comfy.model_management.throw_exception_if_processing_interrupted()
             _minimax_h3_ref_media_stage3_audio_vae(item, stage_results[i], cache)
 
         all_conds = []
         all_latents = []
         for i in range(len(items)):
+            comfy.model_management.throw_exception_if_processing_interrupted()
             cond, lat = _package_minimax_h3_ref_media_stage4(stage_results[i], clip_results[i])
             all_conds.append(cond)
             all_latents.append(lat)

@@ -2965,9 +2965,9 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
         video_latent_mode="full video",
         temporal_density=1,
         temporal_fusion_method="consensus",
-        video_reference_resolution=256,
-        video_latent_fps=2.0,
-        refine_steps=100,
+        video_reference_resolution=512,
+        video_latent_fps=24.0,
+        refine_steps=200,
         ref_video_size="core",
         ref_token_pruning="off",
         prune_drop_rate=70,
@@ -2999,7 +2999,6 @@ class UC_MiniMaxH3MediaConfig(io.ComfyNode):
             temporal_fusion_mode=temporal_fusion_mode,
             text_blend_config=text_blend_config,
             visual_fusion_config=visual_fusion_config,
-            **kwargs,
         ))
 
 
@@ -3161,6 +3160,22 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
         has_vae = any(v is not None for v in vae_list)
         return ["audio_vae"] if (has_audio or has_cont_audio) and not has_vae else []
 
+    @staticmethod
+    def _normalize_fusion_args(method, default):
+        raw = method
+        while isinstance(raw, list) and len(raw) > 0:
+            raw = raw[0]
+        is_disabled = raw in ("off", "disabled", "none", "false", "False")
+        norm_method = normalize_h3_fusion_method(raw, default=default)
+        return norm_method, is_disabled
+
+    @staticmethod
+    def _merge_reference_images(reference_images, extra_kwargs):
+        ref_extra = {k: v for k, v in extra_kwargs.items() if k.split(".")[-1].startswith("reference_image_")}
+        remaining = {k: v for k, v in extra_kwargs.items() if k not in ref_extra}
+        merged = UC_AdvancedMiniMaxH3RefMediaImageToVideo._collect_reference_images(reference_images, ref_extra)
+        return merged, remaining
+
     @classmethod
     def execute(
         cls,
@@ -3197,7 +3212,8 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
         is_list = is_list_batch_call(raw_args)
 
         if not is_list:
-            norm_fusion_method = normalize_h3_fusion_method(fusion_method, default=cls.DEFAULT_FUSION_METHOD)
+            norm_fusion_method, fusion_disabled = cls._normalize_fusion_args(fusion_method, cls.DEFAULT_FUSION_METHOD)
+            call_ref_images, call_kwargs = cls._merge_reference_images(reference_images, kwargs)
             conditioning, latent = execute_advanced_minimax_h3_image_to_video(
                 clip,
                 vae,
@@ -3207,8 +3223,8 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                 length,
                 first_frame=first_frame,
                 last_frame=last_frame,
-                reference_images=reference_images,
-                fusion_images=fusion_images,
+                reference_images=call_ref_images,
+                fusion_images=None if fusion_disabled else fusion_images,
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
@@ -3222,8 +3238,8 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
                 audio=audio,
                 audio_vae=audio_vae,
                 enable_caching=enable_caching,
-                token_fusion=norm_fusion_method == "token_fusion",
-                **kwargs,
+                token_fusion=(not fusion_disabled) and (norm_fusion_method == "token_fusion"),
+                **call_kwargs,
             )
             return io.NodeOutput(conditioning, latent)
 
@@ -3231,8 +3247,12 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
         items = []
         for entry_id in range(batch_size):
             item = slice_item_inputs(raw_args, entry_id)
-            norm_fusion_method = normalize_h3_fusion_method(item.get("fusion_method"), default=cls.DEFAULT_FUSION_METHOD)
-            item["token_fusion"] = norm_fusion_method == "token_fusion"
+            merged_refs, item = cls._merge_reference_images(item.get("reference_images"), item)
+            item["reference_images"] = merged_refs
+            norm_fusion_method, fusion_disabled = cls._normalize_fusion_args(item.get("fusion_method"), cls.DEFAULT_FUSION_METHOD)
+            if fusion_disabled:
+                item["fusion_images"] = None
+            item["token_fusion"] = (not fusion_disabled) and (norm_fusion_method == "token_fusion")
             items.append(item)
 
         mod = sys.modules.get(cls.__module__)
@@ -3243,7 +3263,7 @@ class UC_AdvancedMiniMaxH3ImageToVideo(io.ComfyNode):
             all_latents = [o[1] if isinstance(o, (tuple, list)) else o.args[1] for o in outs]
             return io.NodeOutput(all_conds, all_latents)
 
-        all_conds, all_latents, _ = execute_batch_minimax_h3_image_to_video(items, enable_caching=items[0].get("enable_caching", "all"))
+        all_conds, all_latents, _ = execute_batch_minimax_h3_image_to_video(items, enable_caching=items[0].get("enable_caching") or "all")
         return io.NodeOutput(all_conds, all_latents)
 
 
@@ -3318,8 +3338,8 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
         is_list = is_list_batch_call(raw_args)
 
         if not is_list:
-            norm_fusion_method = normalize_h3_fusion_method(fusion_method, default=cls.DEFAULT_FUSION_METHOD)
-            extra_kwargs = dict(kwargs)
+            norm_fusion_method, fusion_disabled = cls._normalize_fusion_args(fusion_method, cls.DEFAULT_FUSION_METHOD)
+            call_ref_images, extra_kwargs = cls._merge_reference_images(reference_images, kwargs)
             if audio_merge_mode != "replace":
                 extra_kwargs["audio_merge_mode"] = audio_merge_mode
             conditioning, latent = execute_advanced_minimax_h3_image_to_video(
@@ -3331,8 +3351,8 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
                 length,
                 first_frame=first_frame,
                 last_frame=last_frame,
-                reference_images=reference_images,
-                fusion_images=fusion_images,
+                reference_images=call_ref_images,
+                fusion_images=None if fusion_disabled else fusion_images,
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
@@ -3347,7 +3367,7 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
                 audio=audio,
                 audio_vae=audio_vae,
                 enable_caching=enable_caching,
-                token_fusion=norm_fusion_method == "token_fusion",
+                token_fusion=(not fusion_disabled) and (norm_fusion_method == "token_fusion"),
                 **extra_kwargs,
             )
             cond_meta = conditioning[0][1] if conditioning and len(conditioning[0]) > 1 and isinstance(conditioning[0][1], dict) else {}
@@ -3358,8 +3378,12 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
         items = []
         for entry_id in range(batch_size):
             item = slice_item_inputs(raw_args, entry_id)
-            norm_fusion_method = normalize_h3_fusion_method(item.get("fusion_method"), default=cls.DEFAULT_FUSION_METHOD)
-            item["token_fusion"] = norm_fusion_method == "token_fusion"
+            merged_refs, item = cls._merge_reference_images(item.get("reference_images"), item)
+            item["reference_images"] = merged_refs
+            norm_fusion_method, fusion_disabled = cls._normalize_fusion_args(item.get("fusion_method"), cls.DEFAULT_FUSION_METHOD)
+            if fusion_disabled:
+                item["fusion_images"] = None
+            item["token_fusion"] = (not fusion_disabled) and (norm_fusion_method == "token_fusion")
             items.append(item)
 
         mod = sys.modules.get(cls.__module__)
@@ -3385,7 +3409,7 @@ class UC_MiniMaxH3ClipContinuationEncoder(UC_AdvancedMiniMaxH3ImageToVideo):
                 all_trim_frames.append(t)
             return io.NodeOutput(all_conds, all_latents, all_trim_frames)
 
-        all_conds, all_latents, all_trim_frames = execute_batch_minimax_h3_image_to_video(items, enable_caching=items[0].get("enable_caching", "all"))
+        all_conds, all_latents, all_trim_frames = execute_batch_minimax_h3_image_to_video(items, enable_caching=items[0].get("enable_caching") or "all")
         return io.NodeOutput(all_conds, all_latents, all_trim_frames)
 
 
@@ -3662,7 +3686,8 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
         is_list = is_list_batch_call(raw_args)
 
         if not is_list:
-            norm_fusion_method = normalize_h3_fusion_method(fusion_method, default=cls.DEFAULT_FUSION_METHOD)
+            norm_fusion_method, fusion_disabled = cls._normalize_fusion_args(fusion_method, cls.DEFAULT_FUSION_METHOD)
+            call_ref_images, _ = cls._merge_reference_images(reference_images, kwargs)
             conditioning, latent = execute_advanced_minimax_h3_image_to_video(
                 clip,
                 vae,
@@ -3672,7 +3697,7 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
                 length,
                 first_frame=first_frame,
                 last_frame=last_frame,
-                reference_images=reference_images,
+                reference_images=call_ref_images,
                 visual_fusion_config=visual_fusion_config,
                 multiplier=multiplier,
                 ref_image_size=ref_image_size,
@@ -3685,8 +3710,8 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
                 video=video,
                 audio=audio,
                 audio_vae=audio_vae,
-                temporal_fusion=True,
-                temporal_token_fusion=norm_fusion_method == "token_fusion",
+                temporal_fusion=not fusion_disabled,
+                temporal_token_fusion=(not fusion_disabled) and (norm_fusion_method == "token_fusion"),
                 text_blend_config=text_blend_config,
                 enable_caching=enable_caching,
             )
@@ -3696,9 +3721,11 @@ class UC_AdvMiniMaxH3ImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3ImageToVideo
         items = []
         for entry_id in range(batch_size):
             item = slice_item_inputs(raw_args, entry_id)
-            norm_fusion_method = normalize_h3_fusion_method(item.get("fusion_method"), default=cls.DEFAULT_FUSION_METHOD)
-            item["temporal_fusion"] = True
-            item["temporal_token_fusion"] = norm_fusion_method == "token_fusion"
+            merged_refs, item = cls._merge_reference_images(item.get("reference_images"), item)
+            item["reference_images"] = merged_refs
+            norm_fusion_method, fusion_disabled = cls._normalize_fusion_args(item.get("fusion_method"), cls.DEFAULT_FUSION_METHOD)
+            item["temporal_fusion"] = not fusion_disabled
+            item["temporal_token_fusion"] = (not fusion_disabled) and (norm_fusion_method == "token_fusion")
             items.append(item)
 
         mod = sys.modules.get(cls.__module__)
@@ -3980,7 +4007,7 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
         is_list = is_list_batch_call(raw_args)
 
         if not is_list:
-            norm_fusion_method = normalize_h3_fusion_method(fusion_method, default=cls.DEFAULT_FUSION_METHOD)
+            norm_fusion_method, fusion_disabled = UC_AdvancedMiniMaxH3ImageToVideo._normalize_fusion_args(fusion_method, cls.DEFAULT_FUSION_METHOD)
             ref_imgs = cls._collect_reference_images(reference_images, kwargs)
 
             conditioning, latent = execute_advanced_minimax_h3_reference_media_image_to_video(
@@ -4004,8 +4031,8 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
                 media_config=media_config,
                 reference_images=ref_imgs,
                 visual_fusion_config=visual_fusion_config,
-                temporal_fusion=True,
-                temporal_token_fusion=norm_fusion_method == "token_fusion",
+                temporal_fusion=not fusion_disabled,
+                temporal_token_fusion=(not fusion_disabled) and (norm_fusion_method == "token_fusion"),
                 text_blend_config=text_blend_config,
                 **kwargs,
             )
@@ -4016,11 +4043,11 @@ class UC_AdvMiniMaxH3RefMediaImageToVideoTemporalFusion(UC_AdvancedMiniMaxH3RefM
         items = []
         for entry_id in range(batch_size):
             item = slice_item_inputs(raw_args, entry_id)
-            norm_fusion_method = normalize_h3_fusion_method(item.get("fusion_method"), default=cls.DEFAULT_FUSION_METHOD)
+            norm_fusion_method, fusion_disabled = UC_AdvancedMiniMaxH3ImageToVideo._normalize_fusion_args(item.get("fusion_method"), cls.DEFAULT_FUSION_METHOD)
             extra_kwargs = {k: v for k, v in item.items() if k not in base_keys}
             item["reference_images"] = cls._collect_reference_images(item.get("reference_images"), extra_kwargs)
-            item["temporal_fusion"] = True
-            item["temporal_token_fusion"] = norm_fusion_method == "token_fusion"
+            item["temporal_fusion"] = not fusion_disabled
+            item["temporal_token_fusion"] = (not fusion_disabled) and (norm_fusion_method == "token_fusion")
             items.append(item)
 
         mod = sys.modules.get(cls.__module__)
