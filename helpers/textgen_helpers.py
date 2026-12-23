@@ -1,3 +1,4 @@
+import contextvars
 import hashlib
 import json
 import logging
@@ -281,6 +282,9 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
                         keep_ratio=prune_cfg["keep_ratio"],
                         min_keep_tokens=prune_cfg["min_keep_tokens"],
                         detail_threshold=prune_cfg["detail_threshold"],
+                        hybrid_novelty_weight=prune_cfg["hybrid_novelty_weight"],
+                        leverage_rank=prune_cfg["leverage_rank"],
+                        leverage_subsample_cap=prune_cfg["leverage_subsample_cap"],
                     )
             image_blocks.append(block)
         if fusion_config is not None:
@@ -321,6 +325,9 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
                             detail_threshold=prune_cfg["detail_threshold"],
                             motion_scores=motion,
                             motion_threshold=prune_cfg["motion_threshold"],
+                            hybrid_novelty_weight=prune_cfg["hybrid_novelty_weight"],
+                            leverage_rank=prune_cfg["leverage_rank"],
+                            leverage_subsample_cap=prune_cfg["leverage_subsample_cap"],
                         )
                 prev_frame = pair[-1]
                 video_blocks.append(block)
@@ -640,9 +647,13 @@ def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] |
         return [f"Output contained no valid JSON {'array' if expect_array else 'object'}."]
     if jsonschema is None:
         return []
-    validator = jsonschema.validators.validator_for(response_schema)(response_schema)
+    try:
+        validator = jsonschema.validators.validator_for(response_schema)(response_schema)
+        errors = sorted(validator.iter_errors(extracted), key=lambda e: ([str(p) for p in e.absolute_path], e.message))
+    except Exception as exc:
+        return [f"Invalid response_schema: {exc}"]
     formatted = []
-    for err in sorted(validator.iter_errors(extracted), key=lambda e: ([str(p) for p in e.absolute_path], e.message)):
+    for err in errors:
         path = "$"
         for part in err.absolute_path:
             path += f"[{part}]" if isinstance(part, int) else f".{part}"
@@ -658,7 +669,7 @@ def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] |
 
 
 def build_schema_repair_prompt(errors: list[str], temp: dict[str, str], *, expect_array: bool, close_thinking: bool, close_assistant: bool) -> tuple[str, str]:
-    """Build a follow-up repair turn prompt that continues saved conversation state without thinking."""
+    """Build a follow-up repair turn prompt without thinking, reusing saved conversation state when available or falling back to a stateless re-prompt when pending chat state is unavailable."""
     repair_prefill = "[" if expect_array else "{"
     user_suffix = temp.get("user_suffix") or ""
     suppress_thinking = temp.get("suppress_thinking") or ""
@@ -994,6 +1005,8 @@ CLIP_ATTENTION_BACKENDS = ("auto", "sdpa", "FlashAttention", "SageAttention", "C
 DEFAULT_CLIP_ATTENTION_MIN_TOKENS = 128
 
 _CLIP_ATTENTION_PATCH_LOCK = threading.RLock()
+_ACTIVE_TEXTGEN_ATTENTION: contextvars.ContextVar[tuple[str, int, Any] | None] = contextvars.ContextVar("uc_textgen_attention", default=None)
+_TEXTGEN_ATTENTION_INSTALLED: dict[int, list[Any]] = {}
 _TEXTGEN_ATTENTION_MODULES = (
     "comfy.ldm.modules.attention",
     "comfy.text_encoders.llama",
@@ -1187,45 +1200,67 @@ def _wrap_textgen_attention_fn(backend: str, min_tokens: int, original_fn, fallb
     return _wrapped
 
 
+def _make_textgen_attention_dispatcher(orig_getter):
+
+    def _scoped_getter(device, mask=False, small_input=False):
+        orig_fn = orig_getter(device, mask=mask, small_input=small_input)
+        active = _ACTIVE_TEXTGEN_ATTENTION.get()
+        if active is None:
+            return orig_fn
+        # Do not skip small_input: Core text/vision encoders (qwen_vl, qwen35 vision,
+        # llama, gemma4) pass small_input=True even for long unmasked vision/prefill calls.
+        # _wrap_textgen_attention_fn keeps short decode/MTP steps (q_len < min_tokens),
+        # masked causal calls, GQA, and custom-scale calls on orig_fn.
+        if mask or (device is not None and getattr(device, "type", None) == "cpu"):
+            return orig_fn
+        active_backend, active_min_tokens, active_fallback = active
+        return _wrap_textgen_attention_fn(active_backend, active_min_tokens, orig_fn, fallback_fn=active_fallback)
+
+    return _scoped_getter
+
+
 @contextmanager
 def scoped_textgen_attention_backend(backend: str, min_tokens: int = DEFAULT_CLIP_ATTENTION_MIN_TOKENS):
-    """Temporarily route text-encoder prefill attention to ``backend`` without disturbing streaming or MTP CUDA graphs."""
+    """Temporarily route text-encoder prefill attention to ``backend`` for the current context without disturbing other threads, streaming, or MTP CUDA graphs."""
     if not backend or backend == "auto":
         yield
         return
 
-    with _CLIP_ATTENTION_PATCH_LOCK:
-        saved: list[tuple[Any, Any]] = []
-        core_attn = sys.modules.get("comfy.ldm.modules.attention")
-        sdpa_fallback = getattr(core_attn, "attention_pytorch", None) if core_attn is not None else None
+    core_attn = sys.modules.get("comfy.ldm.modules.attention")
+    sdpa_fallback = getattr(core_attn, "attention_pytorch", None) if core_attn is not None else None
+    touched: list[tuple[int, Any, Any]] = []
 
+    with _CLIP_ATTENTION_PATCH_LOCK:
         for mod_name in _TEXTGEN_ATTENTION_MODULES:
             mod = sys.modules.get(mod_name)
             if mod is None:
                 continue
-            orig_getter = getattr(mod, "optimized_attention_for_device", None)
-            if not callable(orig_getter):
+            mod_id = id(mod)
+            entry = _TEXTGEN_ATTENTION_INSTALLED.get(mod_id)
+            cur_getter = getattr(mod, "optimized_attention_for_device", None)
+            if entry is not None and entry[0] is mod and cur_getter is entry[2]:
+                entry[3] += 1
+                touched.append((mod_id, mod, entry[2]))
                 continue
+            if not callable(cur_getter):
+                continue
+            dispatcher = _make_textgen_attention_dispatcher(cur_getter)
+            _TEXTGEN_ATTENTION_INSTALLED[mod_id] = [mod, cur_getter, dispatcher, 1]
+            mod.optimized_attention_for_device = dispatcher
+            touched.append((mod_id, mod, dispatcher))
 
-            def _make_getter(_orig_getter):
-
-                def _scoped_getter(device, mask=False, small_input=False):
-                    orig_fn = _orig_getter(device, mask=mask, small_input=small_input)
-                    # Do not skip small_input: Core text/vision encoders (qwen_vl, qwen35 vision,
-                    # llama, gemma4) pass small_input=True even for long unmasked vision/prefill calls.
-                    # _wrap_textgen_attention_fn keeps short decode/MTP steps (q_len < min_tokens),
-                    # masked causal calls, GQA, and custom-scale calls on orig_fn.
-                    if mask or (device is not None and getattr(device, "type", None) == "cpu"):
-                        return orig_fn
-                    return _wrap_textgen_attention_fn(backend, min_tokens, orig_fn, fallback_fn=sdpa_fallback)
-
-                return _scoped_getter
-
-            saved.append((mod, orig_getter))
-            mod.optimized_attention_for_device = _make_getter(orig_getter)
-
-        try:
-            yield
-        finally:
-            for mod, orig_getter in reversed(saved):
-                mod.optimized_attention_for_device = orig_getter
+    token = _ACTIVE_TEXTGEN_ATTENTION.set((backend, int(min_tokens), sdpa_fallback))
+    try:
+        yield
+    finally:
+        _ACTIVE_TEXTGEN_ATTENTION.reset(token)
+        with _CLIP_ATTENTION_PATCH_LOCK:
+            for mod_id, mod, dispatcher in reversed(touched):
+                entry = _TEXTGEN_ATTENTION_INSTALLED.get(mod_id)
+                if entry is None or entry[0] is not mod or entry[2] is not dispatcher:
+                    continue
+                entry[3] -= 1
+                if entry[3] <= 0:
+                    _TEXTGEN_ATTENTION_INSTALLED.pop(mod_id, None)
+                    if getattr(mod, "optimized_attention_for_device", None) is dispatcher:
+                        mod.optimized_attention_for_device = entry[1]

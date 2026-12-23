@@ -22,6 +22,11 @@ DEFAULT_VLM_PRUNE_KEEP_RATIO = 0.5
 DEFAULT_VLM_PRUNE_DETAIL_THRESHOLD = 0.02
 DEFAULT_VLM_PRUNE_MOTION_THRESHOLD = 0.015
 DEFAULT_VLM_PRUNE_MIN_KEEP_TOKENS = 16
+DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT = 0.5
+DEFAULT_VLM_PRUNE_LEVERAGE_RANK = 16
+DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP = 512
+# Mathematical invariant tie-breaker for exact max-min cosine distance ties (e.g., mutually orthogonal tokens).
+_DIVPRUNE_TIE_BREAK_EPSILON = 1e-6
 
 
 @dataclass(frozen=True)
@@ -48,10 +53,23 @@ def _default_prune_config() -> dict[str, Any]:
         "log_stats": True,
         "scoring_method": DEFAULT_VLM_PRUNE_SCORER,
         "strip_formatting_filler": False,
+        "hybrid_novelty_weight": DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+        "leverage_rank": DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+        "leverage_subsample_cap": DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
     }
 
 
-def _validate_prune_config(mode: str, keep_ratio: float, detail_threshold: float, motion_threshold: float, min_keep_tokens: int, scoring_method: str = DEFAULT_VLM_PRUNE_SCORER) -> tuple[str, float, float, float, int, str]:
+def _validate_prune_config(
+    mode: str,
+    keep_ratio: float,
+    detail_threshold: float,
+    motion_threshold: float,
+    min_keep_tokens: int,
+    scoring_method: str = DEFAULT_VLM_PRUNE_SCORER,
+    hybrid_novelty_weight: float = DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+    leverage_rank: int = DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+    leverage_subsample_cap: int = DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
+) -> tuple[str, float, float, float, int, str, float, int, int]:
     mode_str = str(mode)
     if mode_str not in VLM_TOKEN_PRUNE_MODES:
         raise ValueError(f"VLM token pruner mode must be one of {VLM_TOKEN_PRUNE_MODES}, got {mode!r}.")
@@ -69,7 +87,14 @@ def _validate_prune_config(mode: str, keep_ratio: float, detail_threshold: float
         raise ValueError(f"motion_threshold must be finite and >= 0, got {motion_threshold!r}.")
     if isinstance(min_keep_tokens, bool) or int(min_keep_tokens) < 1:
         raise ValueError(f"min_keep_tokens must be an integer >= 1, got {min_keep_tokens!r}.")
-    return mode_str, ratio, detail_thr, motion_thr, int(min_keep_tokens), scorer_str
+    novelty_w = float(hybrid_novelty_weight)
+    if not math.isfinite(novelty_w) or novelty_w < 0.0 or novelty_w > 1.0:
+        raise ValueError(f"hybrid_novelty_weight must be finite and in [0.0, 1.0], got {hybrid_novelty_weight!r}.")
+    if isinstance(leverage_rank, bool) or int(leverage_rank) < 1:
+        raise ValueError(f"leverage_rank must be an integer >= 1, got {leverage_rank!r}.")
+    if isinstance(leverage_subsample_cap, bool) or int(leverage_subsample_cap) < 1:
+        raise ValueError(f"leverage_subsample_cap must be an integer >= 1, got {leverage_subsample_cap!r}.")
+    return mode_str, ratio, detail_thr, motion_thr, int(min_keep_tokens), scorer_str, novelty_w, int(leverage_rank), int(leverage_subsample_cap)
 
 
 def patch_vlm_token_pruner(
@@ -84,9 +109,22 @@ def patch_vlm_token_pruner(
     log_stats: bool = True,
     scoring_method: str = DEFAULT_VLM_PRUNE_SCORER,
     strip_formatting_filler: bool = False,
+    hybrid_novelty_weight: float = DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+    leverage_rank: int = DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+    leverage_subsample_cap: int = DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
 ):
     """Clone a CLIP/VLM object and attach or clear visual token pruning settings."""
-    mode_str, ratio, detail_thr, motion_thr, floor, scorer_str = _validate_prune_config(mode, keep_ratio, detail_threshold, motion_threshold, min_keep_tokens, scoring_method)
+    mode_str, ratio, detail_thr, motion_thr, floor, scorer_str, novelty_w, lev_rank, lev_cap = _validate_prune_config(
+        mode,
+        keep_ratio,
+        detail_threshold,
+        motion_threshold,
+        min_keep_tokens,
+        scoring_method,
+        hybrid_novelty_weight,
+        leverage_rank,
+        leverage_subsample_cap,
+    )
     cloned = clip.clone()
     patcher = cloned.patcher
     options = dict(patcher.model_options)
@@ -104,6 +142,9 @@ def patch_vlm_token_pruner(
             "log_stats": bool(log_stats),
             "scoring_method": scorer_str,
             "strip_formatting_filler": bool(strip_formatting_filler),
+            "hybrid_novelty_weight": novelty_w,
+            "leverage_rank": lev_rank,
+            "leverage_subsample_cap": lev_cap,
         }
     patcher.model_options = options
     return cloned
@@ -233,15 +274,19 @@ def score_embedding_cosine_novelty(embeds_nd: torch.Tensor) -> torch.Tensor:
     return out
 
 
-def score_embedding_leverage(embeds_nd: torch.Tensor, rank: int = 16) -> torch.Tensor:
+def score_embedding_leverage(
+    embeds_nd: torch.Tensor,
+    rank: int = DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+    subsample_cap: int = DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
+) -> torch.Tensor:
     """Score each token by its statistical leverage score in the top principal subspace."""
     e = _normalize_block_embeddings(embeds_nd)
     n, d = int(e.shape[0]), int(e.shape[1])
     if n <= 1:
         return torch.ones((n, ), dtype=torch.float32, device=e.device)
     centered = e - e.mean(dim=0, keepdim=True)
-    r = min(int(rank), max(1, min(n, d) - 1))
-    if n > 512:
+    r = min(max(1, int(rank)), max(1, min(n, d) - 1))
+    if n > int(subsample_cap):
         u, _, _ = torch.pca_lowrank(centered, q=r, center=False)
     else:
         u, _, _ = torch.linalg.svd(centered, full_matrices=False)
@@ -264,7 +309,7 @@ def _divprune_selection_order(embeds_nd: torch.Tensor, keep_count: int) -> torch
     min_dist[first] = float("-inf")
     for _ in range(target - 1):
         # Break exact max-min distance ties (e.g. mutually orthogonal tokens) in favor of outliers farthest from the mean.
-        nxt = int(torch.argmax(min_dist + 1e-6 * dist_from_mean).item())
+        nxt = int(torch.argmax(min_dist + _DIVPRUNE_TIE_BREAK_EPSILON * dist_from_mean).item())
         selected.append(nxt)
         cand_dist = 1.0 - (normed @ normed[nxt])
         min_dist = torch.minimum(min_dist, cand_dist)
@@ -288,6 +333,9 @@ def score_visual_block_embeddings(
     scorer: str = DEFAULT_VLM_PRUNE_SCORER,
     pixel_scores: torch.Tensor | None = None,
     motion_scores: torch.Tensor | None = None,
+    hybrid_novelty_weight: float = DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+    leverage_rank: int = DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+    leverage_subsample_cap: int = DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
 ) -> torch.Tensor:
     """Score visual tokens in a block using the requested statistical or pixel scorer."""
     if scorer not in VLM_TOKEN_PRUNE_SCORERS:
@@ -303,15 +351,16 @@ def score_visual_block_embeddings(
     if scorer == "cosine_novelty":
         return score_embedding_cosine_novelty(e)
     if scorer == "leverage_score":
-        return score_embedding_leverage(e)
+        return score_embedding_leverage(e, rank=leverage_rank, subsample_cap=leverage_subsample_cap)
     if scorer == "divprune":
         order = _divprune_selection_order(e, n)
         scores = torch.zeros((n, ), dtype=torch.float32, device=e.device)
         scores[order] = torch.linspace(1.0, 1.0 / n, steps=n, device=e.device, dtype=torch.float32)
         return scores
+    novelty_w = max(0.0, min(1.0, float(hybrid_novelty_weight)))
     novelty = _minmax_normalize(score_embedding_cosine_novelty(e))
-    leverage = _minmax_normalize(score_embedding_leverage(e))
-    combined = 0.5 * novelty + 0.5 * leverage
+    leverage = _minmax_normalize(score_embedding_leverage(e, rank=leverage_rank, subsample_cap=leverage_subsample_cap))
+    combined = novelty_w * novelty + (1.0 - novelty_w) * leverage
     if motion_scores is not None:
         combined = combined + _minmax_normalize(motion_scores.reshape(-1).to(device=e.device, dtype=torch.float32))
     return combined
@@ -327,6 +376,9 @@ def build_embedding_keep_mask(
     motion_scores: torch.Tensor | None = None,
     motion_threshold: float = 0.0,
     pixel_scores: torch.Tensor | None = None,
+    hybrid_novelty_weight: float = DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+    leverage_rank: int = DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+    leverage_subsample_cap: int = DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
 ) -> torch.Tensor:
     """Build a 1D boolean keep mask for a visual embedding block using the selected scorer."""
     if scorer == "pixel_detail" and pixel_scores is not None:
@@ -344,7 +396,15 @@ def build_embedding_keep_mask(
         mask = torch.zeros((total, ), dtype=torch.bool, device=e.device)
         mask[keep_idx] = True
         return mask
-    scores = score_visual_block_embeddings(e, scorer=scorer, pixel_scores=pixel_scores, motion_scores=motion_scores)
+    scores = score_visual_block_embeddings(
+        e,
+        scorer=scorer,
+        pixel_scores=pixel_scores,
+        motion_scores=motion_scores,
+        hybrid_novelty_weight=hybrid_novelty_weight,
+        leverage_rank=leverage_rank,
+        leverage_subsample_cap=leverage_subsample_cap,
+    )
     return build_token_keep_mask(scores, mode=mode, keep_ratio=keep_ratio, min_keep_tokens=min_keep_tokens, detail_threshold=detail_threshold, motion_scores=motion_scores, motion_threshold=motion_threshold)
 
 

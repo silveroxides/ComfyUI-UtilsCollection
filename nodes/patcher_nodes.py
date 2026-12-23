@@ -34,7 +34,19 @@ from ..helpers.patcher_helpers import (
     patch_unified_attention_model,
 )
 from ..helpers.textgen_helpers import CLIP_ATTENTION_BACKENDS, DEFAULT_CLIP_ATTENTION_MIN_TOKENS, patch_clip_attention
-from ..helpers.vlm_token_prune_helpers import DEFAULT_VLM_PRUNE_DETAIL_THRESHOLD, DEFAULT_VLM_PRUNE_KEEP_RATIO, DEFAULT_VLM_PRUNE_MIN_KEEP_TOKENS, DEFAULT_VLM_PRUNE_MOTION_THRESHOLD, DEFAULT_VLM_PRUNE_SCORER, VLM_TOKEN_PRUNE_MODES, VLM_TOKEN_PRUNE_SCORERS, patch_vlm_token_pruner
+from ..helpers.vlm_token_prune_helpers import (
+    DEFAULT_VLM_PRUNE_DETAIL_THRESHOLD,
+    DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+    DEFAULT_VLM_PRUNE_KEEP_RATIO,
+    DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+    DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
+    DEFAULT_VLM_PRUNE_MIN_KEEP_TOKENS,
+    DEFAULT_VLM_PRUNE_MOTION_THRESHOLD,
+    DEFAULT_VLM_PRUNE_SCORER,
+    VLM_TOKEN_PRUNE_MODES,
+    VLM_TOKEN_PRUNE_SCORERS,
+    patch_vlm_token_pruner,
+)
 
 MiniMaxH3RadialAttentionConfigType = io.Custom("MINIMAX_H3_RADIAL_ATTENTION_CONFIG")
 MiniMaxH3SlaAttentionConfigType = io.Custom("MINIMAX_H3_SLA_ATTENTION_CONFIG")
@@ -279,10 +291,10 @@ class UC_VlmTokenPruner(io.ComfyNode):
             node_id="UC_VlmTokenPruner",
             display_name="VLM Token Pruner",
             category="advanced/model/patches",
-            description="Reduces image and video token counts before a supported vision-language model reads them in UC_TextGenerate. Drops flat or static patches while keeping detailed and moving regions.",
+            description="Reduces image and video token counts before a supported vision-language model reads them in Text Generate. Drops flat or static patches while keeping detailed and moving regions.",
             search_aliases=["vlm token pruner", "token pruning", "visual token pruner", "qwen vl prune", "textgen prune", "drop static frames", "speed up vlm"],
             inputs=[
-                io.Clip.Input("clip", tooltip="CLIP or vision-language model to configure for visual token pruning in UC_TextGenerate."),
+                io.Clip.Input("clip", tooltip="CLIP or vision-language model to configure for visual token pruning in Text Generate."),
                 io.Combo.Input(
                     "mode",
                     options=list(VLM_TOKEN_PRUNE_MODES),
@@ -332,21 +344,21 @@ class UC_VlmTokenPruner(io.ComfyNode):
                     default=True,
                     optional=True,
                     advanced=True,
-                    tooltip="Prune still image tokens in UC_TextGenerate. Turn off to keep all still image patches unchanged while pruning video.",
+                    tooltip="Prune still image tokens in Text Generate. Turn off to keep all still image patches unchanged while pruning video.",
                 ),
                 io.Boolean.Input(
                     "apply_to_video",
                     default=True,
                     optional=True,
                     advanced=True,
-                    tooltip="Prune video pair tokens in UC_TextGenerate. Turn off to keep all video patches unchanged while pruning images.",
+                    tooltip="Prune video pair tokens in Text Generate. Turn off to keep all video patches unchanged while pruning images.",
                 ),
                 io.Boolean.Input(
                     "log_stats",
                     default=True,
                     optional=True,
                     advanced=True,
-                    tooltip="Print a summary line showing how many visual tokens were kept and dropped on each UC_TextGenerate run.",
+                    tooltip="Print a summary line showing how many visual tokens were kept and dropped on each Text Generate run.",
                 ),
                 io.Combo.Input(
                     "scoring_method",
@@ -354,7 +366,7 @@ class UC_VlmTokenPruner(io.ComfyNode):
                     default=DEFAULT_VLM_PRUNE_SCORER,
                     optional=True,
                     advanced=True,
-                    tooltip="Method used to score which visual tokens to keep. hybrid_diversity blends uniqueness and variance with video motion; cosine_novelty keeps tokens least similar to their neighbors; divprune greedily selects the most diverse subset; leverage_score keeps statistically influential tokens; pixel_detail uses image edge detail and motion.",
+                    tooltip="Method used to pick which visual patches to keep. hybrid_diversity blends uniqueness and standout variation with video motion. cosine_novelty keeps patches least similar to neighbors. divprune picks a varied spread of patches. leverage_score keeps the most standout patches. pixel_detail uses image edge detail and motion.",
                 ),
                 io.Boolean.Input(
                     "strip_formatting_filler",
@@ -363,8 +375,38 @@ class UC_VlmTokenPruner(io.ComfyNode):
                     advanced=True,
                     tooltip="Remove excessive Markdown and formatting noise (code fence markers, inline backticks, heading symbols, bold/italic markers, numeric list prefixes, table dividers, extra blank lines, and trailing spaces) from text prompts before tokenizing while preserving prose, URLs, math, and code contents.",
                 ),
+                io.Float.Input(
+                    "hybrid_novelty_weight",
+                    default=DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+                    min=0.0,
+                    max=1.0,
+                    step=0.05,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Balance between neighbor uniqueness and standout variation when scoring_method is hybrid_diversity. Default 0.5 weights both equally. Raise toward 1.0 to favor unique patches or lower toward 0.0 to favor standout patches.",
+                ),
+                io.Int.Input(
+                    "leverage_rank",
+                    default=DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+                    min=1,
+                    max=256,
+                    step=1,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Number of top variation directions used by leverage_score and hybrid_diversity. Default 16 balances detail capture and speed. Raise to separate finer visual patterns or lower to focus on broad layout.",
+                ),
+                io.Int.Input(
+                    "leverage_subsample_cap",
+                    default=DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
+                    min=16,
+                    max=16384,
+                    step=16,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Patch count where leverage_score and hybrid_diversity switch from exact scoring to a faster approximate method. Default 512 keeps small images exact and large frames fast. Raise for exact scoring on larger inputs or lower for faster runs.",
+                ),
             ],
-            outputs=[io.Clip.Output("clip", display_name="clip", tooltip="CLIP model carrying the visual token pruning settings for downstream UC_TextGenerate nodes.")],
+            outputs=[io.Clip.Output("clip", display_name="clip", tooltip="CLIP model carrying the visual token pruning settings for downstream Text Generate nodes.")],
             is_experimental=True,
         )
 
@@ -382,6 +424,9 @@ class UC_VlmTokenPruner(io.ComfyNode):
         log_stats=True,
         scoring_method=DEFAULT_VLM_PRUNE_SCORER,
         strip_formatting_filler=True,
+        hybrid_novelty_weight=DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+        leverage_rank=DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+        leverage_subsample_cap=DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
     ) -> io.NodeOutput:
         return io.NodeOutput(patch_vlm_token_pruner(
             clip,
@@ -395,6 +440,9 @@ class UC_VlmTokenPruner(io.ComfyNode):
             log_stats=log_stats,
             scoring_method=scoring_method,
             strip_formatting_filler=strip_formatting_filler,
+            hybrid_novelty_weight=hybrid_novelty_weight,
+            leverage_rank=leverage_rank,
+            leverage_subsample_cap=leverage_subsample_cap,
         ))
 
 
@@ -910,7 +958,7 @@ class UC_MiniMaxH3KeyframeUntil(io.ComfyNode):
             description="Stops MiniMax H3 keyframe guidance (first frame, last frame, or pinned keyframes) after the early high-noise steps so later denoising steps follow your prompt and reference media more freely.",
             search_aliases=["minimax keyframe until", "h3 keyframe cutoff", "keyframe release", "keyframe schedule"],
             inputs=[
-                io.Model.Input("model", tooltip="Your MiniMax H3 model. Place MiniMax H3 Keyframe Until after UC_MiniMaxH3RadialAttentionConfig or UC_MiniMaxH3DiffusionCache in the model chain so it wraps outside them and strips keyframes before attention layouts and masks are built."),
+                io.Model.Input("model", tooltip="Your MiniMax H3 model. Place MiniMax H3 Keyframe Until after MiniMax H3 Radial Attention Config or MiniMax H3 Diffusion-Aware Cache in the model chain so it wraps outside them and strips keyframes before attention layouts and masks are built."),
                 io.Float.Input("until", default=0.9, min=0.0, max=1.0, step=0.01, tooltip="Noise level below which keyframe guidance turns off (default 0.9 keeps keyframes active for the highest-noise early steps, then releases them). Lower values hold keyframes longer; 0.0 keeps keyframes active through the end, and 1.0 turns them off immediately."),
             ],
             outputs=[

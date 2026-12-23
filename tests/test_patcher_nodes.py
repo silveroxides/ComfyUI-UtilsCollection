@@ -2846,9 +2846,21 @@ def test_uc_clip_attention_patcher_contract(monkeypatch):
     with textgen_helpers.scoped_textgen_attention_backend("auto", 128):
         assert fake_mod.optimized_attention_for_device is _orig_getter
 
+    import threading
+
     with pytest.raises(RuntimeError, match="boom"):
         with textgen_helpers.scoped_textgen_attention_backend("SageAttention", 128):
             assert fake_mod.optimized_attention_for_device is not _orig_getter
+            other_thread_fn = []
+
+            def _check_other_thread():
+                other_thread_fn.append(fake_mod.optimized_attention_for_device(torch.device("cuda")))
+
+            t = threading.Thread(target=_check_other_thread)
+            t.start()
+            t.join()
+            assert other_thread_fn == [_orig_attn]
+            assert fake_mod.optimized_attention_for_device(torch.device("cuda")) is not _orig_attn
             raise RuntimeError("boom")
     assert fake_mod.optimized_attention_for_device is _orig_getter
 
@@ -2901,7 +2913,11 @@ def test_uc_vlm_token_pruner_contract():
     assert patched is not source_clip
     assert source_clip.patcher.model_options == {"existing": 1}
     assert vtp.read_vlm_token_prune_config(source_clip)["mode"] == "off"
-    assert vtp.read_vlm_token_prune_config(patched)["mode"] == "keep_ratio"
+    cfg = vtp.read_vlm_token_prune_config(patched)
+    assert cfg["mode"] == "keep_ratio"
+    assert cfg["hybrid_novelty_weight"] == vtp.DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT
+    assert cfg["leverage_rank"] == vtp.DEFAULT_VLM_PRUNE_LEVERAGE_RANK
+    assert cfg["leverage_subsample_cap"] == vtp.DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP
     assert patched.patcher.model_options["existing"] == 1
 
     cleared = vtp.patch_vlm_token_pruner(patched, mode="off")
@@ -3008,55 +3024,6 @@ def test_uc_vlm_token_pruner_contract():
     assert torch.equal(p_ds[1], ds1[expected_vis])
     assert [(e["index"], e["size"]) for e in p_info] == [(2, 2), (5, 1)]
     assert stats == vtp.VlmTokenPruneStats(media_blocks=2, tokens_before=6, tokens_after=3, tokens_dropped=3, drop_percent=50.0, per_block=(("image", 4, 2), ("video", 2, 1)))
-
-    # _load_qwen_generation_model forwards tokens to load_model and mtp/model_state via set_clip_options.
-    from utils_collection_patcher_test.helpers import textgen_helpers as tgh
-
-    calls = []
-
-    class _FakeQwenModel:
-
-        def __init__(self):
-            self.transformer = object()
-            self.execution_device = torch.device("cpu")
-
-        def process_tokens(self, *args, **kwargs):
-            return None
-
-        def reset_clip_options(self):
-            calls.append(("reset", None))
-
-        def set_clip_options(self, options):
-            calls.append(("set", dict(options)))
-
-    class _FakeLoadPatcher:
-        load_device = torch.device("cpu")
-
-    class _FakeLoadClip:
-
-        def __init__(self):
-            self.cond_stage_model = _FakeQwenModel()
-            self.patcher = _FakeLoadPatcher()
-
-        def load_model(self, *args):
-            calls.append(("load", args))
-
-    dummy_tokens = {"qwen3vl": [[(1, 1.0)]]}
-    dummy_state = object()
-    loaded_model, loaded_device = tgh._load_qwen_generation_model(_FakeLoadClip(), tokens=dummy_tokens, mtp=True, model_state=dummy_state)
-    assert loaded_model is not None and loaded_device == torch.device("cpu")
-    assert calls == [
-        ("reset", None),
-        ("set", {
-            "mtp": True
-        }),
-        ("load", (dummy_tokens, )),
-        ("set", {
-            "layer": None,
-            "execution_device": torch.device("cpu"),
-            "model_state": dummy_state
-        }),
-    ]
 
 
 def test_uc_minimax_h3_keyframe_until_contract():

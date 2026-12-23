@@ -255,7 +255,7 @@ def test_text_generate_routes_video_and_images_through_qwen3vl_video_generation(
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", prepare_video)
     monkeypatch.setattr(textgen_nodes, "qwen3vl_video_prompt", lambda indices, fps: "VIDEO_BLOCK")
 
-    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None):
+    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None):
         captured.update(prompt=full_prompt, images=images, frames=video_frames, fusion=fusion_config, generation_args=generation_args)
         return [7]
 
@@ -294,7 +294,7 @@ def test_text_generate_fuses_images_but_keeps_video_on_mixed_generation_path(mon
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", lambda video, resolution, video_fps, sample_fps: (video[:2], [0, 12]))
     monkeypatch.setattr(textgen_nodes, "qwen3vl_video_prompt", lambda indices, fps: "VIDEO_BLOCK")
 
-    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None):
+    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None):
         captured.update(prompt=full_prompt, images=images, fusion=fusion_config)
         return [7]
 
@@ -342,7 +342,8 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
             pass
 
         def set_clip_options(self, options):
-            self.execution_device = options["execution_device"]
+            if "execution_device" in options:
+                self.execution_device = options["execution_device"]
 
         def process_tokens(self, rows, device):
             chunks = []
@@ -371,7 +372,7 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
         patcher = Patcher()
 
         @staticmethod
-        def load_model():
+        def load_model(_tokens=None):
             pass
 
         @staticmethod
@@ -436,7 +437,8 @@ def test_qwen3vl_video_generation_inserts_temporal_and_image_blocks_in_prompt_or
             pass
 
         def set_clip_options(self, options):
-            self.execution_device = options["execution_device"]
+            if "execution_device" in options:
+                self.execution_device = options["execution_device"]
 
         def process_tokens(self, rows, device):
             chunks = []
@@ -461,7 +463,7 @@ def test_qwen3vl_video_generation_inserts_temporal_and_image_blocks_in_prompt_or
         patcher = types.SimpleNamespace(load_device=torch.device("cpu"))
 
         @staticmethod
-        def load_model():
+        def load_model(_tokens=None):
             pass
 
         @staticmethod
@@ -626,7 +628,8 @@ def test_qwen35_fused_generation_uses_primary_visual_block_and_mrope():
             pass
 
         def set_clip_options(self, options):
-            self.execution_device = options["execution_device"]
+            if "execution_device" in options:
+                self.execution_device = options["execution_device"]
 
         def process_tokens(self, rows, device):
             image = next(value for value in rows[0] if isinstance(value, dict))
@@ -647,7 +650,7 @@ def test_qwen35_fused_generation_uses_primary_visual_block_and_mrope():
         patcher = Patcher()
 
         @staticmethod
-        def load_model():
+        def load_model(_tokens=None):
             pass
 
         @staticmethod
@@ -861,7 +864,7 @@ def test_qwen3vl_video_caps_frames_supports_multi_video_and_rejects_audio(monkey
 
     captured = {}
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", lambda vid, _r, _vf, _sf: (vid[:2], [0, 12]))
-    monkeypatch.setattr(textgen_nodes, "generate_qwen3vl_video", lambda clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None: (captured.update(prompt=full_prompt, video_frames=video_frames), [7])[1])
+    monkeypatch.setattr(textgen_nodes, "generate_qwen3vl_video", lambda clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None: (captured.update(prompt=full_prompt, video_frames=video_frames), [7])[1])
     clip = _GenerateClip("qwen35_9b")
     clip.decode = lambda *args, **kwargs: "cut off reasoning"
     text, _, thinking, _state = textgen_nodes.UC_TextGenerate.execute(clip, "compare clips", "", 384, 12, {"sampling_mode": "off"}, thinking=True, video=torch.zeros((4, 16, 16, 3)), videos={"video1": torch.ones((4, 16, 16, 3))}).args
@@ -950,14 +953,17 @@ def test_text_generate_model_state_continuation_contract(monkeypatch):
     class _Patcher:
         pass
 
+    video_model = _Model()
+
     class _VideoClip:
+        cond_stage_model = types.SimpleNamespace(clip="qwen35_9b", qwen35_9b=video_model)
         patcher = _Patcher()
 
         @staticmethod
         def tokenize(_prompt, **_kwargs):
             return {"qwen35_9b": [[(textgen_helpers.QWEN35_VIDEO_PAD_ID, 1.0)]]}
 
-    monkeypatch.setattr(textgen_helpers, "_load_qwen_generation_model", lambda _c: (_Model(), torch.device("cpu")))
+    monkeypatch.setattr(textgen_helpers, "_load_qwen_generation_model", lambda _c, **_kwargs: (video_model, torch.device("cpu")))
     monkeypatch.setattr(textgen_helpers, "_preprocess_qwen3vl_video_pair", lambda _m, _d, _b: {"kind": "video", "embedding": torch.zeros((1, 4)), "extra": {"grid": (1, 1, 1)}})
     monkeypatch.setattr(textgen_helpers, "qwen2vl_mrope_position_ids", lambda _info, seq_len, dev: torch.zeros((3, seq_len), dtype=torch.long, device=dev))
     textgen_helpers.generate_qwen3vl_video(_VideoClip(), "p", [], torch.zeros((2, 4, 4, 3)), None, {"max_length": 4}, model_state=prior)
@@ -1002,6 +1008,8 @@ def test_text_generate_schema_repair_retries():
     assert any("$.color:" in err for err in raw_errors)
     assert any("'count'" in err for err in raw_errors)
     assert textgen_helpers.diagnose_response_schema_errors("", schema) == ["Output contained no valid JSON object."]
+    bad_schema_errors = textgen_helpers.diagnose_response_schema_errors('{"color": "green"}', {"type": "invalid_type"})
+    assert bad_schema_errors and bad_schema_errors[0].startswith("Invalid response_schema:")
 
     class _RepairClip:
         patcher = None
@@ -1159,6 +1167,54 @@ def test_text_generate_early_stop_guards(monkeypatch):
     fp_0 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", repetition_stop_tokens=0)
     assert len({fp_128, fp_64, fp_0}) == 3
     assert textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", repetition_stop_tokens=None) == fp_128
+
+
+def test_load_qwen_generation_model_options():
+    calls = []
+
+    class _FakeQwenModel:
+
+        def __init__(self):
+            self.transformer = object()
+            self.execution_device = torch.device("cpu")
+
+        def process_tokens(self, *args, **kwargs):
+            return None
+
+        def reset_clip_options(self):
+            calls.append(("reset", None))
+
+        def set_clip_options(self, options):
+            calls.append(("set", dict(options)))
+
+    class _FakeLoadPatcher:
+        load_device = torch.device("cpu")
+
+    class _FakeLoadClip:
+
+        def __init__(self):
+            self.cond_stage_model = _FakeQwenModel()
+            self.patcher = _FakeLoadPatcher()
+
+        def load_model(self, *args):
+            calls.append(("load", args))
+
+    dummy_tokens = {"qwen3vl": [[(1, 1.0)]]}
+    dummy_state = object()
+    loaded_model, loaded_device = textgen_helpers._load_qwen_generation_model(_FakeLoadClip(), tokens=dummy_tokens, mtp=True, model_state=dummy_state)
+    assert loaded_model is not None and loaded_device == torch.device("cpu")
+    assert calls == [
+        ("reset", None),
+        ("set", {
+            "mtp": True
+        }),
+        ("load", (dummy_tokens, )),
+        ("set", {
+            "layer": None,
+            "execution_device": torch.device("cpu"),
+            "model_state": dummy_state
+        }),
+    ]
 
 
 def test_project_source_has_no_builtin_eval_calls():
