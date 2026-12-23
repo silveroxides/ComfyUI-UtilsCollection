@@ -342,8 +342,22 @@ class UC_TextGenerate(io.ComfyNode):
             io.DynamicCombo.Option(key="off", inputs=[]),
         ]
 
-        # Dynamic Autogrow Setup for up to 16 images
-        autogrow_template = io.Autogrow.TemplatePrefix(io.Image.Input("image", optional=True), prefix="image", min=1, max=16)
+        # Match Gemini's stable Autogrow contract: 1-indexed TemplateNames, min=0, optional inner & outer inputs.
+        video_template = io.Autogrow.TemplateNames(
+            io.Image.Input("video_1", optional=True, tooltip="Extra video clip frames added in order after the main video."),
+            names=[f"video_{index}" for index in range(1, 101)],
+            min=0,
+        )
+        audio_template = io.Autogrow.TemplateNames(
+            io.Audio.Input("audio_1", optional=True, tooltip="Optional audio clip for the model to listen to (supported by Gemma 4 models)."),
+            names=[f"audio_{index}" for index in range(1, 101)],
+            min=0,
+        )
+        image_template = io.Autogrow.TemplateNames(
+            io.Image.Input("image_1", optional=True, tooltip="Image passed to the model in socket order."),
+            names=[f"image_{index}" for index in range(1, 101)],
+            min=0,
+        )
 
         return io.Schema(
             node_id="UC_TextGenerate",
@@ -371,9 +385,9 @@ class UC_TextGenerate(io.ComfyNode):
                 io.ModelState.Input("model_state", optional=True, tooltip="Optional saved conversation state from a previous Text Generate node or Load Model State node. Leave unwired for single-node use."),
                 io.Int.Input("schema_repair_retries", default=1, min=0, max=8, optional=True, advanced=True, tooltip="How many times to automatically ask the model to fix its reply if it breaks the required JSON format. Reuses saved chat memory when available so media is not read again, and falls back to a stateless re-prompt when pending chat state is unavailable. Set to 0 to turn off."),
                 io.Int.Input("repetition_stop_tokens", default=128, min=0, max=2048, optional=True, advanced=True, tooltip="Stops writing early if the exact same chunk of text repeats 3 or more times in a row across at least this many word pieces. Set to 0 to turn off."),
-                io.Autogrow.Input("videos", optional=True, template=io.Autogrow.TemplateNames(io.Image.Input("video", tooltip="Extra video clip frames added in order after the main video."), names=[f"video{i}" for i in range(1, 101)], min=0), tooltip="Extra video clip frames added in order after the main video."),
-                io.Autogrow.Input("audios", optional=True, template=io.Autogrow.TemplateNames(io.Audio.Input("audio", tooltip="Optional audio clip for the model to listen to (supported by Gemma 4 models)."), names=[f"audio{i}" for i in range(1, 101)], min=0), tooltip="Optional audio clip for the model to listen to (supported by Gemma 4 models)."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Add images in order. Each image in a batch is added in order."),
+                io.Autogrow.Input("videos", template=video_template, optional=True, tooltip="Extra video clip frames growing from video_1 through video_100 in order after the main video."),
+                io.Autogrow.Input("audios", template=audio_template, optional=True, tooltip="Optional audio clips growing from audio_1 through audio_100 for Gemma 4 models."),
+                io.Autogrow.Input("image_inputs", template=image_template, optional=True, tooltip="Ordered images growing from image_1 through image_100. Each image in a batch is added in order."),
             ],
             outputs=[
                 io.String.Output("generated_text", display_name="generated_text", tooltip="Final generated response text with thinking stripped when separated."),
@@ -433,6 +447,7 @@ class UC_TextGenerate(io.ComfyNode):
         model_state=None,
         schema_repair_retries=1,
         repetition_stop_tokens=128,
+        **extra_kwargs,
     ) -> io.NodeOutput:
         if clip is None:
             raise RuntimeError("ERROR: CLIP/TextEncoder input is invalid: None")
@@ -448,14 +463,28 @@ class UC_TextGenerate(io.ComfyNode):
 
         template_name = detect_textgen_template(clip)
 
-        # 1. Parse Autogrow Inputs
-        raw_images = {}
-        if image_inputs is not None:
-            for k, v in image_inputs.items():
-                if v is not None:
-                    digits = re.findall(r"\d+", k)
-                    idx = int(digits[0]) if digits else 1
-                    raw_images[idx] = v
+        # 1. Parse Autogrow Inputs (strip dotted frontend prefixes and sort numerically)
+        def _collect_autogrow(group, group_name: str, item_prefix: str) -> dict[int, object]:
+            collected = {}
+            entries = list(group.items()) if isinstance(group, dict) else []
+            item_re = re.compile(rf"^{item_prefix}_?\d+$")
+            for raw_key, val in extra_kwargs.items():
+                key_str = str(raw_key)
+                clean_key = key_str.split(".")[-1]
+                if key_str.startswith(f"{group_name}.") or item_re.match(clean_key):
+                    entries.append((clean_key, val))
+            for raw_key, val in entries:
+                if val is None:
+                    continue
+                clean_key = str(raw_key).split(".")[-1]
+                digits = re.findall(r"\d+", clean_key)
+                idx = int(digits[-1]) if digits else len(collected) + 1
+                collected[idx] = val
+            return collected
+
+        raw_images = _collect_autogrow(image_inputs, "image_inputs", "image")
+        raw_videos = _collect_autogrow(videos, "videos", "video")
+        raw_audios = _collect_autogrow(audios, "audios", "audio")
 
         is_zero_indexed = 0 in raw_images
 
@@ -520,8 +549,8 @@ class UC_TextGenerate(io.ComfyNode):
         pattern = re.compile(r"image_input_(\d+)", re.IGNORECASE)
         has_keywords = bool(pattern.search(modified_prompt)) or bool(resolved_visuals)
 
-        all_videos = ([video] if video is not None else []) + [v for v in (videos or {}).values() if v is not None]
-        all_audios = [a for a in (audios or {}).values() if a is not None]
+        all_videos = ([video] if video is not None else []) + [v for _, v in sorted(raw_videos.items())]
+        all_audios = [a for _, a in sorted(raw_audios.items())]
 
         if fusion_active and template_name not in {"qwen3vl", "qwen35"}:
             raise ValueError(f"Active visual fusion is supported only by Core Qwen3-VL and Qwen3.5, not {template_name}.")
