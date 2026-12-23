@@ -1097,6 +1097,17 @@ def test_text_generate_schema_repair_retries():
     assert len(clip_g4_video.generate_calls) == 1
     assert res_g4_video.args[0] == '{"color":"green","label":"x"}'
 
+    clip_repeat = _RepairClip(['"color":"green","label":"x"}', '"color":"green","label":"x"}', '"color":"green","label":"x"}'], set_pending=False)
+    textgen_nodes.UC_TextGenerate.execute(clip_repeat, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=4)
+    assert len(clip_repeat.generate_calls) == 2
+
+    clip_replace = _RepairClip(['"color":"green","label":"first"}', '"color":"yellow","label":"second"}', '"color":"red","count":2,"label":"ok!"}'], set_pending=False)
+    res_replace = textgen_nodes.UC_TextGenerate.execute(clip_replace, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=3)
+    assert len(clip_replace.generate_calls) == 3
+    assert '"label":"first"' not in clip_replace.tokenize_calls[2][0]
+    assert '"label":"second"' in clip_replace.tokenize_calls[2][0]
+    assert res_replace.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+
     clip_disabled = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'])
     textgen_nodes.UC_TextGenerate.execute(clip_disabled, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=0)
     assert len(clip_disabled.generate_calls) == 1
