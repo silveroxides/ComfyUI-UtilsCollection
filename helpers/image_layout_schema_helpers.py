@@ -512,7 +512,7 @@ def build_moss_vlm_response_schema(
         if include_text:
             item_props["text"] = {
                 "type": "string",
-                "description": "Exact visible text content when label is 'text'; empty string otherwise.",
+                "description": "Exact visible text content when label is 'text'. Leave empty otherwise.",
             }
         if multi_image:
             item_props["source_image"] = source_image_schema
@@ -554,7 +554,7 @@ def build_moss_vlm_response_schema(
             if include_text:
                 item_props["text"] = {
                     "type": "string",
-                    "description": "Exact visible text content when label is 'text'; empty string otherwise.",
+                    "description": "Exact visible text content when label is 'text'. Leave empty otherwise.",
                 }
 
     items_desc = "Ordered list of localized visual elements, characters, objects, and visible text."
