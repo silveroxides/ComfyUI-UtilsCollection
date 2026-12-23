@@ -4,6 +4,7 @@ import math
 import re
 from typing import Any
 
+from .json_helpers import parse_llm_json
 from .text_helpers import compile_h3_base_prompt, compile_h3_prompt, default_h3_base_prompt_state, default_h3_prompt_state
 
 MINIMAX_H3_VLM_PRESET_PREFIX = "video_timeline_minimax_h3_"
@@ -1341,58 +1342,20 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
 
 
 def _extract_h3_json_object(raw_text: str) -> dict[str, Any]:
-    """Defensively strip thinking tags, markdown fences, and surrounding prose to parse one JSON object."""
+    """Extract and parse one JSON object from raw VLM output using the shared JSON repair helper."""
     if not isinstance(raw_text, str) or not raw_text.strip():
         raise ValueError("vlm_json is empty; expected a JSON object matching the MiniMax H3 response schema.")
 
-    text = raw_text.strip()
-    think_parts = re.split(r"</think>", text, flags=re.IGNORECASE)
-    if len(think_parts) > 1:
-        text = think_parts[-1].strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.IGNORECASE | re.DOTALL)
-    if fence_match:
-        text = fence_match.group(1).strip()
-
-    start_idx = text.find("{")
-    if start_idx < 0:
-        raise ValueError("vlm_json does not contain a JSON object.")
-
-    depth = 0
-    in_str = False
-    escaped = False
-    end_idx = -1
-    for idx in range(start_idx, len(text)):
-        ch = text[idx]
-        if in_str:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_str = False
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                end_idx = idx
-                break
-
-    candidate = text[start_idx:end_idx + 1] if end_idx >= start_idx else text[start_idx:]
-    try:
-        parsed = json.loads(candidate)
-    except json.JSONDecodeError as exc:
-        if r"\(" in candidate or r"\)" in candidate:
-            try:
-                unescaped = re.sub(r"(?<!\\)((?:\\\\)*)\\([()])", r"\1\2", candidate)
-                parsed = json.loads(unescaped)
-            except json.JSONDecodeError as exc2:
-                raise ValueError(f"vlm_json contains invalid JSON: {exc2.msg} (line {exc2.lineno}, col {exc2.colno}).") from exc2
-        else:
-            raise ValueError(f"vlm_json contains invalid JSON: {exc.msg} (line {exc.lineno}, col {exc.colno}).") from exc
+    parsed, ok, error_detail, diagnostics = parse_llm_json(raw_text, expect_array=False, allow_alt_root=False, repair=True, allow_truncated=False)
+    if not ok:
+        if error_detail == "empty":
+            raise ValueError("vlm_json is empty; expected a JSON object matching the MiniMax H3 response schema.")
+        if error_detail == "no_json":
+            raise ValueError("vlm_json does not contain a JSON object.")
+        raise ValueError(f"vlm_json contains invalid JSON: {error_detail}.")
+    for note in diagnostics:
+        if note.startswith("Repaired JSON syntax"):
+            logging.warning("[MiniMax H3 JSON] %s", note)
     if not isinstance(parsed, dict):
         raise ValueError("vlm_json must decode to a JSON object.")
     return parsed

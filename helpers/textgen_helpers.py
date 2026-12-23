@@ -30,6 +30,7 @@ except ImportError:
     stream_generated_tokens = None
 
 from .encoder_helpers import fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
+from .json_helpers import parse_llm_json, strip_llm_json_wrappers
 from .vlm_token_prune_helpers import DEFAULT_VLM_PRUNE_SCORER, build_embedding_keep_mask, build_token_keep_mask, read_vlm_token_prune_config, score_image_patch_importance, score_video_pair_importance, splice_pruned_visual_tokens
 
 QWEN_IMAGE_PAD_ID = 151655
@@ -400,78 +401,17 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
 
 
 def _strip_thinking_and_fences(text: str) -> str:
-    cleaned = str(text or "")
-    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", cleaned, flags=re.IGNORECASE).strip()
-    if "</think>" in cleaned.lower():
-        cleaned = re.split(r"</think>", cleaned, maxsplit=1, flags=re.IGNORECASE)[1].strip()
-    if "<think>" in cleaned.lower() and "</think>" not in cleaned.lower():
-        cleaned = re.split(r"<think>", cleaned, flags=re.IGNORECASE)[0].strip()
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, flags=re.IGNORECASE)
-    if fence:
-        cleaned = fence.group(1).strip()
-    return cleaned
+    candidate, _unstripped, _diagnostics = strip_llm_json_wrappers(text)
+    return candidate
 
 
 def _try_extract_balanced_json(text: str, expect_array: bool = False) -> tuple[Any, bool]:
-    cleaned = _strip_thinking_and_fences(text)
-    fallback: Any = [] if expect_array else {}
-    if not cleaned:
-        return fallback, False
-    try:
-        return json.loads(cleaned), True
-    except Exception:
-        pass
-
-    open_ch = "[" if expect_array else "{"
-    start = cleaned.find(open_ch)
-    if start < 0:
-        alt_start = cleaned.find("{" if expect_array else "[")
-        if alt_start >= 0:
-            start = alt_start
-            open_ch = cleaned[start]
-        else:
-            return fallback, False
-
-    stack: list[str] = []
-    in_str = False
-    escape = False
-    end = -1
-    for idx in range(start, len(cleaned)):
-        ch = cleaned[idx]
-        if in_str:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_str = False
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch in "{[":
-            stack.append("}" if ch == "{" else "]")
-        elif ch in "}]":
-            if stack and stack[-1] == ch:
-                stack.pop()
-                if not stack:
-                    end = idx + 1
-                    break
-
-    candidate = cleaned[start:end] if end > start else cleaned[start:]
-    if end < 0 and stack:
-        if in_str:
-            candidate += '"'
-        candidate = re.sub(r",\s*$", "", candidate)
-        candidate += "".join(reversed(stack))
-
-    try:
-        return json.loads(candidate), True
-    except Exception:
-        repaired = re.sub(r",\s*([}\]])", r"\1", candidate)
-        try:
-            return json.loads(repaired), True
-        except Exception:
-            return fallback, False
+    extracted, ok, _error_detail, diagnostics = parse_llm_json(text, expect_array=expect_array, allow_alt_root=True, repair=True, allow_truncated=True)
+    if ok:
+        for note in diagnostics:
+            if note.startswith(("Repaired JSON syntax", "Closed truncated JSON", "Stripped dangling trailing backslash")):
+                logging.warning("[UC_TextGenerate] %s", note)
+    return extracted, ok
 
 
 def _extract_balanced_json(text: str, expect_array: bool = False) -> Any:
@@ -642,8 +582,10 @@ def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] |
     if not isinstance(response_schema, dict) or not response_schema:
         return []
     expect_array = response_schema.get("type") == "array"
-    extracted, parsed_ok = _try_extract_balanced_json(text, expect_array=expect_array)
+    extracted, parsed_ok, error_detail, _diagnostics = parse_llm_json(text, expect_array=expect_array, allow_alt_root=True, repair=True, allow_truncated=True)
     if not parsed_ok:
+        if error_detail not in ("", "empty", "no_json"):
+            return [f"Output contained invalid JSON: {error_detail}."]
         return [f"Output contained no valid JSON {'array' if expect_array else 'object'}."]
     if jsonschema is None:
         return []

@@ -7,6 +7,8 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
+from .json_helpers import parse_llm_json
+
 IMAGE_LAYOUT_INPUT_COORD_SPACES = (
     "auto_from_config_or_json",
     "gemini_0_to_1000",
@@ -95,8 +97,6 @@ _ROLE_ALIASES: dict[str, str] = {
 
 _HEX_COLOR_RE = re.compile(r"^#?[0-9a-fA-F]{6}$")
 _SHORT_HEX_COLOR_RE = re.compile(r"^#?[0-9a-fA-F]{3}$")
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
-_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.IGNORECASE | re.DOTALL)
 _LEGACY_TEMPLATE_TOKEN_RE = re.compile(r"(?:\\\{|\{)\s*(?:user_query|system_query)\s*(?:\\\}|\})")
 _ROLE_LINE_RE = re.compile(
     r"^\s*(?:image[_\s]*)?(\d+)\s*[:=]\s*([^-\n:;]+?)(?:\s*[-–—:;]\s*(.*))?\s*$",
@@ -910,82 +910,17 @@ def build_moss_layout_config(
     }
 
 
-def _find_balanced_json_span(text: str) -> tuple[int, int] | None:
-    """Return ``(start, end)`` of the first balanced ``{...}`` or ``[...]`` span."""
-    start = -1
-    open_ch = ""
-    close_ch = ""
-    for i, ch in enumerate(text):
-        if ch == "{":
-            start, open_ch, close_ch = i, "{", "}"
-            break
-        if ch == "[":
-            start, open_ch, close_ch = i, "[", "]"
-            break
-    if start < 0:
-        return None
-    depth = 0
-    in_string = False
-    escape = False
-    for i in range(start, len(text)):
-        ch = text[i]
-        if escape:
-            escape = False
-            continue
-        if in_string:
-            if ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_string = False
-            continue
-        if ch == '"':
-            in_string = True
-        elif ch == open_ch:
-            depth += 1
-        elif ch == close_ch:
-            depth -= 1
-            if depth == 0:
-                return start, i + 1
-    return None
-
-
 def extract_image_layout_json(text: str) -> tuple[Any, list[str]]:
     """Extract and parse the first balanced JSON object/array from raw VLM output.
 
-    Strips ``<think>...</think>`` reasoning blocks and markdown code fences before
-    scanning for balanced braces/brackets while respecting string escapes.
+    Delegates wrapper stripping, balanced span extraction, and conservative syntax
+    repair (escaped parentheses, missing commas, trailing commas) to
+    ``parse_llm_json`` while rejecting truncated containers.
     """
-    diagnostics: list[str] = []
-    if not isinstance(text, str) or not text.strip():
-        return None, ["Input text is empty."]
-    cleaned = _THINK_BLOCK_RE.sub("", text)
-    if cleaned != text:
-        diagnostics.append("Stripped <think> block.")
-    fence_match = _CODE_FENCE_RE.search(cleaned)
-    candidate = fence_match.group(1).strip() if fence_match else cleaned.strip()
-    if fence_match:
-        diagnostics.append("Stripped markdown code fence.")
-
-    try:
-        return json.loads(candidate), diagnostics
-    except (ValueError, TypeError):
-        pass
-
-    span = _find_balanced_json_span(candidate)
-    if span is None and fence_match:
-        span = _find_balanced_json_span(cleaned)
-        if span is not None:
-            candidate = cleaned
-    if span is None:
-        diagnostics.append("No balanced JSON object or array found.")
+    parsed, ok, _error_detail, diagnostics = parse_llm_json(text, expect_array=False, allow_alt_root=True, repair=True, allow_truncated=False)
+    if not ok:
         return None, diagnostics
-
-    snippet = candidate[span[0]:span[1]]
-    try:
-        return json.loads(snippet), diagnostics
-    except (ValueError, TypeError) as exc:
-        diagnostics.append(f"JSON decode failed: {exc}")
-        return None, diagnostics
+    return parsed, diagnostics
 
 
 def _normalize_hex_palette(raw_palette: Any, *, item_label: str, diagnostics: list[str]) -> list[str]:

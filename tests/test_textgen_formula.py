@@ -1115,6 +1115,28 @@ def test_text_generate_schema_repair_retries():
     assert '"label":"second"' in clip_replace.tokenize_calls[2][0]
     assert res_replace.args[0] == '{"color":"red","count":2,"label":"ok!"}'
 
+    from utils_collection_textgen_test.helpers import image_layout_schema_helpers, json_helpers, minimax_h3_response_schema_helpers
+
+    clip_escape = _RepairClip([r'"color":"red","count":1,"label":"ok \(1\)"}'
+                               '\n'])
+    res_escape = textgen_nodes.UC_TextGenerate.execute(clip_escape, "pick", "", 0, 16, {"sampling_mode": "off"}, escape_parentheses=True, response_schema=schema, schema_repair_retries=1)
+    assert res_escape.args[0] == '{"color":"red","count":1,"label":"ok (1)"}'
+    assert r"\(" not in res_escape.args[0]
+    repaired_obj, repaired_ok = textgen_helpers._try_extract_balanced_json('{"a": "<Subject 1> \\(S1\\)"\n"b": "next",}')
+    assert repaired_ok and repaired_obj == {"a": "<Subject 1> (S1)", "b": "next"}
+    bad_json_err = textgen_helpers.diagnose_response_schema_errors('{"a": ]}', schema)
+    assert bad_json_err and bad_json_err[0].startswith("Output contained invalid JSON:") and "line 1" in bad_json_err[0]
+    assert json_helpers.parse_llm_json('{"path": "C:\\Users\\demo"}', allow_truncated=False)[1] is False
+    assert json_helpers.parse_llm_json('{"a": "cut\\', allow_truncated=True)[:2] == ({"a": "cut"}, True)
+    assert json_helpers.parse_llm_json('Result: [{"a": 1}, {"b": 2}]')[0] == [{"a": 1}, {"b": 2}]
+    assert json_helpers.parse_llm_json("[1,,2]")[1] is False
+    assert image_layout_schema_helpers.extract_image_layout_json('{"a": 1')[0] is None
+    with pytest.raises(ValueError, match="invalid JSON"):
+        minimax_h3_response_schema_helpers._extract_h3_json_object('{"a": 1')
+    h3_sample = '```json\n{"timeline": [{"speech_lines": [{"speaker_alias": "<Subject 1> \\(S1\\)", "spoken_content": "hi"\n"post_dialogue_note": "```note```"}]}]}\n```'
+    h3_parsed = minimax_h3_response_schema_helpers._extract_h3_json_object(h3_sample)
+    assert h3_parsed["timeline"][0]["speech_lines"][0] == {"speaker_alias": "<Subject 1> (S1)", "spoken_content": "hi", "post_dialogue_note": "```note```"}
+
     clip_disabled = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'])
     textgen_nodes.UC_TextGenerate.execute(clip_disabled, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=0)
     assert len(clip_disabled.generate_calls) == 1

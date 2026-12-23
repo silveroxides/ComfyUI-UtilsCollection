@@ -374,7 +374,7 @@ class UC_TextGenerate(io.ComfyNode):
                 io.String.Input("formula", default="", multiline=False, tooltip="Optional image blend. Leave empty to keep images separate."),
                 io.Boolean.Input("thinking", optional=True, default=False, tooltip="Include model thinking text when available."),
                 io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Predicts several words at once to write faster when the loaded model supports it. auto picks the best speed automatically; off turns it off; tree options try multiple word branches at once."),
-                io.Boolean.Input("escape_parentheses", optional=True, default=False, tooltip="Prevents errors from parentheses left in generated text."),
+                io.Boolean.Input("escape_parentheses", optional=True, default=False, tooltip="Prevents errors from parentheses left in generated text. Ignored when response_schema is connected."),
                 VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional settings for combining images before generation."),
                 ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional format rule that forces the reply into exact JSON fields. Connect from a Schema Presets node when you need structured output."),
                 io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="sampling_mode", tooltip="On varies results using the seed. Off gives repeatable results."),
@@ -557,6 +557,7 @@ class UC_TextGenerate(io.ComfyNode):
 
         is_continuation = model_state is not None and bool(getattr(model_state, "metadata", None))
         effective_system_prompt = "" if is_continuation else system_prompt
+        schema_active = isinstance(response_schema, dict) and bool(response_schema)
         if template_name == "gemma4":
             if has_keywords:
                 modified_prompt = visual_marker_pattern.sub(lambda m: (images_vl.extend(resolved_visuals[int(m.group(1))][i:i + 1] for i in range(resolved_visuals[int(m.group(1))].shape[0])), "")[1], modified_prompt)
@@ -565,7 +566,6 @@ class UC_TextGenerate(io.ComfyNode):
                     processed_img = processed_images[ImageInputMapping.get_display_name(num, is_zero_indexed)]
                     images_vl.extend(processed_img[i:i + 1] for i in range(processed_img.shape[0]))
             video_frames = None
-            schema_active = isinstance(response_schema, dict) and bool(response_schema)
             prefill_open = ""
             full_prompt = modified_prompt
             tok_kwargs = {"images": images_vl, "videos": all_videos, "audios": all_audios, "fps": video_fps, "system_prompt": effective_system_prompt}
@@ -657,7 +657,6 @@ class UC_TextGenerate(io.ComfyNode):
             # Assistant block entry
             full_prompt += temp["assistant_prefix"]
 
-            schema_active = isinstance(response_schema, dict) and bool(response_schema)
             if thinking and template_name == "qwen35":
                 full_prompt += "<think>\n"
             elif not thinking and temp["suppress_thinking"]:
@@ -933,7 +932,10 @@ class UC_TextGenerate(io.ComfyNode):
             model_management.register_ephemeral_model(final_state)
 
         if escape_parentheses:
-            generated_text = generated_text.replace("(", r"\(").replace(")", r"\)")
+            if schema_active:
+                logging.warning("[UC_TextGenerate] Ignoring escape_parentheses because response_schema is connected; escaping parentheses produces invalid JSON.")
+            else:
+                generated_text = generated_text.replace("(", r"\(").replace(")", r"\)")
         return io.NodeOutput(generated_text, used_seed, thinking_text, final_state)
 
 
