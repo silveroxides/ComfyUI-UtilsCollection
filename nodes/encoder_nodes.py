@@ -2240,8 +2240,9 @@ class UC_Krea2InputEmbeds(io.ComfyNode):
                 embeddings_dir = embed_paths[0]
             else:
                 embeddings_dir = os.path.join(folder_paths.models_dir, "embeddings")
-        except Exception:
+        except Exception as exc:
             embeddings_dir = os.path.join(folder_paths.models_dir, "embeddings")
+            logging.warning("[UtilsCollection] Failed to resolve embeddings folder via folder_paths (%s); falling back to '%s'.", exc, embeddings_dir)
 
         os.makedirs(embeddings_dir, exist_ok=True)
 
@@ -2386,8 +2387,9 @@ class UC_Qwen3VLInputEmbeds(io.ComfyNode):
                 embeddings_dir = embed_paths[0]
             else:
                 embeddings_dir = os.path.join(folder_paths.models_dir, "embeddings")
-        except Exception:
+        except Exception as exc:
             embeddings_dir = os.path.join(folder_paths.models_dir, "embeddings")
+            logging.warning("[UtilsCollection] Failed to resolve embeddings folder via folder_paths (%s); falling back to '%s'.", exc, embeddings_dir)
 
         os.makedirs(embeddings_dir, exist_ok=True)
 

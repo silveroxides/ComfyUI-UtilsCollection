@@ -129,7 +129,8 @@ def _maybe_apply_minimax_h3_ref_row_lora(
         return None
     try:
         from comfy.ldm.minimax import model as minimax_model
-    except Exception:
+    except Exception as exc:
+        logging.warning("[UtilsCollection LoRA] Failed to import MiniMaxH3Model for ref-row probe: %s", exc)
         return None
     if not isinstance(diffusion_model, minimax_model.MiniMaxH3Model):
         return None
@@ -149,7 +150,8 @@ def _is_minimax_h3_model_patcher(model: Any) -> bool:
         return False
     try:
         from comfy.ldm.minimax import model as minimax_model
-    except Exception:
+    except Exception as exc:
+        logging.warning("[UtilsCollection LoRA] Failed to import MiniMaxH3Model for model probe: %s", exc)
         return False
     return isinstance(diffusion_model, minimax_model.MiniMaxH3Model)
 
@@ -204,7 +206,10 @@ def apply_lora_patches_to_model(
     """Apply converted LoRA patches to a cloned ModelPatcher in standard or bypass mode."""
     new_modelpatcher = model.clone()
     if not bypass:
-        new_modelpatcher.add_patches(loaded_patches, strength_model)
+        applied = set(new_modelpatcher.add_patches(loaded_patches, strength_model))
+        skipped = [key for key in loaded_patches if key not in applied]
+        if skipped:
+            logging.warning("[UtilsCollection LoRA] NOT LOADED %d/%d patch key(s): %s", len(skipped), len(loaded_patches), ", ".join(skipped[:5]) + (" ..." if len(skipped) > 5 else ""))
     else:
         bypass_patches = {}
         regular_patches = {}
@@ -215,7 +220,10 @@ def apply_lora_patches_to_model(
                 regular_patches[key] = patch_data
 
         if regular_patches:
-            new_modelpatcher.add_patches(regular_patches, strength_model)
+            applied_regular = set(new_modelpatcher.add_patches(regular_patches, strength_model))
+            skipped_regular = [key for key in regular_patches if key not in applied_regular]
+            if skipped_regular:
+                logging.warning("[BypassLoRA] NOT LOADED %d/%d regular patch key(s): %s", len(skipped_regular), len(regular_patches), ", ".join(skipped_regular[:5]) + (" ..." if len(skipped_regular) > 5 else ""))
 
         if bypass_patches:
             manager = comfy.weight_adapter.BypassInjectionManager()
@@ -465,6 +473,7 @@ def extract_lora_stack_entries(add_lora_data: Any = None, **kwargs: Any) -> list
             try:
                 strength_float = float(strength_val)
             except (ValueError, TypeError):
+                logging.warning("[UtilsCollection LoraStack] Invalid strength %r for '%s'; defaulting to 1.0.", strength_val, lora_name)
                 strength_float = 1.0
 
             entries.append({
@@ -503,6 +512,7 @@ def extract_lora_stack_entries(add_lora_data: Any = None, **kwargs: Any) -> list
                 try:
                     strength_float = float(strength_val)
                 except (ValueError, TypeError):
+                    logging.warning("[UtilsCollection LoraStack] Invalid strength %r for '%s'; defaulting to 1.0.", strength_val, lora_name)
                     strength_float = 1.0
                 entries.append({
                     "lora_name": str(lora_name),
@@ -545,8 +555,12 @@ def _coerce_lora_stack_row(raw: Any) -> dict[str, Any] | None:
     try:
         strength = float(strength)
     except (ValueError, TypeError):
+        logging.warning("[UtilsCollection LoraStack] Invalid strength %r for '%s'; defaulting to %.2f.", strength, str(lora_name).strip(), LORA_STACK_STRENGTH_DEFAULT)
         strength = LORA_STACK_STRENGTH_DEFAULT
-    strength = min(LORA_STACK_STRENGTH_MAX, max(LORA_STACK_STRENGTH_MIN, strength))
+    clamped_strength = min(LORA_STACK_STRENGTH_MAX, max(LORA_STACK_STRENGTH_MIN, strength))
+    if clamped_strength != strength:
+        logging.warning("[UtilsCollection LoraStack] Clamped strength %r for '%s' to %.2f.", strength, str(lora_name).strip(), clamped_strength)
+        strength = clamped_strength
     enabled = raw.get("enabled", True)
     if isinstance(enabled, str):
         enabled = enabled.strip().lower() in ("true", "1", "yes")
@@ -584,7 +598,8 @@ def parse_lora_stack_config(lora_stack_state: Any = "[]", stack_config: Any = No
         if text:
             try:
                 rows = json.loads(text)
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
+                logging.warning("[UtilsCollection LoraStack] Malformed JSON in stack configuration; treating stack as empty: %s", exc)
                 rows = None
     elif isinstance(source, (list, dict)):
         rows = source
@@ -623,7 +638,11 @@ def apply_lora_stack_to_model(
         enabled = entry.get("enabled", True)
         bypass = bool(entry.get("bypass", False))
 
-        if not lora_name or not enabled or strength == 0:
+        if not lora_name:
+            if enabled and strength != 0:
+                logging.warning("[UtilsCollection LoraStack] Skipping enabled stack entry with blank lora_name (strength=%r).", strength)
+            continue
+        if not enabled or strength == 0:
             continue
 
         logging.info("[UtilsCollection LoraStack] Applying '%s' @ %.2f", lora_name, strength)
@@ -659,6 +678,8 @@ def apply_lora_stack_to_model(
                 bypass_key_map = comfy.lora.model_lora_keys_unet(model.model, {})
             lora_converted = comfy.lora_convert.convert_lora(lora)
             loaded = comfy.lora.load_lora(lora_converted, bypass_key_map)
+            if not loaded:
+                logging.warning("[BypassLoRA] Zero LoRA keys matched model for '%s'.", lora_name)
             model = apply_lora_patches_to_model(model, loaded, strength, bypass=True, lora_metadata=metadata)
         else:
             model, _ = comfy.sd.load_lora_for_models(model, None, lora, strength, 0, lora_metadata=metadata)
@@ -693,7 +714,8 @@ def enable_dynamic_group_link_support() -> bool:
         _expand_dynamic_group_with_links._supports_links = True
         register_dynamic_input_func(_DynamicGroup.io_type, _expand_dynamic_group_with_links)
         return True
-    except Exception:
+    except Exception as exc:
+        logging.warning("[UtilsCollection] Failed to enable dynamic group link support: %s", exc)
         return False
 
 

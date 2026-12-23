@@ -1086,6 +1086,7 @@ def _encode_minimax_h3_video_frames(frames: torch.Tensor, vae, cache=None) -> di
             k = (frame_count - 5) // 17
             k1 = max(1, k // 2)
             split_idx = 5 + 17 * k1
+            logging.warning("[UtilsCollection MiniMax H3] Video VAE OOM encoding %d frames; falling back to 2-chunk temporal split at frame %d.", frame_count, split_idx)
             c1 = frames[:split_idx]
             c2 = frames[split_idx - 5:]
             lat1 = vae.encode(c1) if cache is None else cache.encode_vae(vae, c1, media="video")
@@ -1320,8 +1321,10 @@ def resolve_vlm_resolution(value) -> int | None:
     try:
         resolution = int(value)
     except (TypeError, ValueError):
+        logging.warning("[UtilsCollection] Invalid VLM resolution %r; ignoring.", value)
         return None
     if resolution < VLM_RESOLUTION_MIN or resolution > VLM_RESOLUTION_MAX:
+        logging.warning("[UtilsCollection] VLM resolution %d is outside [%d, %d]; ignoring.", resolution, VLM_RESOLUTION_MIN, VLM_RESOLUTION_MAX)
         return None
     return round(resolution / VLM_RESOLUTION_STEP) * VLM_RESOLUTION_STEP
 

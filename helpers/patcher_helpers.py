@@ -1037,7 +1037,8 @@ class MiniMaxH3Cache:
             return torch.device("cpu")
         try:
             free_mem = comfy.model_management.get_free_memory(hidden_states.device)
-        except Exception:
+        except Exception as exc:
+            logging.warning("[UtilsCollection MiniMax H3 Cache] Failed to query free memory on %s (%s); keeping residual buffer on device.", hidden_states.device, exc)
             return hidden_states.device
         return torch.device("cpu") if free_mem < 2 * 1024**3 else hidden_states.device
 
@@ -1053,6 +1054,7 @@ class MiniMaxH3Cache:
         except torch.OutOfMemoryError:
             if self.device == "cuda":
                 raise
+            logging.warning("[UtilsCollection MiniMax H3 Cache] OOM allocating residual buffer %s on %s; falling back to CPU.", shape, device)
             buffer = torch.empty(shape, dtype=hidden_states.dtype, device="cpu")
         state.residual_buffer = buffer
         return buffer
@@ -4885,13 +4887,15 @@ def patch_krea2_edit_model(
 try:
     import comfy.context_windows as _comfy_context_windows
     H3_CONTEXT_FUSE_METHODS = tuple(_comfy_context_windows.ContextFuseMethods.LIST_STATIC)
-except Exception:
+except (ImportError, AttributeError) as exc:
+    logging.debug("[UtilsCollection MiniMax H3 Context] Using fallback fuse methods (%s).", exc)
     H3_CONTEXT_FUSE_METHODS = ("pyramid", "relative", "flat", "overlap-linear")
 
 try:
     import nodes as _comfy_nodes
     H3_CONTEXT_MAX_FRAMES = int(getattr(_comfy_nodes, "MAX_RESOLUTION", 16384))
-except Exception:
+except (ImportError, AttributeError, TypeError, ValueError) as exc:
+    logging.debug("[UtilsCollection MiniMax H3 Context] Using fallback max frames 16384 (%s).", exc)
     H3_CONTEXT_MAX_FRAMES = 16384
 
 
@@ -6170,7 +6174,8 @@ def is_minimax_h3_ref_row_lora(path: str, num_blocks: int) -> bool:
 
     try:
         handler = MemoryEfficientSafeOpen(path, low_memory=True)
-    except Exception:
+    except Exception as exc:
+        logging.warning("[UtilsCollection MiniMax H3 Ref-Row LoRA] Failed to probe safetensors header for '%s': %s", path, exc)
         return False
     try:
         file_meta = handler.metadata() or {}
@@ -6577,7 +6582,8 @@ def is_minimax_h3_step_interval_lora(path: str) -> bool:
 
     try:
         handler = MemoryEfficientSafeOpen(str(path), low_memory=True)
-    except Exception:
+    except Exception as exc:
+        logging.warning("[UtilsCollection MiniMax H3 Step-Interval LoRA] Failed to probe safetensors header for '%s': %s", path, exc)
         return False
     try:
         for key in handler.keys():
@@ -6965,8 +6971,24 @@ def apply_minimax_h3_step_interval_lora(
         "diffusion_model.final_layer.audio_out.weight": True,
     }
     allowed_heads = filter_lora_patches(head_probe, layer_filter, block_filter, whitelist=whitelist)
-    video_spec = (_validate_step_interval_stream("video", head_parts["video"], final_layer.video_out, filename) if "diffusion_model.final_layer.video_out.weight" in allowed_heads else None)
-    audio_spec = (_validate_step_interval_stream("audio", head_parts["audio"], final_layer.audio_out, filename) if "diffusion_model.final_layer.audio_out.weight" in allowed_heads else None)
+    video_allowed = "diffusion_model.final_layer.video_out.weight" in allowed_heads
+    audio_allowed = "diffusion_model.final_layer.audio_out.weight" in allowed_heads
+    skipped_heads = []
+    if head_parts["video"] and not video_allowed:
+        skipped_heads.append("video")
+    if head_parts["audio"] and not audio_allowed:
+        skipped_heads.append("audio")
+    if skipped_heads:
+        logging.warning(
+            "[UtilsCollection MiniMax H3 Step-Interval LoRA] Output head(s) skipped by filter for '%s': %s (layer_filter=%r, block_filter=%r, whitelist=%s).",
+            filename,
+            ", ".join(skipped_heads),
+            layer_filter,
+            block_filter,
+            whitelist,
+        )
+    video_spec = _validate_step_interval_stream("video", head_parts["video"], final_layer.video_out, filename) if video_allowed else None
+    audio_spec = _validate_step_interval_stream("audio", head_parts["audio"], final_layer.audio_out, filename) if audio_allowed else None
 
     key_map = comfy.lora.model_lora_keys_unet(model.model, {})
     trunk_converted = comfy.lora_convert.convert_lora(trunk_state)
@@ -6978,6 +7000,8 @@ def apply_minimax_h3_step_interval_lora(
     for key in filtered_trunk:
         if key not in applied:
             logging.warning("NOT LOADED %s", key)
+    if trunk_state and not applied:
+        logging.warning("[UtilsCollection MiniMax H3 Step-Interval LoRA] No trunk patches were applied for '%s' (filtered=%d, loaded=%d).", filename, len(filtered_trunk), len(loaded_trunk))
     if metadata and hasattr(patched, "set_attachments"):
         patched.set_attachments("lora_metadata", metadata)
 
@@ -7025,6 +7049,12 @@ def apply_minimax_h3_step_interval_lora(
             len(applied),
             v_heads,
             a_heads,
+        )
+    else:
+        logging.warning(
+            "[UtilsCollection MiniMax H3 Step-Interval LoRA] No step-interval output heads were applied for '%s' (%d trunk patches).",
+            filename,
+            len(applied),
         )
 
     return patched, (raw_state, metadata)

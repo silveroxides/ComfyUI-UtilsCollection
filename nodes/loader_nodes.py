@@ -30,7 +30,7 @@ class UC_LoraLoaderCLIPOnly(io.ComfyNode):
     def execute(cls, clip, lora_name: str, strength_clip: float) -> io.NodeOutput:
         global _LORA_LOADER_CACHE
         if strength_clip == 0:
-            return (io.NodeOutput(clip), )
+            return io.NodeOutput(clip)
         # Placeholder for actual LoRA loading logic
         lora_path = get_full_path_or_raise("loras", lora_name)
         lora = None

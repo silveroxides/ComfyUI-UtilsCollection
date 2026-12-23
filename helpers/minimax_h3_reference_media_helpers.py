@@ -553,9 +553,11 @@ def qwen3vl_vision_token_prune_scope(
         embeds = kwargs.get("embeds")
         embeds_info = kwargs.get("embeds_info") or []
         if vis is None or embeds is None or not embeds_info:
+            logging.warning("[UtilsCollection MiniMax H3] Skipping vision-token pruning because required VLM hook inputs are missing.")
             return args, kwargs
         images = sorted((e for e in embeds_info if e.get("type") == "image"), key=lambda e: e["index"])
         if not images:
+            logging.warning("[UtilsCollection MiniMax H3] Skipping vision-token pruning because embeds_info contains no image entries.")
             return args, kwargs
         grids: list[tuple[int, int]] = []
         for entry in images:
@@ -740,6 +742,7 @@ def _encode_minimax_h3_ref_media_video_frames(frames: torch.Tensor, vae, cache=N
             k = (n - 5) // 17
             k1 = max(1, k // 2)
             split_idx = 5 + 17 * k1
+            logging.warning("[UtilsCollection MiniMax H3] Video VAE OOM encoding %d frames; falling back to 2-chunk temporal split at frame %d.", n, split_idx)
             c1 = frames[:split_idx]
             c2 = frames[split_idx - 5:]
             lat1 = vae.encode(c1) if cache is None else cache.encode_vae(vae, c1, media="video")
