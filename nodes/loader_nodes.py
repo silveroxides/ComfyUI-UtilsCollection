@@ -65,14 +65,15 @@ class UC_LoraLoaderModelOnly(io.ComfyNode):
                 io.String.Input("layer_filter", multiline=True, default="", tooltip="Optional list of layer name patterns (one per line) to pick which parts of the model get the LoRA. Leave empty to apply to everything."),
                 io.String.Input("block_filter", default="", tooltip="Optional list of layer group numbers or ranges (for example: 1, 2, 4-5, 7). Leave empty to apply to all groups."),
                 io.Boolean.Input("whitelist", default=True, tooltip="On: apply the LoRA only to the matching parts above. Off: skip the matching parts and apply the LoRA to everything else."),
+                io.Boolean.Input("bypass", default=False, optional=True, advanced=True, tooltip="When enabled, applies the LoRA dynamically during generation instead of merging it into the base model weights. Useful when keeping base weights untouched or offloaded."),
             ],
             outputs=[io.Model.Output("model", display_name="model", tooltip="Model with the filtered LoRA applied. Connect to your sampler or next model node.")],
         )
 
     @classmethod
-    def execute(cls, model, lora_name: str, strength_model: float, layer_filter: str = "", block_filter: str = "", whitelist: bool = True) -> io.NodeOutput:
+    def execute(cls, model, lora_name: str, strength_model: float, layer_filter: str = "", block_filter: str = "", whitelist: bool = True, bypass: bool = False) -> io.NodeOutput:
         global _LORA_LOADER_CACHE
-        new_model, _LORA_LOADER_CACHE = load_filtered_lora_for_model(model=model, lora_name=lora_name, strength_model=strength_model, layer_filter=layer_filter, block_filter=block_filter, whitelist=whitelist, cache=_LORA_LOADER_CACHE)
+        new_model, _LORA_LOADER_CACHE = load_filtered_lora_for_model(model=model, lora_name=lora_name, strength_model=strength_model, layer_filter=layer_filter, block_filter=block_filter, whitelist=whitelist, cache=_LORA_LOADER_CACHE, bypass=bypass)
         return io.NodeOutput(new_model)
 
 
@@ -112,8 +113,8 @@ class UC_LoraStackLoaderModelOnly(io.ComfyNode):
             search_aliases=["lora", "lora stack", "load lora stack", "lora loader", "stack loader"],
             inputs=[
                 io.Model.Input("model", tooltip="The diffusion model the LoRA stack will be applied to."),
-                io.String.Input("lora_stack_state", default="[]", multiline=False, socketless=True, advanced=True, tooltip="Saved list of LoRAs and strengths from the table UI. You normally do not need to edit this directly."),
-                io.String.Input("stack_config", optional=True, force_input=True, advanced=True, tooltip="Optional text list of LoRAs and strengths. When connected, it replaces the table above. Connect this node's stack_config output to a text display to see the exact format."),
+                io.String.Input("lora_stack_state", default="[]", multiline=False, socketless=True, advanced=True, tooltip="Saved list of LoRAs and strengths from the table UI (entries also support optional \"bypass\": true). You normally do not need to edit this directly."),
+                io.String.Input("stack_config", optional=True, force_input=True, advanced=True, tooltip="Optional text list of LoRAs and strengths (entries may include optional \"bypass\": true to apply that LoRA dynamically without merging into base weights). When connected, it replaces the table above. Connect this node's stack_config output to a text display to see the exact format."),
             ],
             outputs=[
                 io.Model.Output("model", display_name="model", tooltip="The diffusion model with all enabled LoRAs applied."),
