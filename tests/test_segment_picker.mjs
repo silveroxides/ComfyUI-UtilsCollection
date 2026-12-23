@@ -569,6 +569,24 @@ test("canvas spill containment aligns stageRow/sidePanel heights, bounds objectL
   saved.controller.updateLayout();
   assert.equal(saved.node.size[0], 860);
   saved.controller.dispose();
+
+  // Initial layoutMinHeight starts at 0 and wide images shrink below 360px after setSize re-measure.
+  const wide = await createController();
+  assert.equal(wide.controller.layoutMinHeight, 0);
+  assert.equal(wide.controller.editorWidget.config.getMinHeight(), 0);
+  wide.node.size = [400, 300];
+  wide.controller.manualNodeSize = [400, 300];
+  wide.controller.panelData = { session: "sw", image_key: "imgw", image_url: "/imgw", width: 2048, height: 512, objects: [] };
+  wide.controller.objectListGroup.offsetHeight = 104;
+  wide.node.setSize = (next) => {
+    wide.node.size = [...next];
+    if (next[0] >= 700) wide.controller.objectListGroup.offsetHeight = 52;
+  };
+  wide.controller.layoutSignature = "";
+  wide.controller.updateLayout();
+  assert.ok(wide.controller.layoutMinHeight > 0 && wide.controller.layoutMinHeight < 360, `expected < 360px, got ${wide.controller.layoutMinHeight}`);
+  assert.equal(wide.controller.editorWidget.config.getMinHeight(), wide.controller.layoutMinHeight);
+  wide.controller.dispose();
 });
 
 test("side panel stays visible across modes with single Brush/Cutout model and no legacy erasing flag", async () => {
@@ -607,6 +625,10 @@ test("brush preview overlay applies DPR transform, offscreen erase compositing, 
 
   const mainCalls = controller.canvas.context.calls;
   assert.ok(mainCalls.some((c) => c[0] === "setTransform" && c[1] === 2 && c[4] === 2));
+  assert.ok(
+    controller.brushPreview.context.calls.some((c) => c[0] === "setTransform" && c[1] === 1 && c[2] === 0 && c[3] === 0 && c[4] === 1 && c[5] === 0 && c[6] === 0),
+    "offscreen brushPreview buffer must reset to identity transform in mask pixel space",
+  );
   const clipIdx = mainCalls.findIndex((c) => c[0] === "clip");
   const drawIdx = mainCalls.findIndex((c) => c[0] === "drawImage" && c[1] === controller.brushPreview.canvas);
   assert.ok(clipIdx >= 0 && drawIdx > clipIdx, "brush preview must be clipped to image fit rect");
@@ -776,6 +798,31 @@ test("client-side painting, undo/redo, resetObjectEdits, and mutationEpoch guard
   controller.setOutput({ session: "s1", image_key: "img2", image_url: "/img2", width: 1024, height: 576, objects: [] });
   assert.equal(controller.history.undo.length, 0);
   assert.equal(controller.history.redo.length, 0);
+
+  // 5b. Failed addEntry HTTP request preserves existing cutout masks, state, and objects while surfacing error.
+  controller.panelData = {
+    session: "s1",
+    image_key: "img2",
+    image_url: "/img2",
+    width: 1024,
+    height: 576,
+    objects: [{ id: "e1", entry: "e1", mask_url: "/m/e1", remove: true, area: 0.1, box: [0, 0, 0.2, 0.2] }],
+  };
+  const cachedEraser = { url: "/m/e1", w: 10, h: 10, hit: new Uint8Array(100) };
+  controller.loadedMasks.set("e1", cachedEraser);
+  const addedBeforeFail = [...controller.state.added];
+  const selectedBeforeFail = [...controller.state.selected];
+  controller.postJson = async () => {
+    const err = new Error("Segmentation failed");
+    err.status = 500;
+    throw err;
+  };
+  assert.equal(await controller.addEntry({ id: "t88", text: "dog" }), false);
+  assert.equal(controller.loadedMasks.get("e1"), cachedEraser);
+  assert.deepEqual(controller.state.added, addedBeforeFail);
+  assert.deepEqual(controller.state.selected, selectedBeforeFail);
+  assert.equal(controller.panelData.objects.map((o) => o.id).join(","), "e1");
+  assert.equal(controller.status.textContent, "Segmentation failed");
 
   // 6. Stale in-flight addEntry resolving after dispose() is discarded via mutationEpoch.
   let resolveAdd;
@@ -963,6 +1010,25 @@ test("reloadFromWidget and setOutput replay unexecuted g*/b* strokes and removeA
     // 3. removeAddedEntry("b1") must also drop dependent target:"b1" entries (g3) from state.added.
     controller.removeAddedEntry("b1");
     assert.equal(controller.state.added.filter((item) => item.target === "b1").length, 0, "removeAddedEntry must not leave orphaned g* edits");
+
+    // 4. Evicted asset (HTTP 404) triggers one backend /edit refresh and surfaces a status pill notice on session expiry.
+    let editRefreshCalls = 0;
+    controller.postJson = async (endpoint) => {
+      assert.equal(endpoint, "/uc/api/segment_picker/edit");
+      editRefreshCalls += 1;
+      const err = new Error("Image session expired. Run the node once, then edit again.");
+      err.status = 404;
+      throw err;
+    };
+    controller.loadedMasks.clear();
+    controller.panelData = {
+      ...controller.panelData,
+      session: "s_evicted",
+      objects: [{ id: "o1", label: "person", source: "auto", entry: null, score: 0.9, remove: false, edits: 0, area: 0.01, box: [0.1, 0.1, 0.1, 0.1], mask_url: "/m/missing" }],
+    };
+    await controller.ensureMaskAssets();
+    assert.equal(editRefreshCalls, 1);
+    assert.equal(controller.status.textContent, "Mask session expired. Click Segment to refresh masks.");
   } finally {
     globalThis.fetch = origFetch;
     globalThis.createImageBitmap = origCreateImageBitmap;

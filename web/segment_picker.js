@@ -276,7 +276,11 @@ function getUnbakedObjectEditStrokes(state, imageKey, targetId, bakedEdits = 0) 
 
 async function loadMaskBuffers(maskUrl, color) {
   const response = await fetch(api.apiURL(maskUrl), { cache: "no-store" });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    const err = new Error(`HTTP ${response.status}`);
+    err.status = response.status;
+    throw err;
+  }
   const blob = await response.blob();
   const bitmap = await createImageBitmap(blob);
   const { width: w, height: h } = boundPreviewDimensions(bitmap.width, bitmap.height, PREVIEW_MAX_SIDE);
@@ -326,12 +330,14 @@ export class SegmentPickerController {
     this.busyMessage = "";
     this.errorMessage = "";
     this.pendingAsyncPromise = null;
+    this.evictedSession = null;
+    this.retriedAssetUrls = new Set();
 
     this.drawFrame = 0;
     this.layoutFrame = 0;
     this.layoutMinWidth = 0;
     this.layoutPanelWidth = 0;
-    this.layoutMinHeight = 360;
+    this.layoutMinHeight = 0;
     this.manualNodeSize = [...(node.size || [0, 0])];
     this.lastAppliedSize = null;
     this.applyingLayoutSize = false;
@@ -955,30 +961,44 @@ export class SegmentPickerController {
 
     const rootVerticalChrome = this.stylePixels(this.root, ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]);
     const toolbarHeight = this.promptBar.offsetHeight || 36;
-    const minimumHeight = editorWidgetHeight({
+    const measureMinimumHeight = () => editorWidgetHeight({
       stageHeight,
       toolbarHeight,
       layerGroupHeight: this.objectListGroup.offsetHeight || 52,
       chromeHeight: rootVerticalChrome,
       gaps: 2 * gap,
     });
+    let minimumHeight = measureMinimumHeight();
     this.layoutMinHeight = minimumHeight;
 
     const requiredNode = this.baseComputeSize?.() || this.node.computeSize?.() || [requiredWidth, minimumHeight];
-    const next = growNodeSize(this.manualNodeSize, [nodeWidth, requiredNode[1]]);
-    const signature = `${next[0]}:${next[1]}:${minimumHeight}:${stageHeight}`;
+    let next = growNodeSize(this.manualNodeSize, [nodeWidth, requiredNode[1]]);
+    let signature = `${next[0]}:${next[1]}:${minimumHeight}:${stageHeight}`;
     if (signature === this.layoutSignature) return;
-    this.layoutSignature = signature;
-    if (next[0] !== this.node.size?.[0] || next[1] !== this.node.size?.[1]) {
+    const widthChanged = next[0] !== this.node.size?.[0];
+    if (widthChanged || next[1] !== this.node.size?.[1]) {
       this.lastAppliedSize = [...next];
       this.applyingLayoutSize = true;
       try {
         this.node.setSize?.(next);
+        if (widthChanged) {
+          this.updateObjectListHeight();
+          minimumHeight = measureMinimumHeight();
+          this.layoutMinHeight = minimumHeight;
+          const refreshedNode = this.baseComputeSize?.() || this.node.computeSize?.() || [requiredWidth, minimumHeight];
+          next = growNodeSize(this.manualNodeSize, [nodeWidth, refreshedNode[1]]);
+          if (next[0] !== this.node.size?.[0] || next[1] !== this.node.size?.[1]) {
+            this.lastAppliedSize = [...next];
+            this.node.setSize?.(next);
+          }
+          signature = `${next[0]}:${next[1]}:${minimumHeight}:${stageHeight}`;
+        }
         this.node.setDirtyCanvas?.(true, true);
       } finally {
         this.applyingLayoutSize = false;
       }
     }
+    this.layoutSignature = signature;
     this.node.graph?.setDirtyCanvas?.(true, true);
   }
 
@@ -1540,12 +1560,66 @@ export class SegmentPickerController {
     this.panelData = { ...this.panelData, objects: kept };
   }
 
+  async refreshEvictedMask(obj, epoch) {
+    const session = this.panelData?.session;
+    const maskUrl = obj?.mask_url;
+    if (!session || !maskUrl || this.evictedSession === session || this.retriedAssetUrls.has(maskUrl)) {
+      return false;
+    }
+    this.retriedAssetUrls.add(maskUrl);
+    const imageKey = this.panelData.image_key || "";
+    const edits = this.state.added.filter(
+      (item) => item.target === obj.id && (!item.image || !imageKey || item.image === imageKey),
+    );
+    try {
+      const res = await this.postJson("/uc/api/segment_picker/edit", { session, target: obj.id, edits });
+      if (this.disposed || epoch !== this.mutationEpoch || this.panelData?.session !== session) return false;
+      const refreshed = res?.objects?.[0];
+      if (!refreshed?.mask_url) return false;
+      const normalized = { ...refreshed, _bakedEdits: edits.length };
+      this.panelData = {
+        ...this.panelData,
+        objects: this.panelData.objects.map((item) => (item.id === obj.id ? normalized : item)),
+      };
+      const color = objectDisplayColor(this.objects(), obj.id);
+      const buffers = await loadMaskBuffers(normalized.mask_url, color);
+      if (this.disposed || epoch !== this.mutationEpoch || this.panelData?.session !== session) return false;
+      const baseAlpha = edits.length === 0 ? new Uint8Array(buffers.alpha) : null;
+      this.loadedMasks.set(obj.id, {
+        url: normalized.mask_url,
+        w: buffers.w,
+        h: buffers.h,
+        color,
+        paintLayer: buffers.paintLayer,
+        baseAlpha,
+        hit: buffers.hit,
+        edge: buffers.edge,
+        editSignature: `${edits.length}:[]`,
+      });
+      return true;
+    } catch (err) {
+      if (this.disposed || epoch !== this.mutationEpoch) return false;
+      const errStatus = Number(err?.status || 0);
+      const errMsg = String(err?.message || err || "");
+      if (/session expired|session not found/i.test(errMsg) || errStatus === 410) {
+        this.evictedSession = session;
+        this.errorMessage = "Mask session expired. Click Segment to refresh masks.";
+      } else if (errStatus === 404 || /asset_evicted/i.test(errMsg)) {
+        this.errorMessage = "Mask asset unavailable. Click Segment to refresh masks.";
+      } else if (!this.errorMessage) {
+        this.errorMessage = `Could not refresh mask: ${errMsg || "request failed"}`;
+      }
+      return false;
+    }
+  }
+
   async ensureMaskAssets() {
     if (this.disposed || !this.panelData) return;
     const epoch = this.mutationEpoch;
     const objs = this.objects();
     const imageKey = this.panelData.image_key || "";
     const { width: pw, height: ph } = this.previewDims();
+    let needsSync = false;
     await Promise.all(
       objs.map(async (obj) => {
         if (this.disposed || epoch !== this.mutationEpoch) return;
@@ -1640,12 +1714,27 @@ export class SegmentPickerController {
             edge,
             editSignature: currentEditSig,
           });
-        } catch {
-          /* ignore transient asset errors */
+        } catch (err) {
+          if (this.disposed || epoch !== this.mutationEpoch) return;
+          const status = Number(err?.status || 0);
+          const message = String(err?.message || err || "");
+          const isEvicted = status === 404 || status === 410 || err?.code === "asset_evicted" || /\b(?:404|410|asset_evicted)\b/i.test(message);
+          if (isEvicted) {
+            const refreshed = await this.refreshEvictedMask(obj, epoch);
+            if (!refreshed && !this.disposed && epoch === this.mutationEpoch && !this.errorMessage) {
+              this.errorMessage = this.evictedSession === this.panelData?.session
+                ? "Mask session expired. Click Segment to refresh masks."
+                : "Mask asset unavailable. Click Segment to refresh masks.";
+            }
+          } else if (!this.errorMessage) {
+            this.errorMessage = `Could not load mask preview: ${message || "asset error"}`;
+          }
+          needsSync = true;
         }
       }),
     );
     if (this.disposed || epoch !== this.mutationEpoch) return;
+    if (needsSync) this.syncControls();
     this.requestDraw();
   }
 
@@ -1656,7 +1745,11 @@ export class SegmentPickerController {
       body: JSON.stringify(payload),
     });
     const body = await response.json();
-    if (!response.ok) throw new Error(body.error || response.statusText);
+    if (!response.ok) {
+      const err = new Error(body.error || response.statusText);
+      err.status = response.status;
+      throw err;
+    }
     return body;
   }
 
@@ -2141,6 +2234,8 @@ export class SegmentPickerController {
     const imageChanged = this.panelData && this.panelData.image_key !== payload.image_key;
     if (sessionChanged) {
       this.loadedMasks.clear();
+      this.evictedSession = null;
+      this.retriedAssetUrls.clear();
     }
     if (imageChanged && this.activePaint) {
       this.onPointerEnd(null, true);
