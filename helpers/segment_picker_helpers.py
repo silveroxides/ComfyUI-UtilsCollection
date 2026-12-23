@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import threading
+import time
 import uuid
 from collections import OrderedDict
 
@@ -24,8 +25,14 @@ DEFAULT_PICKER_CONCEPTS = "person, animal"
 PREVIEW_MAX_SIDE = 1024
 MAX_PICKER_SESSIONS = 12
 MAX_SESSION_ASSETS = 96
+SESSION_TTL_SECONDS = 3600.0
+MAX_SESSION_ASSET_BYTES = 32 * 1024 * 1024
+MAX_TOTAL_ASSET_BYTES = 128 * 1024 * 1024
+MAX_EVICTED_SESSION_TOMBSTONES = 128
+MAX_EVICTED_SESSION_ASSETS = 256
 
 _PICKER_SESSIONS: OrderedDict[str, dict] = OrderedDict()
+_EVICTED_SESSIONS: OrderedDict[str, float] = OrderedDict()
 _SESSION_LOCK = threading.RLock()
 _ROUTES_REGISTERED = False
 
@@ -199,40 +206,110 @@ def _fill_enclosed_holes(mask_bool: np.ndarray) -> np.ndarray:
     return mask_bool | (~np.isin(labels, border_labels))
 
 
+def _squeeze_mask_2d(mask: torch.Tensor) -> np.ndarray:
+    """Convert a mask tensor to a finite float32 [H, W] array in [0, 1], squeezing leading unit dims."""
+    arr = mask.detach().cpu().float().numpy()
+    while arr.ndim > 2 and arr.shape[0] == 1:
+        arr = arr[0]
+    if arr.ndim != 2:
+        raise ValueError(f"Expected 2D [H, W] mask for cleanup, got shape {tuple(mask.shape)}.")
+    return np.nan_to_num(arr, nan=0.0, posinf=1.0, neginf=0.0).clip(0.0, 1.0)
+
+
+def _object_priority_score(obj: dict) -> float:
+    raw_score = obj.get("score")
+    if isinstance(raw_score, bool) or not isinstance(raw_score, (int, float)):
+        return -1.0
+    score = float(raw_score)
+    return score if math.isfinite(score) else -1.0
+
+
 def clean_detected_object_masks(objects: list[dict], fill_holes: bool = True, close_radius: int = 0) -> list[dict]:
-    """Close small notches and fill enclosed holes on detected masks without invading other detected objects."""
+    """Close small notches and fill enclosed holes on detected masks while preserving soft alpha and exclusive gap ownership."""
     do_fill = bool(fill_holes)
     radius = max(0, int(close_radius or 0))
     if not objects or (not do_fill and radius <= 0):
         return objects
-    detected_bins: dict[int, np.ndarray] = {}
+
+    base_floats: dict[int, np.ndarray] = {}
+    base_bins: dict[int, np.ndarray] = {}
+    by_shape: dict[tuple[int, int], list[int]] = {}
     for idx, obj in enumerate(objects):
         if obj.get("source") in _DETECTED_SOURCES:
-            detected_bins[idx] = obj["mask"].detach().cpu().numpy() > 0.5
-    if not detected_bins:
+            mask_f = _squeeze_mask_2d(obj["mask"])
+            base_floats[idx] = mask_f
+            base_bins[idx] = mask_f > 0.5
+            by_shape.setdefault(mask_f.shape, []).append(idx)
+    if not base_bins:
         return objects
+
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1)) if radius > 0 else None
+    added_by_idx: dict[int, np.ndarray] = {}
+
+    for shape, idxs in by_shape.items():
+        orig_any = np.zeros(shape, dtype=bool)
+        for idx in idxs:
+            orig_any |= base_bins[idx]
+
+        candidates: dict[int, np.ndarray] = {}
+        claim_count = np.zeros(shape, dtype=np.int32)
+        for idx in idxs:
+            base_bin = base_bins[idx]
+            work = base_bin
+            if kernel is not None:
+                work = cv2.morphologyEx(work.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel) > 127
+            if do_fill:
+                work = _fill_enclosed_holes(work)
+            cand = (work & (~base_bin)) & (~orig_any)
+            if cand.any():
+                candidates[idx] = cand
+                claim_count += cand
+
+        if not candidates:
+            continue
+
+        contested = claim_count > 1
+        if len(candidates) == 1 or not contested.any():
+            added_by_idx.update(candidates)
+            continue
+
+        owner = np.full(shape, -1, dtype=np.int32)
+        best_dist = np.full(shape, np.inf, dtype=np.float32)
+        best_score = np.full(shape, -np.inf, dtype=np.float32)
+        for idx, cand in candidates.items():
+            c_pix = cand & contested
+            if not c_pix.any():
+                continue
+            dist = cv2.distanceTransform((~base_bins[idx]).astype(np.uint8), cv2.DIST_L2, 3)[c_pix]
+            score = _object_priority_score(objects[idx])
+            cur_dist = best_dist[c_pix]
+            cur_score = best_score[c_pix]
+            better = (dist < cur_dist) | ((dist == cur_dist) & (score > cur_score))
+            if better.any():
+                c_owner = owner[c_pix]
+                c_owner[better] = idx
+                owner[c_pix] = c_owner
+                cur_dist[better] = dist[better]
+                best_dist[c_pix] = cur_dist
+                cur_score[better] = score
+                best_score[c_pix] = cur_score
+
+        for idx, cand in candidates.items():
+            resolved = np.where(contested, owner == idx, cand)
+            if resolved.any():
+                added_by_idx[idx] = resolved
+
+    if not added_by_idx:
+        return objects
+
     cleaned: list[dict] = []
     for idx, obj in enumerate(objects):
-        if idx not in detected_bins:
-            cleaned.append(obj)
-            continue
-        base_bin = detected_bins[idx]
-        work = base_bin
-        if kernel is not None:
-            work = cv2.morphologyEx(work.astype(np.uint8) * 255, cv2.MORPH_CLOSE, kernel) > 127
-        if do_fill:
-            work = _fill_enclosed_holes(work)
-        added = work & (~base_bin)
-        if added.any():
-            for other_idx, other_bin in detected_bins.items():
-                if other_idx != idx and other_bin.shape == added.shape:
-                    added &= ~other_bin
-        if not added.any():
+        added = added_by_idx.get(idx)
+        if added is None:
             cleaned.append(obj)
             continue
         copy = {k: v for k, v in obj.items() if k != "_asset_id"}
-        copy["mask"] = torch.from_numpy((base_bin | added).astype(np.float32))
+        copy["mask"] = torch.from_numpy(np.where(added, 1.0, base_floats[idx]).astype(np.float32))
         cleaned.append(copy)
     return cleaned
 
@@ -266,20 +343,53 @@ def compose_selected_masks(selected_masks: list[torch.Tensor], height: int, widt
     return union_mask, stack, bboxes
 
 
+def _segment_chebyshev_distance(gx: torch.Tensor, gy: torch.Tensor, ax: float, ay: float, bx: float, by: float) -> torch.Tensor:
+    """Exact minimum L-infinity distance from broadcast grid axes (gx, gy) to segment (ax, ay)-(bx, by)."""
+    dx, dy = bx - ax, by - ay
+    ax_g, ay_g = gx - ax, gy - ay
+    candidates = [torch.maximum(ax_g.abs(), ay_g.abs()), torch.maximum((gx - bx).abs(), (gy - by).abs())]
+    for denom, numer in ((dx + dy, ax_g + ay_g), (dx - dy, ax_g - ay_g)):
+        if abs(denom) > 1e-8:
+            u = (numer / denom).clamp(0.0, 1.0)
+            candidates.append(torch.maximum((ax_g - u * dx).abs(), (ay_g - u * dy).abs()))
+    out = candidates[0]
+    for cand in candidates[1:]:
+        out = torch.minimum(out, cand)
+    return out
+
+
 def rasterize_strokes(strokes: list[dict], height: int, width: int, base: torch.Tensor | None = None) -> torch.Tensor:
     """Rasterize normalized brush/eraser strokes into a float32 [H, W] mask in [0, 1].
 
-    Uses OpenCV distanceTransform on each stroke's tight ROI so multi-point strokes run
-    in O(W_roi * H_roi) C++ time independent of segment count rather than O(N_seg * W * H).
+    Computes exact continuous subpixel Euclidean or Chebyshev segment distance inside
+    each segment's tight ROI bbox so off-edge overlaps and soft diagonal brushes stay exact.
     """
     mask = torch.zeros((height, width), dtype=torch.float32) if base is None else base.detach().cpu().float().clamp(0.0, 1.0).clone()
     for stroke in strokes:
-        pts = [(float(x) * width, float(y) * height) for x, y in stroke.get("pts") or ()]
+        raw_r = stroke.get("r")
+        try:
+            r_val = float(raw_r)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(r_val) or r_val <= 0.0:
+            continue
+        pts: list[tuple[float, float]] = []
+        for pair in stroke.get("pts") or ():
+            try:
+                fx, fy = float(pair[0]), float(pair[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if math.isfinite(fx) and math.isfinite(fy):
+                pts.append((fx * width, fy * height))
         if not pts:
             continue
-        radius = max(1.0, float(stroke["r"]) * width)
-        opacity = max(0.0, min(1.0, float(stroke.get("opacity", 1.0))))
-        hardness = max(0.0, min(1.0, float(stroke.get("hardness", 1.0))))
+        radius = max(1.0, r_val * width)
+        raw_opacity = float(stroke.get("opacity", 1.0))
+        opacity = max(0.0, min(1.0, raw_opacity)) if math.isfinite(raw_opacity) else 1.0
+        if opacity <= 0.0:
+            continue
+        raw_hardness = float(stroke.get("hardness", 1.0))
+        hardness = max(0.0, min(1.0, raw_hardness)) if math.isfinite(raw_hardness) else 1.0
         shape = str(stroke.get("shape") or "circle").lower()
         xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
@@ -289,19 +399,33 @@ def rasterize_strokes(strokes: list[dict], height: int, width: int, base: torch.
         y1 = min(height, int(math.ceil(max(ys) + radius)) + 2)
         if x1 <= x0 or y1 <= y0:
             continue
-        if len(pts) == 1:
-            gy, gx = torch.meshgrid(torch.arange(y0, y1, dtype=torch.float32), torch.arange(x0, x1, dtype=torch.float32), indexing="ij")
-            px, py = pts[0]
-            dist = torch.maximum((gx - px).abs(), (gy - py).abs()) if shape == "square" else torch.hypot(gx - px, gy - py)
-        else:
-            roi = np.full((y1 - y0, x1 - x0), 255, dtype=np.uint8)
-            poly = np.array([[round(px - x0), round(py - y0)] for px, py in pts], dtype=np.int32)
-            cv2.polylines(roi, [poly], isClosed=False, color=0, thickness=1, lineType=cv2.LINE_8)
-            if not (roi == 0).any():
+        dist = torch.full((y1 - y0, x1 - x0), float("inf"), dtype=torch.float32)
+        gx_1d = torch.arange(x0, x1, dtype=torch.float32)
+        gy_1d = torch.arange(y0, y1, dtype=torch.float32)
+        segments = [(pts[0], pts[0])] if len(pts) == 1 else list(zip(pts[:-1], pts[1:]))
+        for (ax, ay), (bx, by) in segments:
+            sx0 = max(x0, int(math.floor(min(ax, bx) - radius)) - 1)
+            sx1 = min(x1, int(math.ceil(max(ax, bx) + radius)) + 2)
+            sy0 = max(y0, int(math.floor(min(ay, by) - radius)) - 1)
+            sy1 = min(y1, int(math.ceil(max(ay, by) + radius)) + 2)
+            if sx1 <= sx0 or sy1 <= sy0:
                 continue
-            dist_type = cv2.DIST_C if shape == "square" else cv2.DIST_L2
-            mask_size = 3 if shape == "square" else cv2.DIST_MASK_PRECISE
-            dist = torch.from_numpy(cv2.distanceTransform(roi, dist_type, mask_size))
+            sgx = gx_1d[sx0 - x0:sx1 - x0].unsqueeze(0)
+            sgy = gy_1d[sy0 - y0:sy1 - y0].unsqueeze(1)
+            if shape == "square":
+                seg_dist = _segment_chebyshev_distance(sgx, sgy, ax, ay, bx, by)
+            else:
+                dx, dy = bx - ax, by - ay
+                len_sq = dx * dx + dy * dy
+                ax_g = sgx - ax
+                ay_g = sgy - ay
+                if len_sq <= 1e-8:
+                    seg_dist = torch.hypot(ax_g, ay_g)
+                else:
+                    proj = ((ax_g * dx + ay_g * dy) / len_sq).clamp(0.0, 1.0)
+                    seg_dist = torch.hypot(ax_g - proj * dx, ay_g - proj * dy)
+            local = dist[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0]
+            torch.minimum(local, seg_dist, out=local)
         t = dist / radius
         if hardness >= 1.0:
             falloff = (t <= 1.0).to(torch.float32)
@@ -476,14 +600,120 @@ def _session_cache_key(frame: torch.Tensor, spec: dict, model=None, dynprompt=No
     return digest.hexdigest()[:16]
 
 
+def _ensure_asset_map_locked(session: dict) -> OrderedDict[str, bytes]:
+    assets = session.get("_assets")
+    if not isinstance(assets, OrderedDict):
+        assets = OrderedDict(assets or {})
+        session["_assets"] = assets
+        session["_asset_bytes"] = sum(len(payload) for payload in assets.values())
+    elif "_asset_bytes" not in session:
+        session["_asset_bytes"] = sum(len(payload) for payload in assets.values())
+    return assets
+
+
+def _record_evicted_asset_locked(session: dict, asset_id: str) -> None:
+    evicted_assets = session.get("_evicted_assets")
+    if not isinstance(evicted_assets, OrderedDict):
+        evicted_assets = OrderedDict()
+        session["_evicted_assets"] = evicted_assets
+    evicted_assets[asset_id] = None
+    evicted_assets.move_to_end(asset_id)
+    while len(evicted_assets) > MAX_EVICTED_SESSION_ASSETS:
+        evicted_assets.popitem(last=False)
+
+
+def _record_evicted_session_locked(session_id: str, now: float) -> None:
+    _EVICTED_SESSIONS[session_id] = now
+    _EVICTED_SESSIONS.move_to_end(session_id)
+    while len(_EVICTED_SESSIONS) > MAX_EVICTED_SESSION_TOMBSTONES:
+        _EVICTED_SESSIONS.popitem(last=False)
+
+
+def _evict_session_locked(session_id: str, evicted: dict, now: float) -> None:
+    assets = evicted.get("_assets")
+    if isinstance(assets, dict):
+        assets.clear()
+    evicted["_asset_bytes"] = 0
+    evicted.pop("_last_render", None)
+    _record_evicted_session_locked(session_id, now)
+
+
+def _total_asset_bytes_locked() -> int:
+    total = 0
+    for session in _PICKER_SESSIONS.values():
+        if "_asset_bytes" in session:
+            total += int(session["_asset_bytes"])
+        else:
+            assets = session.get("_assets")
+            if isinstance(assets, dict):
+                size = sum(len(payload) for payload in assets.values())
+                session["_asset_bytes"] = size
+                total += size
+    return total
+
+
+def _evict_session_assets_locked(session: dict, max_count: int, max_bytes: int, protect_key: str | None = None) -> None:
+    assets = _ensure_asset_map_locked(session)
+    total_bytes = int(session.get("_asset_bytes", 0))
+    if len(assets) <= max_count and total_bytes <= max_bytes:
+        return
+    removable = [key for key in assets if key != "frame" and key != protect_key]
+    for key in removable:
+        if len(assets) <= max_count and total_bytes <= max_bytes:
+            break
+        removed = assets.pop(key, None)
+        if removed is not None:
+            total_bytes = max(0, total_bytes - len(removed))
+            _record_evicted_asset_locked(session, key)
+    session["_asset_bytes"] = total_bytes
+
+
+def _prune_sessions_locked(now: float | None = None, exclude_session: dict | None = None) -> None:
+    current = time.monotonic() if now is None else now
+    if SESSION_TTL_SECONDS > 0:
+        expired_ids = [sid for sid, sess in _PICKER_SESSIONS.items() if sess is not exclude_session and (current - float(sess.get("_last_access", current))) > SESSION_TTL_SECONDS]
+        for sid in expired_ids:
+            evicted = _PICKER_SESSIONS.pop(sid, None)
+            if evicted is not None:
+                _evict_session_locked(sid, evicted, current)
+
+    while len(_PICKER_SESSIONS) > MAX_PICKER_SESSIONS:
+        target_id = next((sid for sid, sess in _PICKER_SESSIONS.items() if sess is not exclude_session), None)
+        if target_id is None:
+            break
+        evicted = _PICKER_SESSIONS.pop(target_id)
+        _evict_session_locked(target_id, evicted, current)
+
+    while _total_asset_bytes_locked() > MAX_TOTAL_ASSET_BYTES:
+        target_id = next((sid for sid, sess in _PICKER_SESSIONS.items() if sess is not exclude_session), None)
+        if target_id is None:
+            break
+        evicted = _PICKER_SESSIONS.pop(target_id)
+        _evict_session_locked(target_id, evicted, current)
+
+
+def _get_session_locked(session_id: str, touch: bool = True) -> tuple[dict | None, bool]:
+    now = time.monotonic()
+    _prune_sessions_locked(now=now)
+    session = _PICKER_SESSIONS.get(session_id)
+    if session is not None:
+        if touch:
+            session["_last_access"] = now
+            _PICKER_SESSIONS.move_to_end(session_id)
+        return session, False
+    return None, session_id in _EVICTED_SESSIONS
+
+
 def _remember_session(session_id: str, session: dict) -> dict:
     with _SESSION_LOCK:
+        now = time.monotonic()
+        _ensure_asset_map_locked(session)
+        session.setdefault("_evicted_assets", OrderedDict())
+        session["_last_access"] = now
+        _EVICTED_SESSIONS.pop(session_id, None)
         _PICKER_SESSIONS[session_id] = session
         _PICKER_SESSIONS.move_to_end(session_id)
-        while len(_PICKER_SESSIONS) > MAX_PICKER_SESSIONS:
-            _, evicted = _PICKER_SESSIONS.popitem(last=False)
-            evicted.get("_assets", {}).clear()
-            evicted.pop("_last_render", None)
+        _prune_sessions_locked(now=now, exclude_session=session)
     return session
 
 
@@ -549,26 +779,28 @@ def picker_required_lazy_inputs(
     spec = _build_picker_spec(concepts, threshold, max_per_concept, min_area_ratio, tiling, refine_iterations)
     session_id = _session_cache_key(frame, spec, model=model, dynprompt=dynprompt, unique_id=unique_id)
     with _SESSION_LOCK:
-        session = _PICKER_SESSIONS.get(session_id)
+        session, _ = _get_session_locked(session_id, touch=True)
     if session is None:
         return [name for name, val in (("model", model), ("clip", clip)) if val is None]
 
     need_model = False
     need_clip = False
     state = parse_picker_state(picker_state)
-    for entry in state["added"]:
-        if entry.get("target") or entry.get("strokes"):
-            continue
-        with _SESSION_LOCK:
+    with _SESSION_LOCK:
+        for entry in state["added"]:
+            if entry.get("target") or entry.get("strokes"):
+                continue
             cached = session["entries"].get(entry["id"])
-        if cached is None or cached["key"] != entry_cache_key(entry):
-            need_model = True
-            if entry.get("text"):
-                need_clip = True
+            if cached is None or cached["key"] != entry_cache_key(entry):
+                need_model = True
+                if entry.get("text"):
+                    need_clip = True
+        has_session_model = session.get("model") is not None
+        has_session_clip = session.get("clip") is not None
     required = []
-    if need_model and model is None and session.get("model") is None:
+    if need_model and model is None and not has_session_model:
         required.append("model")
-    if need_clip and clip is None and session.get("clip") is None:
+    if need_clip and clip is None and not has_session_clip:
         required.append("clip")
     return required
 
@@ -577,22 +809,20 @@ def get_or_create_session(model, clip, frame: torch.Tensor, spec: dict, dynpromp
     """Return cached session or run initial concept segmentation on CPU frame."""
     session_id = _session_cache_key(frame, spec, model=model, dynprompt=dynprompt, unique_id=unique_id)
     with _SESSION_LOCK:
-        session = _PICKER_SESSIONS.get(session_id)
+        session, _ = _get_session_locked(session_id, touch=True)
         if session is not None:
-            _PICKER_SESSIONS.move_to_end(session_id)
-    if session is not None:
-        if model is not None:
-            session["model"] = model
-        if clip is not None:
-            session["clip"] = clip
-        return session_id, session
+            if model is not None:
+                session["model"] = model
+            if clip is not None:
+                session["clip"] = clip
+            return session_id, session
 
     if model is None:
         raise RuntimeError("SAM3 Segment Picker requires a connected SAM3 model to initialize a new segmentation session.")
     if split_concepts(spec["concepts"]) and clip is None:
         raise RuntimeError("SAM3 Segment Picker requires a connected CLIP text encoder to detect text concepts.")
     auto_objs = _auto_detect_objects(model, clip, frame, spec)
-    session = {"frame": frame.cpu(), "image_key": compute_image_key(frame), "spec": spec, "auto": auto_objs, "entries": {}, "model": model, "clip": clip, "_assets": {}}
+    session = {"frame": frame.cpu(), "image_key": compute_image_key(frame), "spec": spec, "auto": auto_objs, "entries": {}, "model": model, "clip": clip, "_assets": OrderedDict(), "_asset_bytes": 0, "_evicted_assets": OrderedDict()}
     return session_id, _remember_session(session_id, session)
 
 
@@ -601,11 +831,16 @@ def ensure_entry_objects(session: dict, entry: dict) -> list[dict]:
     key = entry_cache_key(entry)
     with _SESSION_LOCK:
         cached = session["entries"].get(entry["id"])
-    if cached is None or cached["key"] != key:
-        objs = _segment_entry(session["model"], session["clip"], session["frame"], entry, session["spec"])
-        cached = {"key": key, "objects": objs}
-        with _SESSION_LOCK:
-            session["entries"][entry["id"]] = cached
+        if cached is not None and cached["key"] == key:
+            return cached["objects"]
+        model = session.get("model")
+        clip = session.get("clip")
+        frame = session["frame"]
+        spec = session["spec"]
+    objs = _segment_entry(model, clip, frame, entry, spec)
+    cached = {"key": key, "objects": objs}
+    with _SESSION_LOCK:
+        session["entries"][entry["id"]] = cached
     return cached["objects"]
 
 
@@ -613,7 +848,8 @@ def apply_object_brush_edits(session: dict, objects: list[dict], edits: list[dic
     """Apply ordered per-object brush/eraser stroke entries to base object masks."""
     if not edits:
         return objects
-    height, width = session["frame"].shape[1:3]
+    with _SESSION_LOCK:
+        height, width = session["frame"].shape[1:3]
     by_target: dict[str, list[dict]] = {}
     for edit in edits:
         by_target.setdefault(edit["target"], []).append(edit)
@@ -636,10 +872,12 @@ def apply_object_brush_edits(session: dict, objects: list[dict], edits: list[dic
 
 def collect_all_objects(session: dict, state: dict, fill_holes: bool = True, close_radius: int = 0) -> list[dict]:
     """Assemble auto objects, user-added entries, object-aware cleanup, and per-object brush edits."""
-    objects = list(session["auto"])
+    with _SESSION_LOCK:
+        objects = list(session["auto"])
+        image_key = session["image_key"]
     edits = []
     for entry in state["added"]:
-        if entry.get("strokes") and entry.get("image") and entry["image"] != session["image_key"]:
+        if entry.get("strokes") and entry.get("image") and entry["image"] != image_key:
             continue
         if entry.get("target"):
             edits.append(entry)
@@ -651,13 +889,14 @@ def collect_all_objects(session: dict, state: dict, fill_holes: bool = True, clo
 
 def find_base_object(session: dict, object_id: str) -> dict | None:
     """Locate base auto/added object before per-object brush edits."""
-    for obj in session["auto"]:
-        if obj["id"] == object_id:
-            return obj
-    for cached in session["entries"].values():
-        for obj in cached["objects"]:
+    with _SESSION_LOCK:
+        for obj in session["auto"]:
             if obj["id"] == object_id:
                 return obj
+        for cached in session["entries"].values():
+            for obj in cached["objects"]:
+                if obj["id"] == object_id:
+                    return obj
     return None
 
 
@@ -675,12 +914,18 @@ def _encode_png_bytes(image: Image.Image) -> bytes:
 def _store_session_asset(session: dict, asset_id: str, image: Image.Image) -> str:
     payload = _encode_png_bytes(image)
     with _SESSION_LOCK:
-        assets: dict[str, bytes] = session.setdefault("_assets", {})
+        now = time.monotonic()
+        assets = _ensure_asset_map_locked(session)
+        previous = assets.get(asset_id)
         assets[asset_id] = payload
-        if len(assets) > MAX_SESSION_ASSETS:
-            stale_keys = [k for k in assets if k != "frame" and k != asset_id]
-            for key in stale_keys[:len(assets) - MAX_SESSION_ASSETS]:
-                assets.pop(key, None)
+        assets.move_to_end(asset_id)
+        session["_asset_bytes"] = max(0, int(session.get("_asset_bytes", 0)) - (len(previous) if previous is not None else 0)) + len(payload)
+        evicted_assets = session.get("_evicted_assets")
+        if isinstance(evicted_assets, dict):
+            evicted_assets.pop(asset_id, None)
+        session["_last_access"] = now
+        _evict_session_assets_locked(session, MAX_SESSION_ASSETS, MAX_SESSION_ASSET_BYTES, protect_key=asset_id)
+        _prune_sessions_locked(now=now, exclude_session=session)
     return asset_id
 
 
@@ -689,15 +934,21 @@ def serialize_panel_object(session_id: str, session: dict, obj: dict, preview_si
     x, y, bw, bh = mask_bbox_xywh(obj["mask"])
     with _SESSION_LOCK:
         asset_id = obj.get("_asset_id")
-        has_asset = bool(asset_id) and asset_id in session.get("_assets", {})
+        assets = _ensure_asset_map_locked(session)
+        has_asset = bool(asset_id) and asset_id in assets
+        if has_asset:
+            assets.move_to_end(asset_id)
+            session["_last_access"] = time.monotonic()
     if not has_asset:
         mask_np = np.nan_to_num(obj["mask"].detach().cpu().numpy(), nan=0.0, posinf=1.0, neginf=0.0)
         mask_u8 = np.rint(np.clip(mask_np, 0.0, 1.0) * 255.0).astype(np.uint8)
         alpha = Image.fromarray(mask_u8).resize(preview_size, Image.Resampling.BILINEAR)
         rgba = Image.new("RGBA", preview_size, (255, 255, 255, 0))
         rgba.putalpha(alpha)
-        asset_id = f"m_{obj['id']}_{uuid.uuid4().hex[:8]}"
-        obj["_asset_id"] = _store_session_asset(session, asset_id, rgba)
+        new_asset_id = f"m_{obj['id']}_{uuid.uuid4().hex[:8]}"
+        with _SESSION_LOCK:
+            asset_id = _store_session_asset(session, new_asset_id, rgba)
+            obj["_asset_id"] = asset_id
 
     return {
         "id": obj["id"],
@@ -709,19 +960,26 @@ def serialize_panel_object(session_id: str, session: dict, obj: dict, preview_si
         "edits": int(obj.get("edits") or 0),
         "area": round(float(obj["mask"].float().mean()), 5),
         "box": [round(x / width, 4), round(y / height, 4), round(bw / width, 4), round(bh / height, 4)],
-        "mask_url": f"/uc/api/segment_picker/asset/{session_id}/{obj['_asset_id']}",
+        "mask_url": f"/uc/api/segment_picker/asset/{session_id}/{asset_id}",
     }
 
 
 def build_panel_payload(session_id: str, session: dict, objects: list[dict]) -> dict:
     """Create UI payload for the canvas widget from current session and objects."""
-    frame = session["frame"]
+    with _SESSION_LOCK:
+        frame = session["frame"]
+        image_key = session["image_key"]
+        assets = _ensure_asset_map_locked(session)
+        has_frame = "frame" in assets
+        if has_frame:
+            assets.move_to_end("frame")
+            session["_last_access"] = time.monotonic()
     height, width = frame.shape[1:3]
     preview_size = _preview_dimensions(height, width)
-    if "frame" not in session["_assets"]:
+    if not has_frame:
         rgb = (frame[0, ..., :3].clamp(0.0, 1.0) * 255.0).byte().numpy()
         _store_session_asset(session, "frame", Image.fromarray(rgb).resize(preview_size, Image.LANCZOS))
-    return {"session": session_id, "image_key": session["image_key"], "width": int(width), "height": int(height), "image_url": f"/uc/api/segment_picker/asset/{session_id}/frame", "objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in objects]}
+    return {"session": session_id, "image_key": image_key, "width": int(width), "height": int(height), "image_url": f"/uc/api/segment_picker/asset/{session_id}/frame", "objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in objects]}
 
 
 def run_sam3_segment_picker(
@@ -755,9 +1013,9 @@ def run_sam3_segment_picker(
     cleanup = (bool(fill_holes), max(0, int(close_radius or 0)))
     with _SESSION_LOCK:
         session["_cleanup"] = cleanup
+        last_render = session.get("_last_render")
     parsed_tint = parse_hex_color(tint_color)
     render_key = (json.dumps(state, sort_keys=True), int(expand or 0), max(0, int(feather or 0)), cleanup, parsed_tint, round(float(tint_opacity), 4), clamped_index)
-    last_render = session.get("_last_render")
     if last_render is not None and last_render[0] == render_key:
         return last_render[1]
 
@@ -777,7 +1035,8 @@ def run_sam3_segment_picker(
     payload = build_panel_payload(session_id, session, objects)
     summary = {"width": int(width), "height": int(height), "frame_index": clamped_index, "selected": [obj["id"] for obj in chosen], "objects": [{k: v for k, v in item.items() if k != "mask_url"} for item in payload["objects"]]}
     result = (mask, masks, bboxes, tinted_image, overlay_image, json.dumps(summary), payload)
-    session["_last_render"] = (render_key, result)
+    with _SESSION_LOCK:
+        session["_last_render"] = (render_key, result)
     return result
 
 
@@ -794,10 +1053,12 @@ async def handle_segment_picker_add(request):
         return web.json_response({"error": "Invalid request payload"}, status=400)
 
     with _SESSION_LOCK:
-        session = _PICKER_SESSIONS.get(session_id)
+        session, was_evicted = _get_session_locked(session_id, touch=True)
         cleanup = session.get("_cleanup", (True, 0)) if session is not None else (True, 0)
     if session is None:
-        return web.json_response({"error": "Image session expired. Run the node once, then add again."}, status=404)
+        if was_evicted:
+            return web.json_response({"error": "Image session evicted. Run the node once, then add again.", "code": "asset_evicted"}, status=410)
+        return web.json_response({"error": "Image session expired. Run the node once, then add again.", "code": "session_not_found"}, status=404)
 
     try:
         state = parse_picker_state(json.dumps({"added": [body.get("entry") or {}]}))
@@ -813,13 +1074,15 @@ async def handle_segment_picker_add(request):
 
     if any(obj.get("source") in _DETECTED_SOURCES for obj in objs):
         new_ids = {obj["id"] for obj in objs}
-        existing = [obj for obj in session["auto"] if obj["id"] not in new_ids]
-        for cached in session["entries"].values():
-            existing.extend(obj for obj in cached["objects"] if obj["id"] not in new_ids)
+        with _SESSION_LOCK:
+            existing = [obj for obj in session["auto"] if obj["id"] not in new_ids]
+            for cached in session["entries"].values():
+                existing.extend(obj for obj in cached["objects"] if obj["id"] not in new_ids)
         objs = clean_detected_object_masks(existing + objs, fill_holes=cleanup[0], close_radius=cleanup[1])[len(existing):]
 
-    session.pop("_last_render", None)
-    height, width = session["frame"].shape[1:3]
+    with _SESSION_LOCK:
+        session.pop("_last_render", None)
+        height, width = session["frame"].shape[1:3]
     preview_size = _preview_dimensions(height, width)
     return web.json_response({"objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in objs]})
 
@@ -841,26 +1104,32 @@ async def handle_segment_picker_edit(request):
         return web.json_response({"error": "Invalid request payload"}, status=400)
 
     with _SESSION_LOCK:
-        session = _PICKER_SESSIONS.get(session_id)
+        session, was_evicted = _get_session_locked(session_id, touch=True)
         cleanup = session.get("_cleanup", (True, 0)) if session is not None else (True, 0)
+        image_key = session.get("image_key") if session is not None else None
     if session is None:
-        return web.json_response({"error": "Image session expired. Run the node once, then edit again."}, status=404)
+        if was_evicted:
+            return web.json_response({"error": "Image session evicted. Run the node once, then edit again.", "code": "asset_evicted"}, status=410)
+        return web.json_response({"error": "Image session expired. Run the node once, then edit again.", "code": "session_not_found"}, status=404)
 
     base_obj = find_base_object(session, target)
     if base_obj is None:
         return web.json_response({"error": f"Object {target} is not in this frame session."}, status=404)
 
     try:
-        edits = [entry for entry in parse_picker_state(json.dumps({"added": raw_edits}))["added"] if entry.get("target") == target and (not entry["image"] or entry["image"] == session["image_key"])]
+        edits = [entry for entry in parse_picker_state(json.dumps({"added": raw_edits}))["added"] if entry.get("target") == target and (not entry["image"] or entry["image"] == image_key)]
     except (ValueError, TypeError, KeyError):
         return web.json_response({"error": "Invalid request payload"}, status=400)
-    session.pop("_last_render", None)
-    height, width = session["frame"].shape[1:3]
+    with _SESSION_LOCK:
+        session.pop("_last_render", None)
+        height, width = session["frame"].shape[1:3]
+        others = []
+        if base_obj.get("source") in _DETECTED_SOURCES:
+            others = [obj for obj in session["auto"] if obj["id"] != target]
+            for cached in session["entries"].values():
+                others.extend(obj for obj in cached["objects"] if obj["id"] != target)
     preview_size = _preview_dimensions(height, width)
     if base_obj.get("source") in _DETECTED_SOURCES:
-        others = [obj for obj in session["auto"] if obj["id"] != target]
-        for cached in session["entries"].values():
-            others.extend(obj for obj in cached["objects"] if obj["id"] != target)
         base_obj = clean_detected_object_masks([base_obj, *others], fill_holes=cleanup[0], close_radius=cleanup[1])[0]
     edited_objs = apply_object_brush_edits(session, [base_obj], edits)
     return web.json_response({"objects": [serialize_panel_object(session_id, session, obj, preview_size, height, width) for obj in edited_objs]})
@@ -873,13 +1142,19 @@ async def handle_segment_picker_asset(request):
     session_id = request.match_info.get("session_id", "")
     asset_id = request.match_info.get("asset_id", "")
     with _SESSION_LOCK:
-        session = _PICKER_SESSIONS.get(session_id)
+        session, was_evicted = _get_session_locked(session_id, touch=True)
         if session is None:
-            return web.Response(status=404, text="Session not found")
-        payload = session.get("_assets", {}).get(asset_id)
-    if payload is None:
-        return web.Response(status=404, text="Asset not found")
-    return web.Response(body=payload, content_type="image/png", headers={"Cache-Control": "no-store"})
+            if was_evicted:
+                return web.json_response({"error": "Session evicted", "code": "asset_evicted"}, status=410)
+            return web.json_response({"error": "Session not found", "code": "session_not_found"}, status=404)
+        assets = _ensure_asset_map_locked(session)
+        payload = assets.get(asset_id)
+        if payload is not None:
+            assets.move_to_end(asset_id)
+            return web.Response(body=payload, content_type="image/png", headers={"Cache-Control": "no-store"})
+        if asset_id in session.get("_evicted_assets", ()):
+            return web.json_response({"error": "Asset evicted", "code": "asset_evicted"}, status=410)
+    return web.json_response({"error": "Asset not found", "code": "asset_not_found"}, status=404)
 
 
 def register_segment_picker_routes() -> None:

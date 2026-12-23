@@ -1,8 +1,10 @@
 import asyncio
 import json
+import math
 from types import SimpleNamespace
 
 import comfy.model_management
+import pytest
 import torch
 
 from ..helpers import segment_picker_helpers as picker_helpers
@@ -303,3 +305,77 @@ def test_segment_picker_eraser_and_brush_refinements():
     edit_state = {"selected": ["o1"], "added": [{"id": "e1", "target": "o1", "image": "img1", "strokes": [{"r": 0.15, "pts": [[0.5, 0.5]], "shape": "square", "opacity": 1.0, "hardness": 1.0, "erase": True}]}]}
     collected = picker_helpers.collect_all_objects(cleanup_session, edit_state, fill_holes=True, close_radius=0)
     assert float(collected[0]["mask"][20, 20]) == 0.0
+
+    # Off-edge multi-point stroke still paints overlapping radius onto frame border
+    edge_stroke = picker_helpers.rasterize_strokes([{"r": 0.10, "pts": [[-0.05, 0.25], [-0.05, 0.75]], "hardness": 0.0}], height=40, width=40)
+    expected_edge = (1.0 - (2.0 / 4.0))**2
+    assert abs(float(edge_stroke[20, 0]) - expected_edge) < 1e-5
+    assert float(edge_stroke[20, 3]) == 0.0
+
+    # Soft 45-deg diagonal uses exact perpendicular distance (not LINE_8 1.0), and 1-pt matches 2-pt subpixel
+    diag = picker_helpers.rasterize_strokes([{"r": 0.10, "pts": [[0.25, 0.25], [0.75, 0.75]], "hardness": 0.0}], height=40, width=40)
+    expected_diag = (1.0 - (math.sqrt(0.5) / 4.0))**2
+    assert abs(float(diag[16, 15]) - expected_diag) < 1e-5
+    one_pt = picker_helpers.rasterize_strokes([{"r": 0.10, "pts": [[0.312, 0.437]], "hardness": 0.25}], height=40, width=40)
+    two_pt = picker_helpers.rasterize_strokes([{"r": 0.10, "pts": [[0.312, 0.437], [0.312, 0.437]], "hardness": 0.25}], height=40, width=40)
+    assert torch.allclose(one_pt, two_pt, atol=1e-6)
+
+    # Cleanup preserves soft alpha outside filled holes, squeezes [1, H, W], rejects [2, H, W], and prevents shared-gap overlap
+    soft_ring = torch.zeros((1, 40, 40), dtype=torch.float32)
+    soft_ring[0, 5:35, 5:35] = 0.85
+    soft_ring[0, 15:25, 15:25] = 0.0
+    soft_ring[0, 4, 20] = 0.35
+    soft_cleaned = picker_helpers.clean_detected_object_masks([{"id": "sr", "source": "auto", "score": 0.9, "mask": soft_ring}], fill_holes=True, close_radius=0)
+    assert soft_cleaned[0]["mask"].shape == (40, 40)
+    assert float(soft_cleaned[0]["mask"][20, 20]) == 1.0
+    assert abs(float(soft_cleaned[0]["mask"][6, 6]) - 0.85) < 1e-5
+    assert abs(float(soft_cleaned[0]["mask"][4, 20]) - 0.35) < 1e-5
+    with pytest.raises(ValueError, match="2D"):
+        picker_helpers.clean_detected_object_masks([{"id": "bad", "source": "auto", "score": 0.9, "mask": torch.zeros((2, 40, 40))}], fill_holes=True, close_radius=0)
+
+    gap_left = torch.zeros((40, 40), dtype=torch.float32)
+    gap_left[8:32, 5:18] = 1.0
+    gap_left[14:26, 15:18] = 0.0
+    gap_right = torch.zeros((40, 40), dtype=torch.float32)
+    gap_right[8:32, 21:34] = 1.0
+    gap_right[14:26, 21:24] = 0.0
+    gap_objs = [
+        {
+            "id": "gl",
+            "source": "auto",
+            "score": 0.7,
+            "mask": gap_left
+        },
+        {
+            "id": "gr",
+            "source": "auto",
+            "score": 0.95,
+            "mask": gap_right
+        },
+    ]
+    gap_cleaned = picker_helpers.clean_detected_object_masks(gap_objs, fill_holes=False, close_radius=4)
+    new_left = (gap_cleaned[0]["mask"] > 0.5) & (gap_left <= 0.5)
+    new_right = (gap_cleaned[1]["mask"] > 0.5) & (gap_right <= 0.5)
+    assert bool((new_left | new_right).any())
+    assert not bool((new_left & new_right).any())
+
+    # Evicted sessions and evicted assets return HTTP 410 with asset_evicted code; unknown returns 404
+    picker_helpers._PICKER_SESSIONS.clear()
+    picker_helpers._EVICTED_SESSIONS.clear()
+    first_sid = "evict_s0"
+    picker_helpers._remember_session(first_sid, {"_assets": {"frame": b"png0"}})
+    for i in range(1, picker_helpers.MAX_PICKER_SESSIONS + 1):
+        picker_helpers._remember_session(f"evict_s{i}", {"_assets": {"frame": b"png"}})
+    evicted_sess_res = asyncio.run(picker_helpers.handle_segment_picker_asset(_FakeRequest(match_info={"session_id": first_sid, "asset_id": "frame"})))
+    assert evicted_sess_res.status == 410 and json.loads(evicted_sess_res.text)["code"] == "asset_evicted"
+    missing_sess_res = asyncio.run(picker_helpers.handle_segment_picker_asset(_FakeRequest(match_info={"session_id": "never_existed", "asset_id": "frame"})))
+    assert missing_sess_res.status == 404 and json.loads(missing_sess_res.text)["code"] == "session_not_found"
+
+    active_sid = f"evict_s{picker_helpers.MAX_PICKER_SESSIONS}"
+    active_sess = picker_helpers._PICKER_SESSIONS[active_sid]
+    tiny_img = picker_helpers.Image.new("RGBA", (2, 2), (255, 255, 255, 255))
+    picker_helpers._store_session_asset(active_sess, "old_asset", tiny_img)
+    for i in range(picker_helpers.MAX_SESSION_ASSETS + 1):
+        picker_helpers._store_session_asset(active_sess, f"a_{i}", tiny_img)
+    evicted_asset_res = asyncio.run(picker_helpers.handle_segment_picker_asset(_FakeRequest(match_info={"session_id": active_sid, "asset_id": "old_asset"})))
+    assert evicted_asset_res.status == 410 and json.loads(evicted_asset_res.text)["code"] == "asset_evicted"
