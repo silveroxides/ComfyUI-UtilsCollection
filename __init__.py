@@ -152,6 +152,7 @@ class SamplingUtils(ComfyExtension):
             UC_MiniMaxH3JSONToPrompt,
             UC_LoadImagePath,
             UC_LoadImageDirectory,
+            UC_LoadAudio,
             UC_LoadVideo,
             UC_LoadVideoPath,
             UC_LoadVideoDirectory,

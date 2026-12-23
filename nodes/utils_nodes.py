@@ -6,12 +6,14 @@ from collections.abc import Mapping
 from fractions import Fraction
 from typing import Union
 
+import folder_paths
 import torch
 from comfy_api.latest import InputImpl, Types, io
 from comfy_execution.graph import ExecutionBlocker
+from comfy_extras.nodes_audio import LoadAudio as CoreLoadAudio
 from comfy_extras.nodes_logic import SoftSwitchNode, SwitchNode
 
-from ..helpers.helper_functions import resolve_contained_path, to_video_prompt
+from ..helpers.helper_functions import get_allowed_io_roots, list_input_files_recursive, resolve_contained_path, to_video_prompt
 from ..helpers.image_helpers import VIDEO_FRAME_TIMESTAMP_FORMATS, cached_h3_reference_components, prepare_h3_reference_components, resolve_h3_reference_window, video_source_hash
 from ..helpers.minimax_h3_response_schema_helpers import MINIMAX_H3_TAG_VALIDATION_POLICIES, compile_h3_json_to_prompt_state
 from ..helpers.model_helpers import (
@@ -1795,6 +1797,54 @@ class UC_MermaidPreview(io.ComfyNode):
             except (TypeError, ValueError):
                 value = str(source)
         return io.NodeOutput(value, ui={"mermaid_text": (value, )})
+
+
+class UC_LoadAudio(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        files = list_input_files_recursive(content_types=("audio", "video"))
+        return io.Schema(
+            node_id="UC_LoadAudio",
+            display_name="Load Audio (UC)",
+            category="audio",
+            search_aliases=["load audio uc", "uc load audio", "import audio", "open audio", "audio file", "subfolder audio"],
+            description="Loads an audio file from ComfyUI's input folder (including subfolders), sorted newest first, with in-browser upload.",
+            inputs=[io.Combo.Input(
+                "audio",
+                upload=io.UploadType.audio,
+                options=files,
+                tooltip="Select an audio or video file from ComfyUI's input folder or its subfolders, sorted newest first (up to 5000 entries), or upload a new audio file.",
+            )],
+            outputs=[io.Audio.Output(display_name="AUDIO", tooltip="Loaded audio waveform and sample rate.")],
+        )
+
+    @classmethod
+    def execute(cls, audio: str) -> io.NodeOutput:
+        if not folder_paths.exists_annotated_filepath(audio):
+            raise ValueError(f"Invalid audio file: {audio}")
+        resolve_contained_path(folder_paths.get_annotated_filepath(audio), get_allowed_io_roots(), label="audio")
+        return CoreLoadAudio.execute(audio)
+
+    @classmethod
+    def fingerprint_inputs(cls, audio: str):
+        if not folder_paths.exists_annotated_filepath(audio):
+            return ""
+        try:
+            resolve_contained_path(folder_paths.get_annotated_filepath(audio), get_allowed_io_roots(), label="audio")
+        except ValueError:
+            return ""
+        return CoreLoadAudio.fingerprint_inputs(audio)
+
+    @classmethod
+    def validate_inputs(cls, audio: str):
+        if not folder_paths.exists_annotated_filepath(audio):
+            return f"Invalid audio file: {audio}"
+        try:
+            resolve_contained_path(folder_paths.get_annotated_filepath(audio), get_allowed_io_roots(), label="audio")
+        except ValueError as exc:
+            return str(exc)
+        return True
 
 
 CompositeNodesGuide = UC_CompositeNodesGuide
