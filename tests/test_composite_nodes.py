@@ -3652,6 +3652,7 @@ def test_create_bounding_boxes_nodes1_elements_and_flux3_layout_compatibility(mo
     assert inputs_by_id["height"].default == 0
     assert inputs_by_id["input_coord_space"].default == "gemini_0_to_1000"
     assert inputs_by_id["input_coord_space"].options == [
+        "auto_from_config_or_json",
         "gemini_0_to_1000",
         "qwen_0_to_1000",
         "moss_centered_pixels",

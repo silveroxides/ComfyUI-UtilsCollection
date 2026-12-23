@@ -4475,7 +4475,7 @@ def patch_moss_image_edit_model(
     strength: float = 0.65,
     structure_retention: float = 0.50,
     uncond_skip_layer_22: bool = True,
-    reference_latent: dict[str, Any] | torch.Tensor | None = None,
+    reference_latent: dict[str, Any] | torch.Tensor | list[Any] | tuple[Any, ...] | None = None,
     mask: torch.Tensor | None = None,
     rope_mode: str | None = None,
     ref_kv_scale: float | None = None,
@@ -4488,6 +4488,9 @@ def patch_moss_image_edit_model(
     start_percent: float = 0.0,
     end_percent: float | None = None,
 ) -> Any:
+    if moss_image_model is None:
+        raise RuntimeError("MOSS-Image Edit Patcher requires ComfyUI's comfy.ldm.moss_image.model module.")
+
     preset_key = str(preset or "balanced_edit")
     if preset_key not in MOSS_IMAGE_EDIT_PRESETS:
         raise ValueError(f"Unsupported MOSS-Image edit preset: {preset_key}")
@@ -4509,23 +4512,35 @@ def patch_moss_image_edit_model(
     start_percent = float(start_percent)
     end_percent = float(end_percent if end_percent is not None else defaults["end_percent"])
 
-    if not 0.0 <= strength <= 2.0:
-        raise ValueError("MOSS-Image edit strength must be between 0.0 and 2.0.")
-    if not 0.0 <= structure_retention <= 1.0:
-        raise ValueError("MOSS-Image edit structure_retention must be between 0.0 and 1.0.")
+    if not math.isfinite(strength) or not 0.0 <= strength <= 2.0:
+        raise ValueError("MOSS-Image edit strength must be finite and between 0.0 and 2.0.")
+    if not math.isfinite(structure_retention) or not 0.0 <= structure_retention <= 1.0:
+        raise ValueError("MOSS-Image edit structure_retention must be finite and between 0.0 and 1.0.")
     if rope_mode not in MOSS_IMAGE_EDIT_ROPE_MODES:
         raise ValueError(f"Unsupported MOSS-Image edit rope_mode: {rope_mode}")
-    if ref_kv_scale <= 0.0:
-        raise ValueError("MOSS-Image edit ref_kv_scale must be positive.")
-    if not 0.0 <= start_percent <= 1.0 or not 0.0 <= end_percent <= 1.0:
-        raise ValueError("MOSS-Image edit start_percent and end_percent must be between 0.0 and 1.0.")
+    if not math.isfinite(ref_kv_scale) or ref_kv_scale <= 0.0:
+        raise ValueError("MOSS-Image edit ref_kv_scale must be finite and positive.")
+    if not math.isfinite(structure_scale) or structure_scale < 0.0:
+        raise ValueError("MOSS-Image edit structure_scale must be finite and non-negative.")
+    if not math.isfinite(structure_end_sigma) or structure_end_sigma < 0.0:
+        raise ValueError("MOSS-Image edit structure_end_sigma must be finite and non-negative.")
+    if lowpass_kernel < 0:
+        raise ValueError("MOSS-Image edit lowpass_kernel must be non-negative.")
+    if not math.isfinite(uncond_ref_anchor) or not 0.0 <= uncond_ref_anchor <= 1.0:
+        raise ValueError("MOSS-Image edit uncond_ref_anchor must be finite and between 0.0 and 1.0.")
+    if not math.isfinite(noise_anchor) or noise_anchor < 0.0:
+        raise ValueError("MOSS-Image edit noise_anchor must be finite and non-negative.")
+    if not math.isfinite(start_percent) or not 0.0 <= start_percent <= 1.0 or not math.isfinite(end_percent) or not 0.0 <= end_percent <= 1.0:
+        raise ValueError("MOSS-Image edit start_percent and end_percent must be finite and between 0.0 and 1.0.")
 
     diffusion_model = model.get_model_object("diffusion_model")
     if not _is_moss_image_diffusion_model(diffusion_model):
         raise ValueError("MOSS-Image Edit Patcher requires a MOSS-Image diffusion model.")
 
     num_layers = len(getattr(diffusion_model, "layers", ()))
-    if uncond_skip_layer >= 0 and num_layers > 0 and uncond_skip_layer >= num_layers:
+    if uncond_skip_layer < -1:
+        raise ValueError("MOSS-Image uncond_skip_layer must be -1 (disabled) or a non-negative layer index.")
+    if uncond_skip_layer >= 0 and (num_layers == 0 or uncond_skip_layer >= num_layers):
         raise ValueError(f"MOSS-Image uncond_skip_layer must be less than {num_layers} (or -1 to disable).")
 
     patched = model.clone()
@@ -4536,19 +4551,31 @@ def patch_moss_image_edit_model(
     inferred_mask = mask
     base_model = getattr(patched, "model", None)
     process_in = getattr(base_model, "process_latent_in", None)
-    if isinstance(reference_latent, dict):
-        samples = reference_latent.get("samples")
-        if torch.is_tensor(samples):
-            processed = process_in(samples) if callable(process_in) else samples
+
+    def _append_reference_latent(entry: Any) -> None:
+        nonlocal inferred_mask
+        if isinstance(entry, dict):
+            if "samples" not in entry or not torch.is_tensor(entry.get("samples")):
+                raise ValueError("MOSS-Image reference_latent dict must contain a tensor 'samples' entry.")
+            processed = process_in(entry["samples"]) if callable(process_in) else entry["samples"]
             node_ref_latents.append(processed.detach().clone())
-        if inferred_mask is None and torch.is_tensor(reference_latent.get("noise_mask")):
-            inferred_mask = reference_latent["noise_mask"].detach().clone()
-    elif torch.is_tensor(reference_latent):
-        processed = process_in(reference_latent) if callable(process_in) else reference_latent
-        node_ref_latents.append(processed.detach().clone())
+            if inferred_mask is None and torch.is_tensor(entry.get("noise_mask")):
+                inferred_mask = entry["noise_mask"].detach().clone()
+        elif torch.is_tensor(entry):
+            processed = process_in(entry) if callable(process_in) else entry
+            node_ref_latents.append(processed.detach().clone())
+        else:
+            raise TypeError(f"Unsupported MOSS-Image reference_latent item type: {type(entry).__name__}")
+
+    if reference_latent is not None:
+        if isinstance(reference_latent, (list, tuple)):
+            for item in reference_latent:
+                _append_reference_latent(item)
+        else:
+            _append_reference_latent(reference_latent)
 
     if base_model is not None and hasattr(base_model, "extra_conds") and hasattr(patched, "add_object_patch"):
-        orig_extra_conds = base_model.extra_conds
+        orig_extra_conds = (patched.get_model_object("extra_conds") if hasattr(patched, "get_model_object") else None) or base_model.extra_conds
 
         def _moss_extra_conds(self, **kwargs):
             out = orig_extra_conds(**kwargs)
@@ -4556,7 +4583,9 @@ def patch_moss_image_edit_model(
             if ref_lats is not None and comfy is not None and hasattr(comfy, "conds"):
                 latents = [self.process_latent_in(lat) if hasattr(self, "process_latent_in") else lat for lat in ref_lats if torch.is_tensor(lat)]
                 if latents:
-                    out["ref_latents"] = comfy.conds.CONDList(latents)
+                    existing = out.get("ref_latents")
+                    existing_list = list(existing.cond) if existing is not None and hasattr(existing, "cond") and isinstance(existing.cond, (list, tuple)) else []
+                    out["ref_latents"] = comfy.conds.CONDList(existing_list + latents)
             return out
 
         patched.add_object_patch("extra_conds", types.MethodType(_moss_extra_conds, base_model))
@@ -4569,7 +4598,9 @@ def patch_moss_image_edit_model(
 
     exec_state = MOSSImageEditExecutionState()
     for layer_idx, block in enumerate(getattr(diffusion_model, "layers", ())):
-        patched.add_object_patch(f"diffusion_model.layers.{layer_idx}.forward", make_moss_edit_layer_forward(layer_idx, block, block.forward, exec_state))
+        patch_key = f"diffusion_model.layers.{layer_idx}.forward"
+        orig_forward = (patched.get_model_object(patch_key) if hasattr(patched, "get_model_object") else None) or block.forward
+        patched.add_object_patch(patch_key, make_moss_edit_layer_forward(layer_idx, block, orig_forward, exec_state))
 
     if hasattr(patched, "remove_wrappers_with_key"):
         patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.OUTER_SAMPLE, MOSS_IMAGE_EDIT_OUTER_SAMPLE_WRAPPER_KEY)

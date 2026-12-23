@@ -14,6 +14,8 @@ from ..helpers.composite_helpers import (
     _DEFAULT_LAYER_PLACEMENT_V2,
     _RESIZE_METHODS,
     _STAGED_BACKGROUND_OPTION_DEFAULTS,
+    INPUT_COORD_SPACE_OPTIONS,
+    INPUT_COORD_SPACE_TOOLTIP,
     _blur_mask,
     _broadcast_batch,
     _crop_bounds,
@@ -951,12 +953,9 @@ class UC_CreateBoundingBoxes(io.ComfyNode):
                 io.Int.Input("height", default=0, min=0, max=16384, step=16, tooltip=("Height of the canvas and pixel grid. Leave at 0 to match the connected background image height (or 1024 when no background is connected).")),
                 io.Combo.Input(
                     "input_coord_space",
-                    options=["gemini_0_to_1000", "qwen_0_to_1000", "moss_centered_pixels"],
+                    options=INPUT_COORD_SPACE_OPTIONS,
                     default="gemini_0_to_1000",
-                    tooltip=("Format of incoming JSON bounding boxes connected to bboxes. Use gemini_0_to_1000 for Gemini "
-                             "layout JSON outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local "
-                             "Qwen3-VL / Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or "
-                             "moss_centered_pixels when feeding an already-converted MOSS-Image layout prompt."),
+                    tooltip=INPUT_COORD_SPACE_TOOLTIP,
                 ),
                 io.String.Input("box_data", default='{"version":1,"boxes":[],"last_incoming":null}', advanced=True, tooltip=("Saved box positions and labels managed automatically by the canvas editor. You normally do not need to edit this by hand.")),
             ],
@@ -994,12 +993,9 @@ class UC_MOSSImageBBoxConvert(io.ComfyNode):
                 io.Int.Input("height", default=0, min=0, max=16384, step=16, tooltip="Target canvas height in pixels. Leave at 0 to match the connected image height (or 1024 when no image is connected)."),
                 io.Combo.Input(
                     "input_coord_space",
-                    options=["gemini_0_to_1000", "qwen_0_to_1000", "moss_centered_pixels"],
+                    options=INPUT_COORD_SPACE_OPTIONS,
                     default="gemini_0_to_1000",
-                    tooltip=("Format of the incoming JSON boxes in prompt. Use gemini_0_to_1000 for Gemini layout JSON "
-                             "outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local Qwen3-VL / "
-                             "Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or moss_centered_pixels "
-                             "when feeding an already-converted MOSS-Image layout prompt."),
+                    tooltip=INPUT_COORD_SPACE_TOOLTIP,
                 ),
                 io.String.Input("character_boxes", default="", optional=True, tooltip=("Optional box numbers starting at 1 (for example, '1, 3') to mark as characters when using Create Bounding Boxes items or Ideogram JSON. Leave blank for Gemini MOSS JSON.")),
             ],

@@ -10,6 +10,15 @@ from comfy_api.latest import io, ui
 
 from ..model_assets import download_huggingface_model
 from .helper_functions import resize_nchw
+from .image_layout_schema_helpers import IMAGE_LAYOUT_INPUT_COORD_SPACES, extract_image_layout_json
+
+INPUT_COORD_SPACE_OPTIONS = list(IMAGE_LAYOUT_INPUT_COORD_SPACES)
+
+INPUT_COORD_SPACE_TOOLTIP = ("Format of incoming JSON bounding boxes. Use auto_from_config_or_json to read bbox_coord_space "
+                             "from the JSON payload (defaulting to gemini_0_to_1000), gemini_0_to_1000 for Gemini layout JSON "
+                             "outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local Qwen3-VL / "
+                             "Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or moss_centered_pixels "
+                             "when feeding an already-converted MOSS-Image layout prompt.")
 
 _RESIZE_METHODS = ["nearest-exact", "bilinear", "area", "bicubic", "lanczos"]
 
@@ -819,10 +828,11 @@ def _extract_incoming_summary_and_labels(data) -> tuple[str, list[str], dict]:
         text = data.strip()
         if not text:
             return "", [], {}
-        try:
-            parsed = json.loads(text)
-        except (ValueError, TypeError):
+        parsed, _ = extract_image_layout_json(text)
+        if parsed is None:
             return "", [], {}
+    if isinstance(parsed, list):
+        parsed = {"items": parsed}
     if not isinstance(parsed, dict):
         return "", [], {}
     summary = parsed.get("summary")
@@ -864,10 +874,11 @@ def _coerce_incoming_bboxes_input(data, width: int, height: int, input_coord_spa
         text = data.strip()
         if not text:
             return None
-        try:
-            parsed = json.loads(text)
-        except (ValueError, TypeError):
+        parsed, _ = extract_image_layout_json(text)
+        if parsed is None:
             return data
+    if isinstance(parsed, list):
+        parsed = {"items": parsed}
     if not isinstance(parsed, dict):
         return parsed
     comp = parsed.get("compositional_deconstruction")
@@ -878,7 +889,15 @@ def _coerce_incoming_bboxes_input(data, width: int, height: int, input_coord_spa
     items = parsed.get("items")
     if not isinstance(items, list):
         return parsed
-    mode = str(input_coord_space or "gemini_0_to_1000").lower()
+    mode = str(input_coord_space or "gemini_0_to_1000").strip().lower()
+    payload_coord_space = str(parsed.get("bbox_coord_space") or "").strip().lower()
+    is_auto_mode = mode in ("auto", "auto_from_config_or_json")
+    if is_auto_mode:
+        use_centralized = payload_coord_space in ("abs_centralized", "moss_centered_pixels")
+        use_qwen_xyxy = payload_coord_space in ("qwen_0_to_1000", "qwen_xyxy", "xyxy_1000")
+    else:
+        use_centralized = mode in ("moss_centered_pixels", "abs_centralized")
+        use_qwen_xyxy = mode in ("qwen_0_to_1000", "qwen_xyxy", "xyxy_1000")
     w = max(1, int(width or 1024))
     h = max(1, int(height or 1024))
     from comfy_extras.color_util import normalize_palette
@@ -893,24 +912,29 @@ def _coerce_incoming_bboxes_input(data, width: int, height: int, input_coord_spa
         try:
             b0, b1, b2, b3 = (float(v) for v in bbox)
         except (TypeError, ValueError):
+            logging.warning("Skipping bbox %r with non-numeric coordinates.", bbox)
             continue
-        has_negative = any(v < 0 for v in (b0, b1, b2, b3))
-        use_centralized = mode in ("moss_centered_pixels", "abs_centralized") or has_negative
-        use_qwen_xyxy = mode in ("qwen_0_to_1000", "qwen_xyxy", "xyxy_1000") and not use_centralized
+        if not all(math.isfinite(v) for v in (b0, b1, b2, b3)):
+            logging.warning("Skipping bbox %r with non-finite coordinates.", bbox)
+            continue
         if use_centralized:
             y0, x0, y1, x1 = b0, b1, b2, b3
-            ymin = max(0.0, min(1000.0, (y0 + (h // 2)) * 1000.0 / h))
-            xmin = max(0.0, min(1000.0, (x0 + (w // 2)) * 1000.0 / w))
-            ymax = max(0.0, min(1000.0, (y1 + (h // 2)) * 1000.0 / h))
-            xmax = max(0.0, min(1000.0, (x1 + (w // 2)) * 1000.0 / w))
+            y_a = max(0.0, min(1000.0, (y0 + (h // 2)) * 1000.0 / h))
+            x_a = max(0.0, min(1000.0, (x0 + (w // 2)) * 1000.0 / w))
+            y_b = max(0.0, min(1000.0, (y1 + (h // 2)) * 1000.0 / h))
+            x_b = max(0.0, min(1000.0, (x1 + (w // 2)) * 1000.0 / w))
+            if y_a > y_b or x_a > x_b:
+                logging.warning("Swapping inverted bbox coordinates %r.", bbox)
             norm_bbox = [
-                round(min(ymin, ymax)),
-                round(min(xmin, xmax)),
-                round(max(ymin, ymax)),
-                round(max(xmin, xmax)),
+                round(min(y_a, y_b)),
+                round(min(x_a, x_b)),
+                round(max(y_a, y_b)),
+                round(max(x_a, x_b)),
             ]
         elif use_qwen_xyxy:
             x0, y0, x1, y1 = b0, b1, b2, b3
+            if y0 > y1 or x0 > x1:
+                logging.warning("Swapping inverted bbox coordinates %r.", bbox)
             ymin = max(0, min(1000, round(min(y0, y1))))
             xmin = max(0, min(1000, round(min(x0, x1))))
             ymax = max(0, min(1000, round(max(y0, y1))))
@@ -918,17 +942,22 @@ def _coerce_incoming_bboxes_input(data, width: int, height: int, input_coord_spa
             norm_bbox = [ymin, xmin, ymax, xmax]
         else:
             y0, x0, y1, x1 = b0, b1, b2, b3
+            if y0 > y1 or x0 > x1:
+                logging.warning("Swapping inverted bbox coordinates %r.", bbox)
             ymin = max(0, min(1000, round(min(y0, y1))))
             xmin = max(0, min(1000, round(min(x0, x1))))
             ymax = max(0, min(1000, round(max(y0, y1))))
             xmax = max(0, min(1000, round(max(x0, x1))))
             norm_bbox = [ymin, xmin, ymax, xmax]
+        if norm_bbox[2] <= norm_bbox[0] or norm_bbox[3] <= norm_bbox[1]:
+            logging.warning("Dropping empty bbox %r after clamping to %r.", bbox, norm_bbox)
+            continue
         label = str(item.get("label", item.get("type", "object")) or "object").lower()
         etype = "text" if label == "text" else "obj"
         element = {
             "type": etype,
             "bbox": norm_bbox,
-            "desc": str(item.get("caption", item.get("desc", "")) or ""),
+            "desc": next((str(item.get(k) or "").strip() for k in ("caption", "description", "desc") if str(item.get(k) or "").strip()), ""),
         }
         if etype == "text":
             element["text"] = str(item.get("text", "") or "")

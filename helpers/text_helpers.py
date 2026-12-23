@@ -4,6 +4,7 @@ import re
 from typing import Any, Union
 
 from .helper_functions import resolve_contained_path
+from .image_layout_schema_helpers import LEGACY_MOSS_PRESET_KEYS, build_moss_vlm_response_schema
 
 H3_PROMPT_CHANNELS = ("visual", "speech", "sounds", "music")
 _H3_TIME = re.compile(r"(?:(\d+):)?(\d+)(?:\.(\d{1,3}))?")
@@ -579,219 +580,6 @@ def validate_text_directory(directory_path: str, start_index: int = 0, load_coun
     return True
 
 
-_MOSS_IMAGE_RESPONSE_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "summary": {
-            "type": "object",
-            "properties": {
-                "meta": {
-                    "type": "array",
-                    "description": "1 to 3 concise medium or genre tags describing the image format or genre.",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "canvas": {
-                    "type": "string",
-                    "enum": ["single", "multi_panel", "collage"],
-                    "description": "Canvas layout type: single, multi_panel, or collage."
-                },
-                "caption": {
-                    "type": "string",
-                    "description": "Whole-scene description combining subject overview, camera viewpoint, background environment, lighting, medium, and aesthetics."
-                },
-            },
-            "required": ["meta", "canvas", "caption"],
-        },
-        "items": {
-            "type": "array",
-            "description": "Localized subjects, objects, and rendered text ordered from background to foreground.",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "label": {
-                        "type": "string",
-                        "enum": ["character", "object", "text"],
-                        "description": "Item category: character for subjects/creatures, object for props/clothing/body-part sub-boxes, text for rendered text."
-                    },
-                    "caption": {
-                        "type": "string",
-                        "description": "Detailed visual description of this item (30 to 60 words)."
-                    },
-                    "text": {
-                        "type": "string",
-                        "description": "Verbatim rendered characters when label is text."
-                    },
-                    "palette": {
-                        "type": "array",
-                        "description": "2 to 5 dominant colors of this item as uppercase #RRGGBB hex codes.",
-                        "items": {
-                            "type": "string"
-                        }
-                    },
-                    "bbox": {
-                        "type": "array",
-                        "description": "Four integers [ymin, xmin, ymax, xmax] on a 0..1000 normalized top-left grid.",
-                        "items": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 1000
-                        }
-                    },
-                },
-                "required": ["label", "caption", "palette", "bbox"],
-            },
-        },
-        "bbox_coord_space": {
-            "type": "string",
-            "enum": ["abs_centralized"]
-        },
-        "bbox_format": {
-            "type": "string",
-            "enum": ["yxyx"]
-        },
-    },
-    "required": ["summary", "items", "bbox_coord_space", "bbox_format"],
-}
-
-_MOSS_IMAGE_SHORT_RESPONSE_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "summary": {
-            "type": "object",
-            "properties": {
-                "meta": {
-                    "type": "array",
-                    "description": "1 to 3 concise medium or genre tags describing the image format or genre.",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "canvas": {
-                    "type": "string",
-                    "enum": ["single", "multi_panel", "collage"],
-                    "description": "Canvas layout type: single, multi_panel, or collage."
-                },
-                "caption": {
-                    "type": "string",
-                    "description": "Concise whole-scene description combining subject overview, camera viewpoint, background environment, lighting, medium, and aesthetics."
-                },
-            },
-            "required": ["meta", "canvas", "caption"],
-        },
-        "items": {
-            "type": "array",
-            "description": "Localized subjects, objects, and rendered text ordered from background to foreground.",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "label": {
-                        "type": "string",
-                        "enum": ["character", "object", "text"]
-                    },
-                    "caption": {
-                        "type": "string",
-                        "description": "Detailed visual description of this item (30 to 60 words)."
-                    },
-                    "text": {
-                        "type": "string",
-                        "description": "Verbatim rendered characters when label is text."
-                    },
-                    "bbox": {
-                        "type": "array",
-                        "description": "Four integers [ymin, xmin, ymax, xmax] on a 0..1000 normalized top-left grid.",
-                        "items": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 1000
-                        }
-                    },
-                },
-                "required": ["label", "caption", "bbox"],
-            },
-        },
-        "bbox_coord_space": {
-            "type": "string",
-            "enum": ["abs_centralized"]
-        },
-        "bbox_format": {
-            "type": "string",
-            "enum": ["yxyx"]
-        },
-    },
-    "required": ["summary", "items", "bbox_coord_space", "bbox_format"],
-}
-
-_MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "summary": {
-            "type": "object",
-            "properties": {
-                "meta": {
-                    "type": "array",
-                    "description": "1 to 3 concise medium or genre tags describing the image format or genre.",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "canvas": {
-                    "type": "string",
-                    "enum": ["single", "multi_panel", "collage"],
-                    "description": "Canvas layout type: single, multi_panel, or collage."
-                },
-                "caption": {
-                    "type": "string",
-                    "description": "Complete natural language scene description combining viewpoint, spatial arrangement, primary subjects, actions, background environment, lighting, medium, and atmosphere."
-                },
-            },
-            "required": ["meta", "canvas", "caption"],
-        },
-        "items": {
-            "type": "array",
-            "description": "Coherent visible subjects, physical objects, and rendered text regions in the resulting scene ordered from background to foreground and anchored to the first input image's spatial layout.",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "label": {
-                        "type": "string",
-                        "enum": ["character", "object", "text"],
-                        "description": "Item category: character for human, humanoid, anthropomorphic, feral, or creature subjects; object for distinct physical objects or props; text for visible rendered text regions."
-                    },
-                    "caption": {
-                        "type": "string",
-                        "description": "Detailed natural language visual description of this coherent item's identity, species, gender, anatomy, pose, action, interactions, colors, and surface traits in the resulting scene, or typography and surface treatment for text items."
-                    },
-                    "text": {
-                        "type": "string",
-                        "description": "Exact verbatim visible characters when label is text."
-                    },
-                    "bbox": {
-                        "type": "array",
-                        "description": "Four integers [ymin, xmin, ymax, xmax] on a 0 to 1000 top left grid measured strictly from the first input image's canvas coordinates.",
-                        "items": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 1000
-                        }
-                    },
-                },
-                "required": ["label", "caption", "bbox"],
-            },
-        },
-        "bbox_coord_space": {
-            "type": "string",
-            "enum": ["abs_centralized"]
-        },
-        "bbox_format": {
-            "type": "string",
-            "enum": ["yxyx"]
-        },
-    },
-    "required": ["summary", "items", "bbox_coord_space", "bbox_format"],
-}
-
 _IDEOGRAM_4_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -1062,16 +850,10 @@ _IDEOGRAM_4_COLOR_RESPONSE_SCHEMA: dict[str, Any] = {
 }
 
 VLM_PRESET_RESPONSE_SCHEMAS: dict[str, dict[str, Any]] = {
-    "moss_image_json_instruction": _MOSS_IMAGE_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_short": _MOSS_IMAGE_SHORT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_color": _MOSS_IMAGE_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_neutral": _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_action": _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_qwen": _MOSS_IMAGE_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_short_qwen": _MOSS_IMAGE_SHORT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_color_qwen": _MOSS_IMAGE_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_neutral_qwen": _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA,
-    "moss_image_json_instruction_action_qwen": _MOSS_IMAGE_LAYOUT_RESPONSE_SCHEMA,
+    **{
+        key: build_moss_vlm_response_schema(key, legacy_compat=True)
+        for key in LEGACY_MOSS_PRESET_KEYS
+    },
     "ideogram_4_json_instruction": _IDEOGRAM_4_RESPONSE_SCHEMA,
     "ideogram_4_json_instruction_short": _IDEOGRAM_4_SHORT_RESPONSE_SCHEMA,
     "ideogram_4_json_instruction_style": _IDEOGRAM_4_STYLE_RESPONSE_SCHEMA,
@@ -1080,6 +862,8 @@ VLM_PRESET_RESPONSE_SCHEMAS: dict[str, dict[str, Any]] = {
 
 
 def get_vlm_preset_response_schema(preset: str) -> dict[str, Any] | None:
+    if preset in LEGACY_MOSS_PRESET_KEYS:
+        return build_moss_vlm_response_schema(preset, legacy_compat=True)
     schema = VLM_PRESET_RESPONSE_SCHEMAS.get(preset)
     if schema is None:
         return None

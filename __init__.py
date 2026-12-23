@@ -134,6 +134,8 @@ class SamplingUtils(ComfyExtension):
             UC_VLMSysInstrAdvPresets,
             UC_VLMSysInstrAdvPresetsExperimental,
             UC_VLMSysInstrAdvMotionPresets,
+            UC_MOSSVLMSchemaPresets,
+            UC_ImageLayoutJSONToFormat,
             UC_MiniMaxH3VLMSysInstrPresets,
             UC_MiniMaxH3VLMSysInstrPresetsExperimental,
             UC_MiniMaxH3VLMSysInstrAdvPresets,

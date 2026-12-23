@@ -8,3 +8,5 @@ minimax_h3_vlm_experimental_presets.py text eol=crlf
 minimax_h3_vlm_experimental_presets_vars.py text eol=crlf
 vlm_motion_presets.py text eol=crlf
 vlm_motion_presets_vars.py text eol=crlf
+moss_vlm_presets.py text eol=crlf
+moss_vlm_presets_vars.py text eol=crlf
