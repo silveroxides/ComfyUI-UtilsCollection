@@ -342,7 +342,8 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
             pass
 
         def set_clip_options(self, options):
-            self.execution_device = options["execution_device"]
+            if "execution_device" in options:
+                self.execution_device = options["execution_device"]
 
         def process_tokens(self, rows, device):
             chunks = []
@@ -371,7 +372,7 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
         patcher = Patcher()
 
         @staticmethod
-        def load_model():
+        def load_model(_tokens=None):
             pass
 
         @staticmethod
@@ -436,7 +437,8 @@ def test_qwen3vl_video_generation_inserts_temporal_and_image_blocks_in_prompt_or
             pass
 
         def set_clip_options(self, options):
-            self.execution_device = options["execution_device"]
+            if "execution_device" in options:
+                self.execution_device = options["execution_device"]
 
         def process_tokens(self, rows, device):
             chunks = []
@@ -461,7 +463,7 @@ def test_qwen3vl_video_generation_inserts_temporal_and_image_blocks_in_prompt_or
         patcher = types.SimpleNamespace(load_device=torch.device("cpu"))
 
         @staticmethod
-        def load_model():
+        def load_model(_tokens=None):
             pass
 
         @staticmethod
@@ -626,7 +628,8 @@ def test_qwen35_fused_generation_uses_primary_visual_block_and_mrope():
             pass
 
         def set_clip_options(self, options):
-            self.execution_device = options["execution_device"]
+            if "execution_device" in options:
+                self.execution_device = options["execution_device"]
 
         def process_tokens(self, rows, device):
             image = next(value for value in rows[0] if isinstance(value, dict))
@@ -647,7 +650,7 @@ def test_qwen35_fused_generation_uses_primary_visual_block_and_mrope():
         patcher = Patcher()
 
         @staticmethod
-        def load_model():
+        def load_model(_tokens=None):
             pass
 
         @staticmethod
@@ -1097,6 +1100,54 @@ def test_text_generate_early_stop_guards(monkeypatch):
     fp_0 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", repetition_stop_tokens=0)
     assert len({fp_128, fp_64, fp_0}) == 3
     assert textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", repetition_stop_tokens=None) == fp_128
+
+
+def test_load_qwen_generation_model_options():
+    calls = []
+
+    class _FakeQwenModel:
+
+        def __init__(self):
+            self.transformer = object()
+            self.execution_device = torch.device("cpu")
+
+        def process_tokens(self, *args, **kwargs):
+            return None
+
+        def reset_clip_options(self):
+            calls.append(("reset", None))
+
+        def set_clip_options(self, options):
+            calls.append(("set", dict(options)))
+
+    class _FakeLoadPatcher:
+        load_device = torch.device("cpu")
+
+    class _FakeLoadClip:
+
+        def __init__(self):
+            self.cond_stage_model = _FakeQwenModel()
+            self.patcher = _FakeLoadPatcher()
+
+        def load_model(self, *args):
+            calls.append(("load", args))
+
+    dummy_tokens = {"qwen3vl": [[(1, 1.0)]]}
+    dummy_state = object()
+    loaded_model, loaded_device = textgen_helpers._load_qwen_generation_model(_FakeLoadClip(), tokens=dummy_tokens, mtp=True, model_state=dummy_state)
+    assert loaded_model is not None and loaded_device == torch.device("cpu")
+    assert calls == [
+        ("reset", None),
+        ("set", {
+            "mtp": True
+        }),
+        ("load", (dummy_tokens, )),
+        ("set", {
+            "layer": None,
+            "execution_device": torch.device("cpu"),
+            "model_state": dummy_state
+        }),
+    ]
 
 
 def test_project_source_has_no_builtin_eval_calls():

@@ -1,9 +1,12 @@
+import contextvars
 import hashlib
 import json
 import logging
 import math
 import numbers
 import re
+import sys
+import threading
 from contextlib import ExitStack, contextmanager
 from typing import Any
 
@@ -874,3 +877,269 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=repr).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+CLIP_ATTENTION_CONFIG_KEY = "uc_clip_attention"
+CLIP_ATTENTION_BACKENDS = ("auto", "sdpa", "FlashAttention", "SageAttention", "ComfyKitchen")
+DEFAULT_CLIP_ATTENTION_MIN_TOKENS = 128
+
+_CLIP_ATTENTION_PATCH_LOCK = threading.RLock()
+_ACTIVE_TEXTGEN_ATTENTION: contextvars.ContextVar[tuple[str, int, Any] | None] = contextvars.ContextVar("uc_textgen_attention", default=None)
+_TEXTGEN_ATTENTION_INSTALLED: dict[int, list[Any]] = {}
+_TEXTGEN_ATTENTION_MODULES = (
+    "comfy.ldm.modules.attention",
+    "comfy.text_encoders.llama",
+    "comfy.text_encoders.qwen_vl",
+    "comfy.text_encoders.qwen35",
+    "comfy.text_encoders.gemma4",
+)
+
+
+def patch_clip_attention(clip, attention_backend: str = "auto", min_tokens: int = DEFAULT_CLIP_ATTENTION_MIN_TOKENS):
+    """Clone ``clip`` and store text-generation attention backend settings on ``patcher.model_options``."""
+    if attention_backend not in CLIP_ATTENTION_BACKENDS:
+        raise ValueError(f"Unsupported clip attention backend {attention_backend!r}. Expected one of: {', '.join(CLIP_ATTENTION_BACKENDS)}.")
+    if isinstance(min_tokens, bool) or not isinstance(min_tokens, numbers.Integral) or int(min_tokens) < 1:
+        raise ValueError("min_tokens must be an integer >= 1.")
+
+    patched = clip.clone()
+    patcher = getattr(patched, "patcher", None)
+    if patcher is None:
+        return patched
+
+    model_options = dict(getattr(patcher, "model_options", None) or {})
+    if attention_backend == "auto":
+        model_options.pop(CLIP_ATTENTION_CONFIG_KEY, None)
+    else:
+        model_options[CLIP_ATTENTION_CONFIG_KEY] = {
+            "backend": attention_backend,
+            "min_tokens": int(min_tokens),
+        }
+    patcher.model_options = model_options
+    return patched
+
+
+def read_clip_attention_config(clip) -> tuple[str, int]:
+    """Read ``(backend, min_tokens)`` stored by ``patch_clip_attention`` without mutating ``clip``."""
+    patcher = getattr(clip, "patcher", None)
+    model_options = getattr(patcher, "model_options", None)
+    if not isinstance(model_options, dict):
+        return ("auto", DEFAULT_CLIP_ATTENTION_MIN_TOKENS)
+    cfg = model_options.get(CLIP_ATTENTION_CONFIG_KEY)
+    if not isinstance(cfg, dict):
+        return ("auto", DEFAULT_CLIP_ATTENTION_MIN_TOKENS)
+    backend = cfg.get("backend", "auto")
+    if backend not in CLIP_ATTENTION_BACKENDS:
+        backend = "auto"
+    raw_min_tokens = cfg.get("min_tokens", DEFAULT_CLIP_ATTENTION_MIN_TOKENS)
+    try:
+        min_tokens = max(1, int(raw_min_tokens))
+    except (TypeError, ValueError):
+        min_tokens = DEFAULT_CLIP_ATTENTION_MIN_TOKENS
+    return (backend, min_tokens)
+
+
+def _try_import_sageattn():
+    try:
+        from sageattention import sageattn
+        return sageattn if callable(sageattn) else None
+    except Exception:
+        return None
+
+
+def _try_import_flash_attn():
+    try:
+        import comfy_kitchen
+        ck_flash = getattr(comfy_kitchen, "flash_attention", None)
+        if callable(ck_flash):
+            return ck_flash
+    except Exception:
+        pass
+    try:
+        from flash_attn import flash_attn_func
+        return flash_attn_func if callable(flash_attn_func) else None
+    except Exception:
+        return None
+
+
+def _try_get_comfy_kitchen_int8(device):
+    try:
+        import comfy_kitchen
+        avail = getattr(comfy_kitchen, "int8_attention_is_available", None)
+        int8_fn = getattr(comfy_kitchen, "int8_attention", None)
+        if callable(avail) and callable(int8_fn) and avail(device):
+            return int8_fn
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_q_len(q, skip_reshape: bool) -> int:
+    if not torch.is_tensor(q) or q.ndim not in (3, 4):
+        return 0
+    if q.ndim == 4:
+        return int(q.shape[2] if skip_reshape else q.shape[1])
+    return int(q.shape[1])
+
+
+def _wrap_textgen_attention_fn(backend: str, min_tokens: int, original_fn, fallback_fn=None):
+    """Wrap a Core attention callable with backend dispatch while keeping decode/MTP/mask calls on ``original_fn``."""
+    threshold = max(1, int(min_tokens))
+    if backend == "auto":
+        return original_fn
+
+    def _wrapped(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
+        if mask is not None or not torch.is_tensor(q) or q.device.type == "cpu":
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if backend == "sdpa":
+            target = fallback_fn if callable(fallback_fn) else original_fn
+            return target(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if kwargs.get("enable_gqa") or kwargs.get("scale") is not None:
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if _resolve_q_len(q, skip_reshape) < threshold:
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if backend == "SageAttention":
+            if q.dtype not in (torch.float16, torch.bfloat16) or k.dtype != q.dtype or v.dtype != q.dtype:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            sageattn = _try_import_sageattn()
+            if sageattn is None:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            if skip_reshape and q.ndim == 4:
+                out = sageattn(q, k, v, tensor_layout="HND", is_causal=False)
+                if not skip_output_reshape:
+                    b, h, n, d = out.shape
+                    out = out.transpose(1, 2).reshape(b, n, h * d)
+                return out
+            if not skip_reshape and q.ndim == 3:
+                b, n_q, dim = q.shape
+                d = dim // heads
+                if dim != heads * d:
+                    return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+                q4 = q.view(b, n_q, heads, d)
+                k4 = k.view(b, k.shape[1], heads, d)
+                v4 = v.view(b, v.shape[1], heads, d)
+                out = sageattn(q4, k4, v4, tensor_layout="NHD", is_causal=False)
+                return out.transpose(1, 2) if skip_output_reshape else out.reshape(b, n_q, dim)
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if backend == "ComfyKitchen":
+            if q.dtype not in (torch.float16, torch.bfloat16) or k.dtype != q.dtype or v.dtype != q.dtype:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            int8_fn = _try_get_comfy_kitchen_int8(q.device)
+            if int8_fn is None:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            if skip_reshape and q.ndim == 4:
+                out = int8_fn(q, k, v)
+                if not skip_output_reshape:
+                    b, h, n, d = out.shape
+                    out = out.transpose(1, 2).reshape(b, n, h * d)
+                return out
+            if not skip_reshape and q.ndim == 3:
+                b, n_q, dim = q.shape
+                d = dim // heads
+                if dim != heads * d:
+                    return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+                q4 = q.view(b, n_q, heads, d).transpose(1, 2)
+                k4 = k.view(b, k.shape[1], heads, d).transpose(1, 2)
+                v4 = v.view(b, v.shape[1], heads, d).transpose(1, 2)
+                out = int8_fn(q4, k4, v4)
+                return out if skip_output_reshape else out.transpose(1, 2).reshape(b, n_q, dim)
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if backend == "FlashAttention":
+            if q.dtype not in (torch.float16, torch.bfloat16) or k.dtype != q.dtype or v.dtype != q.dtype:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            flash_fn = _try_import_flash_attn()
+            if flash_fn is None:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            if skip_reshape and q.ndim == 4:
+                out = flash_fn(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2))
+                if skip_output_reshape:
+                    return out.transpose(1, 2)
+                b, n, h, d = out.shape
+                return out.reshape(b, n, h * d)
+            if not skip_reshape and q.ndim == 3:
+                b, n_q, dim = q.shape
+                d = dim // heads
+                if dim != heads * d:
+                    return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+                q4 = q.view(b, n_q, heads, d)
+                k4 = k.view(b, k.shape[1], heads, d)
+                v4 = v.view(b, v.shape[1], heads, d)
+                out = flash_fn(q4, k4, v4)
+                return out.transpose(1, 2) if skip_output_reshape else out.reshape(b, n_q, dim)
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+    return _wrapped
+
+
+def _make_textgen_attention_dispatcher(orig_getter):
+
+    def _scoped_getter(device, mask=False, small_input=False):
+        orig_fn = orig_getter(device, mask=mask, small_input=small_input)
+        active = _ACTIVE_TEXTGEN_ATTENTION.get()
+        if active is None:
+            return orig_fn
+        # Do not skip small_input: Core text/vision encoders (qwen_vl, qwen35 vision,
+        # llama, gemma4) pass small_input=True even for long unmasked vision/prefill calls.
+        # _wrap_textgen_attention_fn keeps short decode/MTP steps (q_len < min_tokens),
+        # masked causal calls, GQA, and custom-scale calls on orig_fn.
+        if mask or (device is not None and getattr(device, "type", None) == "cpu"):
+            return orig_fn
+        active_backend, active_min_tokens, active_fallback = active
+        return _wrap_textgen_attention_fn(active_backend, active_min_tokens, orig_fn, fallback_fn=active_fallback)
+
+    return _scoped_getter
+
+
+@contextmanager
+def scoped_textgen_attention_backend(backend: str, min_tokens: int = DEFAULT_CLIP_ATTENTION_MIN_TOKENS):
+    """Temporarily route text-encoder prefill attention to ``backend`` for the current context without disturbing other threads, streaming, or MTP CUDA graphs."""
+    if not backend or backend == "auto":
+        yield
+        return
+
+    core_attn = sys.modules.get("comfy.ldm.modules.attention")
+    sdpa_fallback = getattr(core_attn, "attention_pytorch", None) if core_attn is not None else None
+    touched: list[tuple[int, Any, Any]] = []
+
+    with _CLIP_ATTENTION_PATCH_LOCK:
+        for mod_name in _TEXTGEN_ATTENTION_MODULES:
+            mod = sys.modules.get(mod_name)
+            if mod is None:
+                continue
+            mod_id = id(mod)
+            entry = _TEXTGEN_ATTENTION_INSTALLED.get(mod_id)
+            cur_getter = getattr(mod, "optimized_attention_for_device", None)
+            if entry is not None and entry[0] is mod and cur_getter is entry[2]:
+                entry[3] += 1
+                touched.append((mod_id, mod, entry[2]))
+                continue
+            if not callable(cur_getter):
+                continue
+            dispatcher = _make_textgen_attention_dispatcher(cur_getter)
+            _TEXTGEN_ATTENTION_INSTALLED[mod_id] = [mod, cur_getter, dispatcher, 1]
+            mod.optimized_attention_for_device = dispatcher
+            touched.append((mod_id, mod, dispatcher))
+
+    token = _ACTIVE_TEXTGEN_ATTENTION.set((backend, int(min_tokens), sdpa_fallback))
+    try:
+        yield
+    finally:
+        _ACTIVE_TEXTGEN_ATTENTION.reset(token)
+        with _CLIP_ATTENTION_PATCH_LOCK:
+            for mod_id, mod, dispatcher in reversed(touched):
+                entry = _TEXTGEN_ATTENTION_INSTALLED.get(mod_id)
+                if entry is None or entry[0] is not mod or entry[2] is not dispatcher:
+                    continue
+                entry[3] -= 1
+                if entry[3] <= 0:
+                    _TEXTGEN_ATTENTION_INSTALLED.pop(mod_id, None)
+                    if getattr(mod, "optimized_attention_for_device", None) is dispatcher:
+                        mod.optimized_attention_for_device = entry[1]
