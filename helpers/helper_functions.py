@@ -1364,13 +1364,21 @@ def list_input_files_recursive(input_directory: str | None = None, content_types
     if cached is not None and now - cached[0] < INPUT_FILES_LIST_CACHE_TTL_SECONDS:
         return cached[1][:limit]
 
+    norm_root = os.path.normcase(os.path.realpath(input_directory))
     candidates: list[str] = []
     for dirpath, dirnames, filenames in os.walk(input_directory):
         dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
         for filename in filenames:
             if filename.startswith("."):
                 continue
-            rel = os.path.relpath(os.path.join(dirpath, filename), input_directory).replace("\\", "/")
+            full_path = os.path.join(dirpath, filename)
+            try:
+                norm_path = os.path.normcase(os.path.realpath(full_path))
+                if os.path.commonpath((norm_root, norm_path)) != norm_root:
+                    continue
+            except (OSError, ValueError):
+                continue
+            rel = os.path.relpath(full_path, input_directory).replace("\\", "/")
             candidates.append(rel)
 
     filtered = candidates if content_types is None else folder_paths.filter_files_content_types(candidates, list(content_types))

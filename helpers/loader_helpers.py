@@ -264,7 +264,13 @@ def apply_lora_patches_to_model(
                 new_modelpatcher.set_injections("bypass_lora", [chained])
 
     if lora_metadata:
-        new_modelpatcher.set_attachments("lora_metadata", lora_metadata)
+        existing_metadata = new_modelpatcher.get_attachment("lora_metadata")
+        if not existing_metadata:
+            new_modelpatcher.set_attachments("lora_metadata", lora_metadata)
+        elif isinstance(existing_metadata, list):
+            new_modelpatcher.set_attachments("lora_metadata", [*existing_metadata, lora_metadata])
+        else:
+            new_modelpatcher.set_attachments("lora_metadata", [existing_metadata, lora_metadata])
 
     return new_modelpatcher
 

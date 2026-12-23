@@ -680,6 +680,7 @@ def test_uc_lora_bypass_mode_routes_weight_adapters_and_chains(monkeypatch):
     assert len(first_mp.get_injections("bypass_lora")) == 1
     assert first_mp.get_attachment("uc_bypass_lora_0") is not None
     assert first_mp.get_attachment("uc_bypass_lora_1") is None
+    assert first_mp.get_attachment("lora_metadata") == {"name": "/mock/lora_a.safetensors"}
     assert "diffusion_model.linear.weight" not in first_mp.patches
     assert "diffusion_model.regular.weight" in first_mp.patches
 
@@ -693,6 +694,8 @@ def test_uc_lora_bypass_mode_routes_weight_adapters_and_chains(monkeypatch):
     assert len(second_mp.get_injections("bypass_lora")) == 1
     assert second_mp.get_attachment("uc_bypass_lora_0") is not None
     assert second_mp.get_attachment("uc_bypass_lora_1") is not None
+    assert second_mp.get_attachment("lora_metadata") == [{"name": "/mock/lora_a.safetensors"}, {"name": "/mock/lora_b.safetensors"}]
+    assert first_mp.get_attachment("lora_metadata") == {"name": "/mock/lora_a.safetensors"}
     assert not first_mp.clone_has_same_weights(second_mp)
     assert "diffusion_model.linear.weight" not in second_mp.patches
 
@@ -711,6 +714,8 @@ def test_uc_lora_bypass_mode_routes_weight_adapters_and_chains(monkeypatch):
     assert len(stack_mp.get_injections("bypass_lora")) == 1
     assert stack_mp.get_attachment("uc_bypass_lora_0") is not None
     assert stack_mp.get_attachment("uc_bypass_lora_1") is not None
+    assert stack_mp.get_attachment("lora_metadata") == [{"name": "/mock/lora_a.safetensors"}, {"name": "/mock/lora_c.safetensors"}]
+    assert first_mp.get_attachment("lora_metadata") == {"name": "/mock/lora_a.safetensors"}
     assert not first_mp.clone_has_same_weights(stack_mp)
     assert "diffusion_model.linear.weight" not in stack_mp.patches
 
@@ -720,3 +725,36 @@ def test_uc_lora_bypass_mode_routes_weight_adapters_and_chains(monkeypatch):
     assert not torch.allclose(stack_out, first_out)
     stack_mp.unpatch_model(unpatch_weights=False)
     assert torch.allclose(stack_mp.model.diffusion_model.linear(x).detach(), base_out)
+
+
+def test_list_input_files_recursive_filters_escaping_symlinks(tmp_path, monkeypatch):
+    import os
+
+    from ..helpers.helper_functions import _INPUT_FILES_LIST_CACHE, list_input_files_recursive
+
+    input_dir = tmp_path / "input"
+    outside_dir = tmp_path / "outside"
+    input_dir.mkdir()
+    outside_dir.mkdir()
+    safe_file = input_dir / "safe.wav"
+    safe_file.write_bytes(b"ok")
+    outside_file = outside_dir / "secret.wav"
+    outside_file.write_bytes(b"nope")
+    escape_link = input_dir / "escape.wav"
+    try:
+        os.symlink(outside_file, escape_link)
+    except OSError:
+        escape_link.write_bytes(b"stub")
+        real_realpath = os.path.realpath
+
+        def _fake_realpath(p):
+            if os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(escape_link)):
+                return real_realpath(str(outside_file))
+            return real_realpath(p)
+
+        monkeypatch.setattr(os.path, "realpath", _fake_realpath)
+
+    _INPUT_FILES_LIST_CACHE.clear()
+    listed = list_input_files_recursive(str(input_dir), content_types=["audio"])
+    assert "safe.wav" in listed
+    assert "escape.wav" not in listed
