@@ -3,7 +3,6 @@
 import hashlib
 import json
 import logging
-import os
 import threading
 import time
 import types
@@ -15,18 +14,14 @@ from fractions import Fraction
 from pathlib import Path
 from struct import error as StructError
 
+import comfy.model_management
+import folder_paths
 import torch
 from safetensors import SafetensorError
-from unifiedefficientloader import (
-    dict_to_tensor,
-    tensor_to_dict,
-)
+from unifiedefficientloader import dict_to_tensor, tensor_to_dict
+
 from .helper_functions import atomic_uel_writer, read_uel_safetensors_dict
-
-import folder_paths
-import comfy.model_management
 from .minimax_h3_preprocessing_helpers import prepare_h3_preprocessing_clip
-
 
 _IDENTITIES = {}
 H3_CACHE_MODES = ("disabled", "video_only", "images_only", "all")
@@ -77,7 +72,7 @@ def tensor_fingerprint(value):
     digest = hashlib.sha256()
     digest.update(json.dumps([str(value.dtype), list(value.shape)]).encode("ascii"))
     if value.numel():
-        slices = value.unbind(0) if value.ndim else (value,)
+        slices = value.unbind(0) if value.ndim else (value, )
         for part in slices:
             raw = part.detach().contiguous().reshape(-1).view(torch.uint8).cpu().numpy()
             digest.update(memoryview(raw))
@@ -124,18 +119,38 @@ def _configuration(value):
     return [type(value).__module__, type(value).__qualname__, lifetime_identity(value)]
 
 
-def _hook_description(group, active=False):
-    if group is None:
-        return None
-    return [{
+def _single_hook_description(hook, active=False):
+    return {
         "ref": _configuration(hook.hook_ref),
         "type": _configuration(hook.hook_type),
         "scope": _configuration(hook.hook_scope),
         "clip_strength": getattr(hook, "_strength_clip", None),
-        "keyframes": [(frame.strength, frame.start_percent, frame.guarantee_steps)
-                      for frame in hook.hook_keyframe.keyframes],
-        **({"active_strength": hook.strength} if active else {}),
-    } for hook in group.hooks]
+        "keyframes": [(frame.strength, frame.start_percent, frame.guarantee_steps) for frame in hook.hook_keyframe.keyframes],
+        **({
+            "active_strength": hook.strength
+        } if active else {}),
+    }
+
+
+def _hook_description(group, active=False):
+    if group is None:
+        return None
+    return [_single_hook_description(hook, active=active) for hook in group.hooks]
+
+
+def _hook_schedule_description(schedule):
+    if schedule is None:
+        return None
+    if hasattr(schedule, "hooks"):
+        return _hook_description(schedule)
+    t_range, hooks_schedule = schedule
+    return [
+        [float(t_range[0]), float(t_range[1])],
+        [[
+            _single_hook_description(hook),
+            None if keyframe is None else (keyframe.strength, keyframe.start_percent, keyframe.guarantee_steps),
+        ] for hook, keyframe in hooks_schedule],
+    ]
 
 
 def patcher_description(patcher, owned_methods=None):
@@ -146,13 +161,9 @@ def patcher_description(patcher, owned_methods=None):
     for name, value in getattr(patcher, "object_patches", {}).items():
         objects[name] = ["projection_method", name] if value is owned_methods.get(name) else _configuration(value)
     result = {"objects": objects}
-    for name in ("patches_uuid", "patches", "model_options", "weight_wrapper_patches", "hook_patches",
-                 "wrappers", "callbacks", "injections", "load_device", "force_cast_weights"):
+    for name in ("patches_uuid", "patches", "model_options", "weight_wrapper_patches", "hook_patches", "wrappers", "callbacks", "injections", "load_device", "force_cast_weights"):
         result[name] = _configuration(getattr(patcher, name, None))
-    result["additional_models"] = {
-        name: [[lifetime_identity(model.model), patcher_description(model)] for model in models]
-        for name, models in getattr(patcher, "additional_models", {}).items()
-    }
+    result["additional_models"] = {name: [[lifetime_identity(model.model), patcher_description(model)] for model in models] for name, models in getattr(patcher, "additional_models", {}).items()}
     result["forced_hooks"] = _hook_description(getattr(patcher, "forced_hooks", None))
     return result
 
@@ -169,14 +180,18 @@ def clip_description(clip):
         "model": lifetime_identity(base.cond_stage_model),
         "tokenizer": lifetime_identity(base.tokenizer),
         "patcher": patcher_description(getattr(base, "patcher", None), projection["owned_methods"] if projection else None),
-        "options": {name: _configuration(getattr(base, name, None))
-                    for name in ("layer_idx", "tokenizer_options", "use_clip_schedule", "apply_hooks_to_conds")},
+        "options": {
+            name: _configuration(getattr(base, name, None))
+            for name in ("layer_idx", "tokenizer_options", "use_clip_schedule", "apply_hooks_to_conds")
+        },
     }
     if projection:
         result["projection"] = {
             "model": lifetime_identity(projection["model"]),
             "patcher": patcher_description(projection["patcher"]),
-            "name": projection["name"], "source": projection["source"], "tap": projection["tap"],
+            "name": projection["name"],
+            "source": projection["source"],
+            "tap": projection["tap"],
             "original_methods": _configuration(projection["original_methods"]),
         }
     return result
@@ -196,8 +211,7 @@ def spatial_cache_settings(config):
     if method == "spatial-dither-random":
         secondary = config.get("dither_secondary_pattern", "checkerboard")
         ratio = config.get("dither_ratio", 0.5)
-        result.update(dither_ratio=ratio, dither_secondary_pattern=secondary,
-                      dither_mask_cleanup=bool(config.get("dither_mask_cleanup", False)) and 0 < ratio < 1)
+        result.update(dither_ratio=ratio, dither_secondary_pattern=secondary, dither_mask_cleanup=bool(config.get("dither_mask_cleanup", False)) and 0 < ratio < 1)
         if secondary == "block-interleave":
             result["visual_block_size"] = config.get("visual_block_size", 2)
     return result
@@ -276,6 +290,7 @@ def _contains_tensor(value):
 
 
 class H3EncoderCache:
+
     def __init__(self, enable_caching="all"):
         if enable_caching not in H3_CACHE_MODES:
             raise ValueError(f"Unsupported H3 caching mode: {enable_caching}")
@@ -287,6 +302,9 @@ class H3EncoderCache:
         self._warned = False
         self._active = True
         self._clip_identity = None
+        self._clip_identities = {}
+        self._clip_model_identities = {}
+        self._pinned_clip_identity = False
         self._tensor_descriptions = {}
 
     def __enter__(self):
@@ -296,6 +314,9 @@ class H3EncoderCache:
         self._active = False
         self._tensor_descriptions.clear()
         self._clip_identity = None
+        self._clip_identities.clear()
+        self._clip_model_identities.clear()
+        self._pinned_clip_identity = False
         logging.debug("H3 encoder cache: hits=%s misses=%s seconds=%s", dict(self.hits), dict(self.misses), dict(self.timings))
 
     def _warning(self, error):
@@ -343,8 +364,7 @@ class H3EncoderCache:
 
     def _write(self, path, stage, key, dependencies, result):
         tensors = {}
-        properties = {"version": 2, "stage": stage, "fingerprint": key,
-                      "dependencies": dependencies, "result": _pack(result, key, tensors)}
+        properties = {"version": 2, "stage": stage, "fingerprint": key, "dependencies": dependencies, "result": _pack(result, key, tensors)}
         properties_tensor = dict_to_tensor(properties)
         metadata = {
             "uc_h3_cache_version": "2",
@@ -355,9 +375,7 @@ class H3EncoderCache:
             writer.write_batch([(f"{key}.properties", properties_tensor), *tensors.items()])
 
     def _allows_media(self, media):
-        return self.enable_caching == "all" or (
-            self.enable_caching == "video_only" and media == "video"
-        ) or (self.enable_caching == "images_only" and media == "image")
+        return self.enable_caching == "all" or (self.enable_caching == "video_only" and media == "video") or (self.enable_caching == "images_only" and media == "image")
 
     def allows_encoded_section(self, section_kind):
         if self.enable_caching == "disabled":
@@ -366,7 +384,13 @@ class H3EncoderCache:
             return True
         if self.enable_caching == "all":
             return section_kind in {
-                "image", "video", "regular_fusion", "regular_temporal", "guide", "token_fusion", "temporal_token_fusion",
+                "image",
+                "video",
+                "regular_fusion",
+                "regular_temporal",
+                "guide",
+                "token_fusion",
+                "temporal_token_fusion",
             }
         if self.enable_caching == "images_only":
             return section_kind in {"image", "regular_fusion", "guide", "token_fusion"}
@@ -425,10 +449,37 @@ class H3EncoderCache:
             self.timings["write"] += time.perf_counter() - start
         return value
 
+    def _remember_clip_identity(self, clip, identity):
+        self._clip_identity = identity
+        try:
+            self._clip_identities[id(clip)] = (weakref.ref(clip), identity)
+        except TypeError:
+            pass
+        cond_stage = getattr(clip, "cond_stage_model", None)
+        if cond_stage is None:
+            return
+        key = id(cond_stage)
+        existing = self._clip_model_identities.get(key, _MISSING)
+        if existing is None:
+            return
+        if existing is not _MISSING and existing[0]() is cond_stage and existing[1] != identity:
+            self._clip_model_identities[key] = None
+            return
+        try:
+            self._clip_model_identities[key] = (weakref.ref(cond_stage), identity)
+        except TypeError:
+            pass
+
+    def _resolve_clip_identity(self, clip):
+        entry = self._clip_identities.get(id(clip))
+        if entry is not None and entry[0]() is clip:
+            return entry[1]
+        return clip_description(clip)
+
     def prepare_clip(self, clip):
         clip = prepare_h3_preprocessing_clip(clip)
         if self.enable_caching != "disabled":
-            self._clip_identity = clip_description(clip)
+            self._remember_clip_identity(clip, clip_description(clip))
         return clip
 
     def encode_scheduled(self, clip, tokens, visual_path, compute, *, section_kind="joint", section_id="joint", section_inputs=None):
@@ -437,9 +488,13 @@ class H3EncoderCache:
         outputs = None
         hooks = getattr(clip.patcher, "forced_hooks", None)
         schedules = hooks.get_hooks_for_clip_schedule() if hooks is not None and clip.use_clip_schedule else [None]
+        model_identity = self._resolve_clip_identity(clip)
         dependencies = {
-            "section_kind": section_kind, "section_id": section_id, "tokens": tokens,
-            "model": self._clip_identity or clip_description(clip), "visual_path": visual_path,
+            "section_kind": section_kind,
+            "section_id": section_id,
+            "tokens": tokens,
+            "model": model_identity,
+            "visual_path": visual_path,
             "output_device": str(comfy.model_management.intermediate_device()),
             "section_inputs": section_inputs,
         }
@@ -447,7 +502,14 @@ class H3EncoderCache:
         def compute_section(index):
             nonlocal outputs
             if outputs is None:
-                outputs = compute()
+                prev_identity, prev_pinned = self._clip_identity, self._pinned_clip_identity
+                self._clip_identity = model_identity
+                self._pinned_clip_identity = True
+                try:
+                    outputs = compute()
+                finally:
+                    self._clip_identity = prev_identity
+                    self._pinned_clip_identity = prev_pinned
             if len(outputs) != len(schedules):
                 raise ValueError("H3 scheduled encode returned a different number of sections.")
             tensor, metadata = outputs[index]
@@ -456,22 +518,51 @@ class H3EncoderCache:
         result = []
         for index, schedule in enumerate(schedules):
             section = self.get_or_compute("encoded_section", {
-                **dependencies, "section": index, "schedule": schedule,
+                **dependencies,
+                "section": index,
+                "schedule": _hook_schedule_description(schedule),
             }, lambda index=index: compute_section(index))
             clip.add_hooks_to_dict(section[1])
             result.append(section)
         return result
 
     def encode_preprocessed(self, clip_model, embeds, attention, num_tokens, info, visual_path, hooks, compute):
-        options = {name: _configuration(getattr(clip_model, name, None)) for name in (
-            "enable_attention_masks", "layer", "layer_idx", "layer_norm_hidden_state",
-            "zero_out_masked", "return_projected_pooled", "return_attention_masks",
-        )}
+        if self._pinned_clip_identity:
+            model_identity = self._clip_identity
+        else:
+            key = id(clip_model)
+            entry = self._clip_model_identities.get(key, _MISSING)
+            if entry is None:
+                return compute()
+            if entry is not _MISSING and entry[0]() is clip_model:
+                model_identity = entry[1]
+            elif len(self._clip_identities) == 1:
+                model_identity = self._clip_identity
+            else:
+                return compute()
+        options = {
+            name: _configuration(getattr(clip_model, name, None))
+            for name in (
+                "enable_attention_masks",
+                "layer",
+                "layer_idx",
+                "layer_norm_hidden_state",
+                "zero_out_masked",
+                "return_projected_pooled",
+                "return_attention_masks",
+            )
+        }
         return self.get_or_compute("encoded_section", {
-            "model": self._clip_identity, "options": options, "embeds": embeds,
-            "attention": attention, "num_tokens": num_tokens, "info": info,
-            "visual_path": visual_path, "hooks": _hook_description(hooks, active=True),
-            "device": str(embeds.device), "output_device": str(comfy.model_management.intermediate_device()),
+            "model": model_identity,
+            "options": options,
+            "embeds": embeds,
+            "attention": attention,
+            "num_tokens": num_tokens,
+            "info": info,
+            "visual_path": visual_path,
+            "hooks": _hook_description(hooks, active=True),
+            "device": str(embeds.device),
+            "output_device": str(comfy.model_management.intermediate_device()),
             "section": "preprocessed",
         }, compute)
 
@@ -483,9 +574,20 @@ class H3EncoderCache:
         identity = {
             "model": lifetime_identity(getattr(vae, "first_stage_model", vae)),
             "patcher": patcher_description(getattr(vae, "patcher", None)),
-            "options": {name: _configuration(getattr(vae, name, None)) for name in (
-                "vae_dtype", "device", "output_device", "latent_dim", "not_video", "disable_offload",
-                "audio_sample_rate", "process_input", "vae_encode_crop_pixels", "vae_output_dtype",
-            )},
+            "options": {
+                name: _configuration(getattr(vae, name, None))
+                for name in (
+                    "vae_dtype",
+                    "device",
+                    "output_device",
+                    "latent_dim",
+                    "not_video",
+                    "disable_offload",
+                    "audio_sample_rate",
+                    "process_input",
+                    "vae_encode_crop_pixels",
+                    "vae_output_dtype",
+                )
+            },
         }
         return self.get_or_compute("vae_encode", {"model": identity, "samples": samples, "media": media}, lambda: vae.encode(samples))

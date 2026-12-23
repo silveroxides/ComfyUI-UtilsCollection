@@ -1344,3 +1344,28 @@ def test_ref_media_target_audio_masks_and_autogrow_list_batch():
     full_v_mask, full_a_mask = batch_lats[0]["noise_mask"].unbind()
     assert torch.all(full_v_mask == 1)
     assert torch.all(full_a_mask == 0)
+
+
+def test_ref_media_rejects_invalid_keyframe_shapes():
+    from utils_collection_minimax_h3_refs_test.nodes import encoder_nodes
+
+    class _TextClip:
+        clip_name = "qwen3vl_32b"
+        clip = clip_name
+
+        def __init__(self):
+            self.cond_stage_model = self
+            self.tokenizer = self
+
+    for kwarg in ("first_frame", "last_frame"):
+        for bad in (torch.zeros(2, 64, 64, 3), torch.zeros(1, 64, 64, 2)):
+            with pytest.raises(ValueError, match="exactly one BHWC image with at least three channels"):
+                encoder_nodes.UC_AdvancedMiniMaxH3RefMediaImageToVideo.execute(
+                    clip=_TextClip(),
+                    prompt="check shape",
+                    width=64,
+                    height=64,
+                    length=22,
+                    enable_caching="disabled",
+                    **{kwarg: bad},
+                )
