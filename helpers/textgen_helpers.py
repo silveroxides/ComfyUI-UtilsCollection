@@ -29,6 +29,7 @@ except ImportError:
     stream_generated_tokens = None
 
 from .encoder_helpers import fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
+from .vlm_token_prune_helpers import DEFAULT_VLM_PRUNE_SCORER, build_embedding_keep_mask, build_token_keep_mask, read_vlm_token_prune_config, score_image_patch_importance, score_video_pair_importance, splice_pruned_visual_tokens
 
 QWEN_IMAGE_PAD_ID = 151655
 QWEN_VIDEO_PAD_ID = 151656
@@ -231,20 +232,89 @@ def _attach_preprocessed_visuals(rows, image_blocks, video_blocks):
     return tagged
 
 
-def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None):
+def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None):
     model, device = _load_qwen_generation_model(clip)
     has_deepstack = hasattr(model.transformer, "build_image_inputs")
     if not has_deepstack and (not hasattr(model.transformer, "visual") or not callable(getattr(model.transformer, "preprocess_embed", None))):
         raise ValueError("Video input requires a Core Qwen3-VL or Qwen3.5 model wrapper.")
 
+    prune_cfg = read_vlm_token_prune_config(clip) if vlm_prune_config is None else vlm_prune_config
+    prune_active = prune_cfg.get("mode", "off") != "off" and fusion_config is None
+    scoring_method = prune_cfg.get("scoring_method", DEFAULT_VLM_PRUNE_SCORER)
+
     with _qwen_execution_context(clip, device):
-        image_blocks = [_preprocess_qwen3vl_image(model, device, image) for image in images]
+        block_keep_masks: dict[int, torch.Tensor | None] = {}
+        image_blocks = []
+        for image in images:
+            block = _preprocess_qwen3vl_image(model, device, image)
+            if prune_active and prune_cfg.get("apply_to_images", True):
+                if scoring_method == "pixel_detail":
+                    grid_h, grid_w = _visual_grid_shape(block)
+                    scores = score_image_patch_importance(image, grid_h, grid_w)
+                    block_keep_masks[id(block)] = build_token_keep_mask(
+                        scores,
+                        mode=prune_cfg["mode"],
+                        keep_ratio=prune_cfg["keep_ratio"],
+                        min_keep_tokens=prune_cfg["min_keep_tokens"],
+                        detail_threshold=prune_cfg["detail_threshold"],
+                    )
+                else:
+                    block_keep_masks[id(block)] = build_embedding_keep_mask(
+                        block["embedding"],
+                        mode=prune_cfg["mode"],
+                        scorer=scoring_method,
+                        keep_ratio=prune_cfg["keep_ratio"],
+                        min_keep_tokens=prune_cfg["min_keep_tokens"],
+                        detail_threshold=prune_cfg["detail_threshold"],
+                        hybrid_novelty_weight=prune_cfg["hybrid_novelty_weight"],
+                        leverage_rank=prune_cfg["leverage_rank"],
+                        leverage_subsample_cap=prune_cfg["leverage_subsample_cap"],
+                    )
+            image_blocks.append(block)
         if fusion_config is not None:
             if fusion_config.get("save_blended_embeds", False):
                 logging.warning("UC_TextGenerate ignores save_blended_embeds in mixed image/video generation.")
             image_blocks = [_fuse_preprocessed_qwen3vl_images(image_blocks, fusion_config, device)]
-        video_batches = list(video_frames) if isinstance(video_frames, (list, tuple)) else [video_frames]
-        video_blocks = [_preprocess_qwen3vl_video_pair(model, device, batch[index:index + 2]) for batch in video_batches for index in range(0, batch.shape[0], 2)]
+        video_batches = [] if video_frames is None else (list(video_frames) if isinstance(video_frames, (list, tuple)) else [video_frames])
+        video_blocks = []
+        for batch in video_batches:
+            prev_frame = None
+            for index in range(0, batch.shape[0], 2):
+                pair = batch[index:index + 2]
+                block = _preprocess_qwen3vl_video_pair(model, device, pair)
+                if prune_active and prune_cfg.get("apply_to_video", True):
+                    if scoring_method == "pixel_detail":
+                        grid_h, grid_w = _visual_grid_shape(block)
+                        scores, motion = score_video_pair_importance(pair, grid_h, grid_w, prev_frame_hwc=prev_frame)
+                        block_keep_masks[id(block)] = build_token_keep_mask(
+                            scores,
+                            mode=prune_cfg["mode"],
+                            keep_ratio=prune_cfg["keep_ratio"],
+                            min_keep_tokens=prune_cfg["min_keep_tokens"],
+                            detail_threshold=prune_cfg["detail_threshold"],
+                            motion_scores=motion,
+                            motion_threshold=prune_cfg["motion_threshold"],
+                        )
+                    else:
+                        motion = None
+                        if scoring_method == "hybrid_diversity":
+                            grid_h, grid_w = _visual_grid_shape(block)
+                            _, motion = score_video_pair_importance(pair, grid_h, grid_w, prev_frame_hwc=prev_frame)
+                        block_keep_masks[id(block)] = build_embedding_keep_mask(
+                            block["embedding"],
+                            mode=prune_cfg["mode"],
+                            scorer=scoring_method,
+                            keep_ratio=prune_cfg["keep_ratio"],
+                            min_keep_tokens=prune_cfg["min_keep_tokens"],
+                            detail_threshold=prune_cfg["detail_threshold"],
+                            motion_scores=motion,
+                            motion_threshold=prune_cfg["motion_threshold"],
+                            hybrid_novelty_weight=prune_cfg["hybrid_novelty_weight"],
+                            leverage_rank=prune_cfg["leverage_rank"],
+                            leverage_subsample_cap=prune_cfg["leverage_subsample_cap"],
+                        )
+                prev_frame = pair[-1]
+                video_blocks.append(block)
 
         tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking)
         rows = _token_rows(tokens)
@@ -263,13 +333,16 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
 
         tagged_ids = {id(marker) for marker in tagged}
         mapped = 0
+        keep_masks: list[torch.Tensor | None] = []
         for source, info in zip(other_values, embeds_info, strict=True):
             if id(source) not in tagged_ids:
+                keep_masks.append(None)
                 continue
             block = source["_textgen_visual"]
             info["type"] = "image"
             info["extra"] = block["extra"]
             info["textgen_source_kind"] = block["kind"]
+            keep_masks.append(block_keep_masks.get(id(block)))
             mapped += 1
         if mapped != len(tagged):
             raise ValueError("Qwen3-VL could not map every prepared visual embedding into the prompt.")
@@ -278,11 +351,19 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
 
         if has_deepstack:
             position_ids, visual_mask, deepstack = model.transformer.build_image_inputs(embeds, embeds_info)
+            if prune_active and any(m is not None for m in keep_masks):
+                embeds, embeds_info, position_ids, visual_mask, deepstack, stats = splice_pruned_visual_tokens(embeds, embeds_info, keep_masks, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=deepstack)
+                if prune_cfg.get("log_stats", True):
+                    logging.info("[UC_VlmTokenPruner] Kept %d/%d visual tokens (dropped %d, %.1f%%) across %d media block(s).", stats.tokens_after, stats.tokens_before, stats.tokens_dropped, stats.drop_percent, stats.media_blocks)
             transformer_args = {k: v for k, v in generation_args.items() if k != "mtp"}
             return model.transformer.generate(embeds, **transformer_args, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=deepstack)
         position_ids = qwen2vl_mrope_position_ids(embeds_info, embeds.shape[1], embeds.device)
         if position_ids is None:
             raise ValueError("Qwen3.5 video generation could not rebuild multimodal MRoPE positions.")
+        if prune_active and any(m is not None for m in keep_masks):
+            embeds, embeds_info, position_ids, _, _, stats = splice_pruned_visual_tokens(embeds, embeds_info, keep_masks, position_ids=position_ids)
+            if prune_cfg.get("log_stats", True):
+                logging.info("[UC_VlmTokenPruner] Kept %d/%d visual tokens (dropped %d, %.1f%%) across %d media block(s).", stats.tokens_after, stats.tokens_before, stats.tokens_dropped, stats.drop_percent, stats.media_blocks)
         if resume:
             position_ids = position_ids + meta["position"]
         return model.transformer.generate(embeds, **generation_args, position_ids=position_ids, model_state=state)

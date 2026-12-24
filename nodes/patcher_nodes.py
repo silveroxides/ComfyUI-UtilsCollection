@@ -33,6 +33,19 @@ from ..helpers.patcher_helpers import (
     patch_unified_attention_model,
 )
 from ..helpers.textgen_helpers import CLIP_ATTENTION_BACKENDS, DEFAULT_CLIP_ATTENTION_MIN_TOKENS, patch_clip_attention
+from ..helpers.vlm_token_prune_helpers import (
+    DEFAULT_VLM_PRUNE_DETAIL_THRESHOLD,
+    DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+    DEFAULT_VLM_PRUNE_KEEP_RATIO,
+    DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+    DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
+    DEFAULT_VLM_PRUNE_MIN_KEEP_TOKENS,
+    DEFAULT_VLM_PRUNE_MOTION_THRESHOLD,
+    DEFAULT_VLM_PRUNE_SCORER,
+    VLM_TOKEN_PRUNE_MODES,
+    VLM_TOKEN_PRUNE_SCORERS,
+    patch_vlm_token_pruner,
+)
 
 MiniMaxH3RadialAttentionConfigType = io.Custom("MINIMAX_H3_RADIAL_ATTENTION_CONFIG")
 MiniMaxH3SlaAttentionConfigType = io.Custom("MINIMAX_H3_SLA_ATTENTION_CONFIG")
@@ -267,6 +280,169 @@ class UC_ClipAttentionPatcher(io.ComfyNode):
     @classmethod
     def execute(cls, clip, attention_backend="auto", min_tokens=DEFAULT_CLIP_ATTENTION_MIN_TOKENS) -> io.NodeOutput:
         return io.NodeOutput(patch_clip_attention(clip, attention_backend=attention_backend, min_tokens=min_tokens))
+
+
+class UC_VlmTokenPruner(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="UC_VlmTokenPruner",
+            display_name="VLM Token Pruner",
+            category="advanced/model/patches",
+            description="Reduces image and video token counts before a supported vision-language model reads them in Text Generate. Drops flat or static patches while keeping detailed and moving regions.",
+            search_aliases=["vlm token pruner", "token pruning", "visual token pruner", "qwen vl prune", "textgen prune", "drop static frames", "speed up vlm"],
+            inputs=[
+                io.Clip.Input("clip", tooltip="CLIP or vision-language model to configure for visual token pruning in Text Generate."),
+                io.Combo.Input(
+                    "mode",
+                    options=list(VLM_TOKEN_PRUNE_MODES),
+                    default="adaptive",
+                    tooltip="How to select visual tokens to keep. off disables pruning. adaptive keeps detailed or moving patches up to keep_ratio. keep_ratio always keeps the top fraction of patches. threshold keeps every patch above the detail or motion threshold.",
+                ),
+                io.Float.Input(
+                    "keep_ratio",
+                    default=DEFAULT_VLM_PRUNE_KEEP_RATIO,
+                    min=0.05,
+                    max=1.0,
+                    step=0.05,
+                    tooltip="Target maximum fraction of visual tokens to keep per image or video pair in adaptive and keep_ratio modes. Default 0.5 halves visual tokens; raise to preserve more background detail or lower for faster reads.",
+                ),
+                io.Float.Input(
+                    "detail_threshold",
+                    default=DEFAULT_VLM_PRUNE_DETAIL_THRESHOLD,
+                    min=0.0,
+                    max=1.0,
+                    step=0.005,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Minimum patch detail score needed to keep a visual patch in adaptive and threshold modes. Default 0.02 drops flat backgrounds; lower to keep subtler textures.",
+                ),
+                io.Float.Input(
+                    "motion_threshold",
+                    default=DEFAULT_VLM_PRUNE_MOTION_THRESHOLD,
+                    min=0.0,
+                    max=1.0,
+                    step=0.005,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Minimum frame-to-frame motion score needed to keep a video patch in adaptive and threshold modes. Default 0.015 keeps moving subjects even when soft or low-contrast.",
+                ),
+                io.Int.Input(
+                    "min_keep_tokens",
+                    default=DEFAULT_VLM_PRUNE_MIN_KEEP_TOKENS,
+                    min=1,
+                    max=1024,
+                    step=1,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Minimum visual tokens always kept per image or video pair, even on flat or blank frames. Default 16 prevents empty visual reads.",
+                ),
+                io.Boolean.Input(
+                    "apply_to_images",
+                    default=True,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Prune still image tokens in Text Generate. Turn off to keep all still image patches unchanged while pruning video.",
+                ),
+                io.Boolean.Input(
+                    "apply_to_video",
+                    default=True,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Prune video pair tokens in Text Generate. Turn off to keep all video patches unchanged while pruning images.",
+                ),
+                io.Boolean.Input(
+                    "log_stats",
+                    default=True,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Print a summary line showing how many visual tokens were kept and dropped on each Text Generate run.",
+                ),
+                io.Combo.Input(
+                    "scoring_method",
+                    options=list(VLM_TOKEN_PRUNE_SCORERS),
+                    default=DEFAULT_VLM_PRUNE_SCORER,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Method used to pick which visual patches to keep. hybrid_diversity blends uniqueness and standout variation with video motion. cosine_novelty keeps patches least similar to neighbors. divprune picks a varied spread of patches. leverage_score keeps the most standout patches. pixel_detail uses image edge detail and motion.",
+                ),
+                io.Boolean.Input(
+                    "strip_formatting_filler",
+                    default=True,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Remove excessive Markdown and formatting noise (code fence markers, inline backticks, heading symbols, bold/italic markers, numeric list prefixes, table dividers, extra blank lines, and trailing spaces) from text prompts before tokenizing while preserving prose, URLs, math, and code contents.",
+                ),
+                io.Float.Input(
+                    "hybrid_novelty_weight",
+                    default=DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+                    min=0.0,
+                    max=1.0,
+                    step=0.05,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Balance between neighbor uniqueness and standout variation when scoring_method is hybrid_diversity. Default 0.5 weights both equally. Raise toward 1.0 to favor unique patches or lower toward 0.0 to favor standout patches.",
+                ),
+                io.Int.Input(
+                    "leverage_rank",
+                    default=DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+                    min=1,
+                    max=256,
+                    step=1,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Number of top variation directions used by leverage_score and hybrid_diversity. Default 16 balances detail capture and speed. Raise to separate finer visual patterns or lower to focus on broad layout.",
+                ),
+                io.Int.Input(
+                    "leverage_subsample_cap",
+                    default=DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
+                    min=16,
+                    max=16384,
+                    step=16,
+                    optional=True,
+                    advanced=True,
+                    tooltip="Patch count where leverage_score and hybrid_diversity switch from exact scoring to a faster approximate method. Default 512 keeps small images exact and large frames fast. Raise for exact scoring on larger inputs or lower for faster runs.",
+                ),
+            ],
+            outputs=[io.Clip.Output("clip", display_name="clip", tooltip="CLIP model carrying the visual token pruning settings for downstream Text Generate nodes.")],
+            is_experimental=True,
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        clip,
+        mode="adaptive",
+        keep_ratio=DEFAULT_VLM_PRUNE_KEEP_RATIO,
+        detail_threshold=DEFAULT_VLM_PRUNE_DETAIL_THRESHOLD,
+        motion_threshold=DEFAULT_VLM_PRUNE_MOTION_THRESHOLD,
+        min_keep_tokens=DEFAULT_VLM_PRUNE_MIN_KEEP_TOKENS,
+        apply_to_images=True,
+        apply_to_video=True,
+        log_stats=True,
+        scoring_method=DEFAULT_VLM_PRUNE_SCORER,
+        strip_formatting_filler=True,
+        hybrid_novelty_weight=DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT,
+        leverage_rank=DEFAULT_VLM_PRUNE_LEVERAGE_RANK,
+        leverage_subsample_cap=DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP,
+    ) -> io.NodeOutput:
+        return io.NodeOutput(patch_vlm_token_pruner(
+            clip,
+            mode=mode,
+            keep_ratio=keep_ratio,
+            detail_threshold=detail_threshold,
+            motion_threshold=motion_threshold,
+            min_keep_tokens=min_keep_tokens,
+            apply_to_images=apply_to_images,
+            apply_to_video=apply_to_video,
+            log_stats=log_stats,
+            scoring_method=scoring_method,
+            strip_formatting_filler=strip_formatting_filler,
+            hybrid_novelty_weight=hybrid_novelty_weight,
+            leverage_rank=leverage_rank,
+            leverage_subsample_cap=leverage_subsample_cap,
+        ))
 
 
 class UC_Ideogram4DebannerPatch(io.ComfyNode):

@@ -255,7 +255,7 @@ def test_text_generate_routes_video_and_images_through_qwen3vl_video_generation(
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", prepare_video)
     monkeypatch.setattr(textgen_nodes, "qwen3vl_video_prompt", lambda indices, fps: "VIDEO_BLOCK")
 
-    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None):
+    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None):
         captured.update(prompt=full_prompt, images=images, frames=video_frames, fusion=fusion_config, generation_args=generation_args)
         return [7]
 
@@ -294,7 +294,7 @@ def test_text_generate_fuses_images_but_keeps_video_on_mixed_generation_path(mon
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", lambda video, resolution, video_fps, sample_fps: (video[:2], [0, 12]))
     monkeypatch.setattr(textgen_nodes, "qwen3vl_video_prompt", lambda indices, fps: "VIDEO_BLOCK")
 
-    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None):
+    def generate(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None):
         captured.update(prompt=full_prompt, images=images, fusion=fusion_config)
         return [7]
 
@@ -837,7 +837,7 @@ def test_qwen3vl_video_caps_frames_supports_multi_video_and_rejects_audio(monkey
 
     captured = {}
     monkeypatch.setattr(textgen_nodes, "prepare_qwen3vl_video_frames", lambda vid, _r, _vf, _sf: (vid[:2], [0, 12]))
-    monkeypatch.setattr(textgen_nodes, "generate_qwen3vl_video", lambda clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None: (captured.update(prompt=full_prompt, video_frames=video_frames), [7])[1])
+    monkeypatch.setattr(textgen_nodes, "generate_qwen3vl_video", lambda clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None: (captured.update(prompt=full_prompt, video_frames=video_frames), [7])[1])
     clip = _GenerateClip("qwen35_9b")
     clip.decode = lambda *args, **kwargs: "cut off reasoning"
     text, _, thinking, _state = textgen_nodes.UC_TextGenerate.execute(clip, "compare clips", "", 384, 12, {"sampling_mode": "off"}, thinking=True, video=torch.zeros((4, 16, 16, 3)), videos={"video1": torch.ones((4, 16, 16, 3))}).args
@@ -926,14 +926,17 @@ def test_text_generate_model_state_continuation_contract(monkeypatch):
     class _Patcher:
         pass
 
+    video_model = _Model()
+
     class _VideoClip:
+        cond_stage_model = types.SimpleNamespace(clip="qwen35_9b", qwen35_9b=video_model)
         patcher = _Patcher()
 
         @staticmethod
         def tokenize(_prompt, **_kwargs):
             return {"qwen35_9b": [[(textgen_helpers.QWEN35_VIDEO_PAD_ID, 1.0)]]}
 
-    monkeypatch.setattr(textgen_helpers, "_load_qwen_generation_model", lambda _c: (_Model(), torch.device("cpu")))
+    monkeypatch.setattr(textgen_helpers, "_load_qwen_generation_model", lambda _c, **_kwargs: (video_model, torch.device("cpu")))
     monkeypatch.setattr(textgen_helpers, "_preprocess_qwen3vl_video_pair", lambda _m, _d, _b: {"kind": "video", "embedding": torch.zeros((1, 4)), "extra": {"grid": (1, 1, 1)}})
     monkeypatch.setattr(textgen_helpers, "qwen2vl_mrope_position_ids", lambda _info, seq_len, dev: torch.zeros((3, seq_len), dtype=torch.long, device=dev))
     textgen_helpers.generate_qwen3vl_video(_VideoClip(), "p", [], torch.zeros((2, 4, 4, 3)), None, {"max_length": 4}, model_state=prior)
