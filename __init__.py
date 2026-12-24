@@ -242,6 +242,7 @@ class SamplingUtils(ComfyExtension):
             UC_DepthAnythingV3,
             UC_MiniMaxH3LatentUpscaleLoader,
             UC_MiniMaxH3LatentUpscale,
+            UC_LoadImage,
             UC_LoadImageWithAlpha,
             UC_LoadLaMaModel,
             UC_WhisperLoader,

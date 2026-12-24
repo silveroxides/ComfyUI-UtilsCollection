@@ -360,6 +360,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 
 ### Loading, text generation, and text utilities
 
+- `UC_LoadImage`
 - `UC_LoadImagePath`
 - `UC_LoadImageDirectory`
 - `UC_LoadImageWithAlpha`
