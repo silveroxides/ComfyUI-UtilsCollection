@@ -76,3 +76,44 @@ export async function uploadDroppedImages(api, node, widget, files) {
     if (node.properties) node.properties.image = value;
   }
 }
+
+/**
+ * Inject the `AUDIO_UI` player input on custom `audio_upload` nodes ahead of `AUDIOUPLOAD`.
+ *
+ * ComfyUI's built-in `Comfy.UploadAudio` extension appends `upload: ["AUDIOUPLOAD", {}]` to any
+ * node whose `audio` input sets `audio_upload: true`, whereas `Comfy.AudioWidget` only appends
+ * `audioUI: ["AUDIO_UI", {}]` for a hardcoded 6-node Core class-name allowlist. Because
+ * `AUDIOUPLOAD` dereferences the `audioUI` widget's DOM `.element` synchronously during node
+ * creation, `audioUI` must appear in `nodeData.input.required` before `upload` (mutating the
+ * existing `required` object in place so caller references and key iteration order stay intact).
+ */
+export function ensureAudioUploadPlayerInput(nodeData) {
+  if (!nodeData || typeof nodeData !== "object") return undefined;
+  const input = (nodeData.input ??= {});
+  const required = (input.required ??= {});
+  const entries = Object.entries(required).filter(([key]) => key !== "audioUI");
+  for (const key of Object.keys(required)) {
+    delete required[key];
+  }
+  let inserted = false;
+  for (const [key, spec] of entries) {
+    if (key === "upload" && !inserted) {
+      required.audioUI = ["AUDIO_UI", {}];
+      inserted = true;
+    }
+    required[key] = spec;
+  }
+  if (!inserted) {
+    required.audioUI = ["AUDIO_UI", {}];
+  }
+  const requiredOrder = nodeData.input_order?.required;
+  if (Array.isArray(requiredOrder)) {
+    const filtered = requiredOrder.filter((key) => key !== "audioUI");
+    const uploadIdx = filtered.indexOf("upload");
+    if (uploadIdx >= 0) {
+      filtered.splice(uploadIdx, 0, "audioUI");
+      nodeData.input_order.required = filtered;
+    }
+  }
+  return required;
+}

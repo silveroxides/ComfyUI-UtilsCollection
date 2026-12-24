@@ -5,6 +5,7 @@ import {
   annotatedImagePath,
   applyImageWidgetValue,
   droppedImageFiles,
+  ensureAudioUploadPlayerInput,
   retainPropertyAssignedImage,
 } from "../web/load_image_alpha.js";
 
@@ -39,4 +40,21 @@ test("Mask Editor property assignment retains its generated image", () => {
   node.properties.image = "clipspace/edited.png [temp]";
   assert.equal(widget.value, "clipspace/edited.png [temp]");
   assert.ok(widget.options.values.includes("clipspace/edited.png [temp]"));
+});
+
+test("UC_LoadAudio injects AUDIO_UI in place ahead of AUDIOUPLOAD for widget creation", () => {
+  const required = {
+    audio: ["COMBO", { options: ["nested/clip.wav", "root.mp3"], audio_upload: true }],
+    upload: ["AUDIOUPLOAD", {}],
+  };
+  const nodeData = {
+    name: "UC_LoadAudio",
+    input: { required },
+    input_order: { required: ["audio"] },
+  };
+  const returned = ensureAudioUploadPlayerInput(nodeData);
+  assert.equal(returned, required);
+  assert.deepEqual(Object.keys(required), ["audio", "audioUI", "upload"]);
+  assert.deepEqual(required.audioUI, ["AUDIO_UI", {}]);
+  assert.deepEqual(nodeData.input_order.required, ["audio"]);
 });
