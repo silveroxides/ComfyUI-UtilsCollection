@@ -70,6 +70,10 @@ All MiniMax H3 image-to-video encoders preserve joint Qwen encoding regardless o
 
 `UC_MiniMaxH3MediaConfig` ("H3 Video Configurator") optionally fuses offset video frame samples within the normal video token budget across all MiniMax H3 encoders when `temporal_fusion_mode` is set to `conds_fusion` or `token_fusion` with `temporal_density` above 1 (`off` or density 1 keeps normal single-pass sampling). `consensus` uses optional `text_blend_config` from `UC_TextConsensusBlendConfig`; `spatial` uses optional `visual_fusion_config` from `UC_VisualFusionConfig`.
 
+`UC_AdvancedMiniMaxH3RefMediaImageToVideo` adds an optional `target_audio` input. Connect `target_audio` (with `audio_vae` connected) to lock the provided audio frames into the output audio stream while leaving any unprovided tail unmasked for generation. For intermediate keyframes, use ComfyUI Core `MiniMaxH3AddGuide`; for clean clip continuation from a prior clip's ending, use `UC_MiniMaxH3ClipContinuationEncoder`.
+
+`UC_MiniMaxH3KeyframeUntil` patches a MiniMax H3 model to turn off keyframe guidance (`first_frame` and `last_frame`) once noise drops below `until` (default `0.9`), so later denoising steps follow your prompt and reference media more freely. Lower `until` to hold keyframes longer; `0.0` keeps keyframes active through the end, and `1.0` turns keyframes off immediately (from step 0 / `sigma=1.0`). Place `UC_MiniMaxH3KeyframeUntil` after `UC_MiniMaxH3RadialAttentionConfig` and `UC_MiniMaxH3DiffusionCache` in the model chain.
+
 `UC_MiniMaxH3VLMGuide` inserts an independently encoded timestamp/image block before the prompt in compatible H3 conditioning. `UC_MiniMaxH3VLMFrameGuide` is its frame-indexed child node using zero-based indexing (0 is first frame, 1 is second frame, -1 is last frame) at 24 fps, accepting an optional AV latent to resolve negative frame indices when conditioning lacks frame-count metadata. Chained guides retain insertion order. This experiment does not re-encode the original prompt jointly with the guide.
 
 `UC_MiniMaxH3FirstFrameReferences`, `UC_AdvancedMiniMaxH3ImageToVideoCombined`, and `UC_AdvMiniMaxH3ImageToVideoCombinedTokenFusion` were removed. Workflows using these IDs report missing nodes; no aliases or migration are provided.
@@ -175,7 +179,7 @@ the base-resolution conditioning fusion.
 - `UC_ModifyMask`
 - `UC_SAM31CheckpointLoader`
 - `UC_SAM3Detect`
-- `UC_SAM3SegmentPicker`
+- `UC_SAM3SegmentPicker`: Interactive SAM 3 / 3.1 object picker on a live canvas with optional automatic interior hole filling (`fill_holes`, on by default while skipping pixels owned by other detected objects) and edge-gap bridging (`close_radius`).
 - `UC_YOLODetectorLoader`
 - `UC_YOLODetect`
 - `UC_DepthAnythingV3Loader`
@@ -221,6 +225,7 @@ the base-resolution conditioning fusion.
 - `UC_OverlayPoseKeypoints`
 - `UC_AnimalPoseEstimator`
 - `UC_DensePoseEstimator`
+- `UC_LoadAudio`
 - `UC_LoadVideo`
 - `UC_LoadVideoPath`
 - `UC_LoadVideoDirectory`
@@ -330,6 +335,8 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_VLMSysInstrAdvPresets`
 - `UC_VLMSysInstrAdvPresetsExperimental`
 - `UC_VLMSysInstrAdvMotionPresets`
+- `UC_MOSSVLMSchemaPresets`
+- `UC_ImageLayoutJSONToFormat`
 - `UC_MiniMaxH3VLMSysInstrPresets`
 - `UC_MiniMaxH3VLMSysInstrPresetsExperimental`
 - `UC_MiniMaxH3VLMSysInstrAdvPresets`
@@ -337,7 +344,9 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_MiniMaxH3VLMResponseSchemaPresets`
 - `UC_MiniMaxH3TimelineWindowSplitter`
 
-**H3 VLM Schema Presets** (`UC_MiniMaxH3VLMResponseSchemaPresets`) and **H3 JSON to Prompt** (`UC_MiniMaxH3JSONToPrompt`) provide a dedicated structured-JSON MiniMax H3 prompt pipeline without altering existing VLM preset dropdowns or preset text. `UC_MiniMaxH3VLMResponseSchemaPresets` exposes all 19 standard and 19 motion (`[motion]`) MiniMax H3 presets paired with exact per-preset JSON response schemas (covering 3-field standalone, 5-field standalone, runtime 5-or-6-field `ANY2VA` with dual-role `<Picture 1>` and multi-picture turnaround, FL2VA 1-or-2 keyframe, specialized attribute-transfer, and multi-audio general/alt/mixed reference presets) using natural preset defaults (`-1` / `preset_default`), optional nested visual sentence-count bounds (`min_sentences_per_segment` / `max_sentences_per_segment`), optional detected video scene-cut locking (`detected_scene_cuts` / `scene_cut_tolerance`, directly connectable to `UC_H3RefVideoSegments.scene_cuts_list` or full-video `UC_H3RefVideoSegments.scene_cuts`), optional timeline segment-count bounds (`min_segments` / `max_segments`), and top-and-bottom JSON framing for paired query presets. `UC_MiniMaxH3JSONToPrompt` validates declared Picture, Video, and multi-Audio limits, joins nested visual sentence lists, snaps and corrects shot transitions against detected scene cuts within tolerance, rectifies timestamps, strips echoed channel/shot wrappers, places vocal delivery cues before `<d>` tags, compiles into the exact prompt sections and definition syntax (`:` vs `is`) for the active preset, and outputs the compiled prompt, reusable prompt builder state, and a preset-aware validation report.
+**H3 VLM Schema Presets** (`UC_MiniMaxH3VLMResponseSchemaPresets`) and **H3 JSON to Prompt** (`UC_MiniMaxH3JSONToPrompt`) provide a dedicated structured-JSON MiniMax H3 prompt pipeline without altering existing VLM preset dropdowns or preset text. `UC_MiniMaxH3VLMResponseSchemaPresets` exposes all 19 standard and 19 motion (`[motion]`) MiniMax H3 presets paired with exact per-preset JSON response schemas (covering 3-field standalone, 5-field standalone, runtime 5-or-6-field `ANY2VA` with dual-role `<Picture 1>` and multi-picture turnaround, FL2VA 1-or-2 keyframe, specialized attribute-transfer, and multi-audio general/alt/mixed reference presets) using natural preset defaults (`-1` / `preset_default`), optional nested visual sentence-count bounds (`min_sentences_per_segment` / `max_sentences_per_segment`), optional detected video scene-cut locking (`detected_scene_cuts` / `scene_cut_tolerance`, directly connectable to `UC_H3RefVideoSegments.scene_cuts_list` or full-video `UC_H3RefVideoSegments.scene_cuts`), optional timeline segment-count bounds (`min_segments` / `max_segments`), and top-and-bottom JSON framing for paired query presets. `UC_MiniMaxH3JSONToPrompt` validates declared Picture, Video, and multi-Audio limits, automatically fixes common subject-tag, possessive, and single-subject pronoun mistakes (`auto_correct_aliases`, enabled by default), joins nested visual sentence lists, snaps and corrects shot transitions against detected scene cuts within tolerance, rectifies timestamps, strips echoed channel/shot wrappers, places vocal delivery cues before `<d>` tags, compiles into the exact prompt sections and definition syntax (`:` vs `is`) for the active preset, and outputs the compiled prompt, reusable prompt builder state, and a preset-aware validation report. When multi-subject pronoun or subject-tag ambiguities remain, you can optionally wire `prompt`, `prompt_state`, and `validation_report` into `UC_MiniMaxH3PromptRepair` (**H3 Prompt Repair**) with a loaded Qwen text model to rewrite only the flagged lines (clean prompts pass straight through without loading the model).
+
+**MOSS VLM Schema Presets** (`UC_MOSSVLMSchemaPresets`) and **Image Layout JSON to Format** (`UC_ImageLayoutJSONToFormat`) provide a dedicated structured-JSON MOSS-Image layout pipeline. `UC_MOSSVLMSchemaPresets` pairs all MOSS-Image layout and prose presets with matching JSON response schemas, optional image role assignments, coordinate-order controls, palette/text-field toggles, item-count bounds, a `schema_target` option (`gemini_safe` default for Gemini nodes or `strict_local` for stricter local `UC_TextGenerate` retry checks), and two-stage grounding via `generation_stage` (`single_pass`, `stage1_boxes_only`, or `stage2_describe_boxes` with `stage1_json`). `UC_ImageLayoutJSONToFormat` validates and normalizes incoming VLM layout JSON (inferring canvas width and height from an optional connected `image` when left at `0`, and optionally locking boxes and labels to `stage1_json`) and outputs the formatted prompt, canonical JSON, normalized bounding-box `elements` compatible with `FLUX.3 Layout Prompt` and `UC_CreateBoundingBoxes` consumers, and a validation report.
 
 **Segmented Reference Video + Full-Video VLM Prompt Wiring** (`UC_H3RefVideoSegments` -> `UC_MiniMaxH3TimelineWindowSplitter` -> `UC_MiniMaxH3ClipContinuationSampler`, also shown as Mode 6 in `workflows/00_MMH3_LongPrompt_AllModes_Overview.json`):
 1. Feed the source video into `UC_H3RefVideoSegments` to produce `frames_list`, `audio_list`, `lengths`, `tail_frames`, and `scene_cuts`.
@@ -361,12 +370,13 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_ImagesToVideoTimeline`
 - `UC_VideoTimelineText`
 - `UC_LoraLoaderCLIPOnly`
-- `UC_LoraLoaderModelOnly`
-- `UC_LoraStackLoaderModelOnly`
+- `UC_LoraLoaderModelOnly`: Applies a LoRA to the diffusion model with optional layer/block filters and an optional advanced `bypass` toggle (`False` by default) that applies LoRA weights dynamically during generation without modifying base model weights (useful when keeping base weights untouched or offloaded). Automatically detects specialized MiniMax H3 reference-row and step-interval output-head LoRAs.
+- `UC_LoraStackLoaderModelOnly`: Applies multiple LoRAs to the diffusion model from a compact stack table, supports optional `"bypass": true` per stack entry to apply weights dynamically during generation without modifying base model weights, and automatically handles specialized MiniMax H3 reference-row and step-interval output-head LoRAs.
 - `UC_LoraStack`
 - `UC_LoadLaMaModel`
 - `UC_TextGenerate`
 - `UC_TextGenerateQwen35SystemPrompt`
+- `UC_MiniMaxH3PromptRepair`
 - `UC_EmbeddingDetokenizerAnalysis`
 - `UC_ImageToVideoPrompt`
 - `UC_TagNormalizeCombine`
@@ -379,10 +389,13 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_MiniMaxH3ContextPatcher`
 - `UC_MiniMaxH3SpatialTilePatcher`
 - `UC_MiniMaxH3RefTokenPruner`
+- `UC_MiniMaxH3KeyframeUntil`: Turns off MiniMax H3 `first_frame` / `last_frame` keyframe guidance once noise drops below `until` (`0.0` holds through the end; `1.0` turns keyframes off immediately from step 0 / `sigma=1.0`). Place after `UC_MiniMaxH3RadialAttentionConfig` and `UC_MiniMaxH3DiffusionCache` in the model chain.
 - `UC_MiniMaxH3PDDAcc`
 - `UC_MiniMaxH3LatentUpscaleLoader`
 - `UC_MiniMaxH3LatentUpscale`
 - `UC_UnifiedAttentionPatcher`
+- `UC_ClipAttentionPatcher`: Sets the attention backend (`auto`, `sdpa`, `FlashAttention`, `SageAttention`, or `ComfyKitchen`) for long prompt and visual reads in `UC_TextGenerate`, keeping short decode steps on ComfyUI's normal path.
+- `UC_VlmTokenPruner`: Prunes redundant image and video tokens before supported vision-language reads in `UC_TextGenerate` using statistical diversity, uniqueness, influence, or pixel-detail scoring, and can strip excessive Markdown formatting filler from text prompts (`helpers/vlm_token_prune_helpers.py`).
 - `UC_Krea2NAG`
 - `UC_Krea2EditPatcher`
 - `UC_MOSSImageEditPatcher`
@@ -400,6 +413,7 @@ The left sidebar stays visible and shows the selected foreground's context actio
 - `UC_Newline`
 - `UC_LoadTextFilePath`
 - `UC_LoadTextDirectory`
+- `UC_MultilineTextToList`
 
 ### MiniMax H3 reference token pruning
 

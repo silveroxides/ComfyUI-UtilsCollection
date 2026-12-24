@@ -6,7 +6,7 @@
  * holds a JSON array of {lora_name, strength, enabled} rows. This module
  * converts between that serialized form and a flat row list for the DOM
  * table, and back. Mirrors helpers/loader_helpers.py::parse_lora_stack_config
- * on the backend. No DOM access here — see lora_stack_table.js.
+ * on the backend. No DOM access here; see lora_stack_table.js.
  */
 
 /**

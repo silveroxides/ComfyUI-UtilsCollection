@@ -1,3 +1,4 @@
+import contextlib
 import json
 import pathlib
 import sys
@@ -13,9 +14,10 @@ package.__path__ = [str(CUSTOM_NODE_ROOT)]
 sys.modules.setdefault(PACKAGE_NAME, package)
 
 from utils_collection_h3_schema_test import vlm_motion_presets, vlm_presets  # noqa: E402
+from utils_collection_h3_schema_test.helpers import minimax_h3_autocorrect_helpers as h3_autocorrect  # noqa: E402
 from utils_collection_h3_schema_test.helpers import minimax_h3_response_schema_helpers as h3_helpers  # noqa: E402
 from utils_collection_h3_schema_test.helpers import text_helpers, textgen_helpers  # noqa: E402
-from utils_collection_h3_schema_test.nodes import minimax_h3_vlm_nodes, utils_nodes, vlm_nodes  # noqa: E402
+from utils_collection_h3_schema_test.nodes import minimax_h3_vlm_nodes, textgen_nodes, utils_nodes, vlm_nodes  # noqa: E402
 
 
 def test_minimax_h3_vlm_response_schema_presets_contract():
@@ -197,9 +199,13 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert jb_instr[len(jb_prefix):].startswith(preset_body[:120])
     assert jb_instr.index(preset_body) < jb_instr.index("## Structured JSON Output Contract") < jb_instr.index("Include <Audio 1> if needed.") < jb_instr.index("## Final JSON Field Mapping")
 
-    # Storyboard ANY2VA dynamic contracts: dual_role_pic1, video_n opener, skeleton task_types defaults, State E audio-only, and State C enum lock.
+    # Storyboard ANY2VA dynamic contracts: no dual_role_pic1/keyframe completion (reserved for scene_image_any2va), video_n opener, skeleton task_types defaults, State E audio-only, and State C enum lock.
     sb_dyn_instr, sb_dyn_schema, sb_dyn_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
-    assert sb_dyn_cfg["dual_role_pic1"] is True and sb_dyn_cfg["summary_edit_opener"] == "video_n"
+    assert sb_dyn_cfg["dual_role_pic1"] is False and sb_dyn_cfg["summary_edit_opener"] == "video_n"
+    assert "keyframe completion" not in sb_dyn_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"]
+    assert "Dual-role `<Picture 1>`" not in sb_dyn_instr
+    _, si_dyn_schema, si_dyn_cfg = node.execute("video_timeline_minimax_h3_scene_image_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
+    assert si_dyn_cfg["dual_role_pic1"] is True and "keyframe completion" in si_dyn_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"]
     assert '"task_types":["reference generation"]' in sb_dyn_instr
     assert "without importing" not in sb_dyn_schema["properties"]["retention_analysis"]["items"]["properties"]["descriptor"]["description"]
 
@@ -209,10 +215,10 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert "populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (never emit unrequested dialogue merely because the preset or `system_query` defines `[SPEECH]` formatting rules, and omit `speech_lines` completely when silent)" in sb_edit_instr
     assert "Isolate non-replaced `<Video 1>` subjects as their own `<Subject N>` (`provenance_videos: [1]`) (if any actually speak or sing in `<Video 1>` or by explicit user request, attribute their `speech_lines` strictly to their own `<Subject N> (Sx)`; otherwise omit `speech_lines`)" in sb_edit_instr
     assert "<Subject M>" not in sb_edit_instr and "(Sm)" not in sb_edit_instr
-    assert "4.0-4.5" in sb_edit_instr and "<Subject 2> (S1)" in sb_edit_instr
+    assert "syllables per second" not in sb_edit_instr and "Only emit speech in segments where that speaker actually speaks." in sb_edit_instr and "4.0-4.5" not in sb_edit_instr and "<Subject 2> (S1)" in sb_edit_instr
     sb_speech_schema = sb_dyn_schema["properties"]["timeline"]["items"]["properties"]["speech_lines"]
-    assert "4.0-4.5" in sb_speech_schema["description"]
-    assert "4.0-4.5" in sb_speech_schema["items"]["properties"]["spoken_content"]["description"]
+    assert "syllables per second" not in sb_speech_schema["description"] and "Only emit speech in segments where that speaker actually speaks." in sb_speech_schema["description"] and "4.0-4.5" not in sb_speech_schema["description"]
+    assert "syllables per second" not in sb_speech_schema["items"]["properties"]["spoken_content"]["description"] and "Only emit speech in segments where that speaker actually speaks." in sb_speech_schema["items"]["properties"]["spoken_content"]["description"] and "4.0-4.5" not in sb_speech_schema["items"]["properties"]["spoken_content"]["description"]
     assert "<Subject 2> (S1)" in sb_speech_schema["items"]["properties"]["speaker_alias"]["description"]
     assert "<Subject 2> (S1)" in sb_dyn_schema["properties"]["standalone_media"]["items"]["properties"]["declaration"]["description"]
 
@@ -241,7 +247,7 @@ def test_minimax_h3_json_to_prompt_contract():
         "timeline": [{
             "start_seconds": 0.0,
             "end_seconds": 5.0,
-            "visual": "Wide tracking shot — he carries a lantern past Picture 1 across dark reeds under moonlight."
+            "visual": "Wide tracking shot \u2014 he carries a lantern past Picture 1 across dark reeds under moonlight."
         }],
         "audio_channels": {
             "overall_soundscape": "Night crickets and water ripples.",
@@ -612,6 +618,13 @@ def test_minimax_h3_json_to_prompt_contract():
     assert "(No dialogue)" not in vd_prompt and "(sighs)" not in vd_prompt
     assert "chirp, chirp!" not in vd_prompt and "<d>[English] Meow</d>" not in vd_prompt and "<d>[English] squeak</d>" not in vd_prompt
     assert "[SOUNDS]: Crisp bow rosin friction. <Subject 1> produces a chirp sound. Distinct meow animal vocalization. Distinct squeak animal vocalization." in vd_prompt
+
+    for filler in ("says with casual amusement", "asks in an upset voice", "asks in confusion"):
+        norm_filler = h3_helpers._normalize_h3_speech_entry({"speaker_alias": "<Subject 1> (S1)", "delivery_before": filler, "language": "English", "spoken_content": "Hold on."}, "English")
+        assert norm_filler is not None and norm_filler["delivery"] == ""
+    for cue in ("whispers softly", "off-screen voiceover"):
+        norm_cue = h3_helpers._normalize_h3_speech_entry({"speaker_alias": "<Subject 1> (S1)", "delivery_before": cue, "language": "English", "spoken_content": "Hold on."}, "English")
+        assert norm_cue is not None and norm_cue["delivery"] == cue
 
     # E. ANY2VA Variant B (<Audio 1>: reference with (S1)) + Variant E (weakly_referenced) + missing retention check.
     any_var_be = {
@@ -987,6 +1000,154 @@ def test_minimax_h3_json_to_prompt_contract():
     uc9_bad_rep = json.loads(uc9_bad_rep_str)
     assert uc9_bad_rep["valid"] is False and any("fully_preserved" in e for e in uc9_bad_rep["errors"])
 
+    # Verify _format_subject_line normalizes leading Is/Are and strips redundant subject labels without stripping descriptive clauses.
+    assert h3_helpers._format_subject_line(1, "Is a tall man.", "is_clause") == "<Subject 1> is a tall man."
+    assert h3_helpers._format_subject_line(1, "Are two guards.", "is_clause") == "<Subject 1> are two guards."
+    assert h3_helpers._format_subject_line(1, "Coach is a highly athletic woman.", "is_clause") == "<Subject 1> is a highly athletic woman."
+    assert h3_helpers._format_subject_line(1, "Transformed Spooderman is a voluptuous hero.", "is_clause") == "<Subject 1> is a voluptuous hero."
+    assert h3_helpers._format_subject_line(1, "the living room area is a warm space.", "is_clause") == "<Subject 1> is a warm space."
+    assert h3_helpers._format_subject_line(1, "The Ancient Dragon of the Peak is a massive beast.", "is_clause", name="The Ancient Dragon of the Peak") == "<Subject 1> is a massive beast."
+    assert h3_helpers._format_subject_line(1, "a woman wearing a red coat is standing.", "is_clause") == "<Subject 1> is a woman wearing a red coat is standing."
+    assert h3_helpers._format_subject_line(1, "a person who is smiling.", "is_clause") == "<Subject 1> is a person who is smiling."
+    assert h3_helpers._format_subject_line(1, "a man with a hat is walking.", "is_clause") == "<Subject 1> is a man with a hat is walking."
+
+    # L. Tier 1 deterministic autocorrect, atomic masking/rollback, validator fixes, and policy matrix.
+    assert [inp.id for inp in schema.inputs][-1] == "auto_correct_aliases" and schema.inputs[-1].default is True
+    tier1_cases = [
+        # (input_text, defined_ids, policy, expected_text, expected_flag_reasons)
+        ("<Subject 1>'s been waiting outside.", {1}, "strict_ext", "<Subject 1> has been waiting outside.", set()),
+        ("<Subject 1>'s going to leave.", {1}, "strict_ext", "<Subject 1> is going to leave.", set()),
+        ("<Subject 1>'s smiling softly across the table.", {1}, "strict_ext", "<Subject 1> is smiling softly across the table.", set()),
+        ("<Subject 1>'s smiling warmly across the table.", {1}, "strict_ext", "<Subject 1> is smiling warmly across the table.", set()),
+        ("<Subject 1>'s friendly dog sits nearby.", {1}, "strict_ext", "The friendly dog of <Subject 1> sits nearby.", set()),
+        ("<Subject 1>'s smiling face glows.", {1}, "strict_ext", "The smiling face of <Subject 1> glows.", set()),
+        ("<Subject 1>'s seated near the window.", {1}, "strict_ext", "<Subject 1> is seated near the window.", set()),
+        ("<Subject 1>\u2019S leather coat.", {1}, "strict_ext", "The leather coat of <Subject 1>.", set()),
+        ("<Subject 1> 's hat, <Subject 1> ' coat, and <Subject 1>' scarf, look at <Subject 1>'.", {1}, "strict_ext", "The hat of <Subject 1>, the coat of <Subject 1>, and the scarf of <Subject 1>, look at <Subject 1>.", set()),
+        ("<Subject 1>'s and <Subject 2>'s coats.", {1, 2}, "strict_ext", "The coats of <Subject 1> and <Subject 2>.", set()),
+        ("<Subject 1>, <Subject 2>, and <Subject 3>'s shared table.", {1, 2, 3}, "strict_ext", "The shared table of <Subject 1>, <Subject 2>, and <Subject 3>.", set()),
+        ("At dusk <Subject 1>'s, <Subject 2>'s, and <Subject 3>'s bags rest.", {1, 2, 3}, "strict_ext", "At dusk the bags of <Subject 1>, <Subject 2>, and <Subject 3> rest.", set()),
+        ("<Subject 1>'s friend's hat falls.", {1}, "strict_ext", "The friend's hat of <Subject 1> falls.", set()),
+        ("Subject 1 and Subject 1> greet the subject.", {1}, "strict_ext", "<Subject 1> and <Subject 1> greet <Subject 1>.", set()),
+        ("The subjects walk forward.", {1, 2}, "strict_ext", "<Subject 1> and <Subject 2> walk forward.", set()),
+        ("He greets him while she faces her and touches her shoulder.", {1}, "strict_ext", "<Subject 1> greets <Subject 1> while <Subject 1> faces <Subject 1> and touches the shoulder of <Subject 1>.", set()),
+        ("His jacket moves; that cup is his.", {1}, "strict_ext", "The jacket of <Subject 1> moves; that cup is his.", {"predicative_his_ambiguous"}),
+        ("Their coats stay dry as they wave to them.", {1}, "strict_ext", "Their coats stay dry as they wave to them.", {"plural_pronoun_ambiguous"}),
+        ("<Subject 1> and <Subject 2> raise their hands; both hands steady both <Subject 1> and <Subject 2>.", {1, 2}, "strict_ext", "<Subject 1> and <Subject 2> raise their hands; both hands steady both <Subject 1> and <Subject 2>.", {"multi_subject_pronoun_ambiguous"}),
+        ("Both walk toward <Subject 1>.", {1, 2}, "strict_ext", "<Subject 1> and <Subject 2> walk toward <Subject 1>.", set()),
+        ("The camera frames both as <Subject 1> turns.", {1, 2}, "strict_ext", "The camera frames <Subject 1> and <Subject 2> as <Subject 1> turns.", set()),
+        ("<Subject 1> says <d>[Warm] He left his coat with <Subject 1>'s friend.</d> outside.", {1}, "strict_ext", "<Subject 1> says <d>[Warm] He left his coat with <Subject 1>'s friend.</d> outside.", set()),
+    ]
+    for src_txt, sids, pol, exp_txt, exp_reasons in tier1_cases:
+        res1 = h3_autocorrect.autocorrect_h3_text(src_txt, defined_subject_ids=sids, alias_policy=pol)
+        assert res1["text"] == exp_txt
+        assert {fl["reason"] for fl in res1["flags"]} == exp_reasons
+        res2 = h3_autocorrect.autocorrect_h3_text(res1["text"], defined_subject_ids=sids, alias_policy=pol)
+        assert res2["text"] == res1["text"] and res2["changed"] is False
+
+    assert h3_autocorrect.find_h3_pronoun_matches("both hands steady both <Subject 1> and <Subject 2> while their eyes blink", "strict_ext") == ["their"]
+    assert h3_autocorrect._split_structured_speech_body("<Subject 1> whispers softly <d>[Soft] Hi.</d> while <Subject 2> nods.", {"speaker": "", "subject": "she", "delivery": "whispers softly", "post_note": ""}) == ("<Subject 1>", "whispers softly", "while <Subject 2> nods.")
+
+    # Atomic masking & multiset round-trip verification (PUA/ASCII collisions, unclosed <d>, '< 5', promoted tags, rollback).
+    pua_masked, pua_meta = h3_autocorrect.mask_h3_tags("\uE000 <Subject 1> <d>[Neutral] hi</d> \uE001")
+    assert "\uE000" not in pua_meta["open_ch"] and "\uE001" not in pua_meta["close_ch"]
+    assert h3_autocorrect.verify_and_unmask(pua_masked, pua_meta) == ("\uE000 <Subject 1> <d>[Neutral] hi</d> \uE001", True, None)
+
+    asc_src = "__H3T0__ <Subject 1> <d>[Calm] wait < 5s</d> < 5"
+    asc_masked, asc_meta = h3_autocorrect.mask_h3_tags(asc_src, use_ascii_markers=True)
+    assert asc_meta["prefix"].startswith("UC") and "< 5" in asc_masked and "__UC1_H3T0__" in asc_masked
+    assert h3_autocorrect.verify_and_unmask(asc_masked, asc_meta) == (asc_src, True, None)
+    # Unclosed <d> must not swallow subsequent lines.
+    unclosed_masked, unclosed_meta = h3_autocorrect.mask_h3_tags("Line 1 <d>unclosed\nLine 2 <Subject 1>", use_ascii_markers=True)
+    assert "__H3T0__" in unclosed_masked and "__H3D0__" not in unclosed_masked and h3_autocorrect.verify_and_unmask(unclosed_masked, unclosed_meta)[1] is True
+    # Promoted subject token allowed when declared, rolled back on corrupt/dropped/undeclared tokens.
+    ins_tok = h3_autocorrect._alloc_inserted_subject_token(asc_meta, 1)
+    assert h3_autocorrect.verify_and_unmask(f"{asc_masked} {ins_tok}", asc_meta, defined_subject_ids={1}, allow_new_subject_tags=True)[1] is True
+    assert h3_autocorrect.verify_and_unmask(f"{asc_masked} __UC1_H3T99__", asc_meta) == (asc_src, False, "unknown_sentinel_token:__UC1_H3T99__")
+    assert h3_autocorrect.verify_and_unmask(asc_masked.replace("__UC1_H3D0__", ""), asc_meta) == (asc_src, False, "protected_dialogue_multiset_mismatch")
+    assert h3_autocorrect.verify_and_unmask(f"{asc_masked} <Subject 9>", asc_meta, defined_subject_ids={1}, require_existing_subjects_preserved=True) == (asc_src, False, "undeclared_subject_in_output:<Subject 9>")
+
+    # Validator fixes: suffix/curly/spaced apostrophe, missing subject_definitions bypass fix, summary & [SPEECH] bare checks.
+    no_def_prompt = ("summary:\n[reference generation] Subject 1 walks while he smiles.\n\n"
+                     "detailed_description:\nTimeline:\n[00.00s-02.50s]:\n"
+                     "[VISUAL]: <Subject 1>\u2019S bag and <Subject 1> 's hat sit near <Subject 1>-arm while both hands wave.\n"
+                     "[SPEECH]: Subject 1 (S1) he whispers <d>[Soft] <Subject 1>'s fine</d>\n\n"
+                     "overall_soundscape:\nRoom tone.\n\nnon_diegetic_music:\nN/A")
+    val_no_def = h3_helpers.validate_compiled_h3_prompt(no_def_prompt, {"envelope": "reference_6", "alias_policy": "strict_ext"})
+    assert val_no_def["valid"] is False
+    assert any("Forbidden possessive" in e for e in val_no_def["errors"])
+    assert any("'summary:' uses banned pronoun" in e for e in val_no_def["errors"])
+    assert any("'summary:' uses bare subject" in e for e in val_no_def["errors"])
+    assert any("[SPEECH] uses bare subject" in e for e in val_no_def["errors"])
+    assert any("[SPEECH] uses banned pronoun" in e for e in val_no_def["errors"])
+    assert not any("both" in e for e in val_no_def["errors"])
+
+    # Policy matrix on UC_MiniMaxH3JSONToPrompt (auto_correct_aliases x raise_error / sanitize_and_warn / ignore).
+    _, _, ref_cfg = coord.execute("video_timeline_minimax_h3_ref2va_general", False, "", "", 1, 0, 0, "preset_default").args
+    policy_doc = {
+        "subjects": [
+            {
+                "id": 1,
+                "description": "a woman in red",
+                "provenance_pictures": [1]
+            },
+            {
+                "id": 2,
+                "description": "a man in blue",
+                "provenance_pictures": [1]
+            },
+        ],
+        "retention_analysis": [{
+            "target_type": "Picture",
+            "target_id": 1,
+            "marker": "attribute_transfer",
+            "descriptor": "Reference look from <Picture 1>."
+        }],
+        "summary": {
+            "task_types": ["reference generation"],
+            "caption": "<Subject 1>'s coat shines \u2014 they walk past <Picture 1>."
+        },
+        "timeline": [{
+            "start_seconds": 0.0,
+            "end_seconds": 2.5,
+            "visual": "<Subject 1> and <Subject 2> face <Picture 1> as <Subject 2>'s scarf drifts.",
+            "speech_lines": [],
+            "sounds": "Soft footsteps.",
+            "music": "N/A",
+        }],
+        "audio_channels": {
+            "overall_soundscape": "Quiet hall.",
+            "non_diegetic_music": "N/A"
+        },
+    }
+    policy_matrix = [
+        ("raise_error", True, False, True, True, True),
+        ("sanitize_and_warn", True, True, True, True, True),
+        ("raise_error", False, False, False, True, True),
+        ("ignore", True, False, False, False, False),
+    ]
+    both_doc = json.loads(json.dumps(policy_doc))
+    both_doc["summary"]["caption"] = "<Subject 1> and <Subject 2> raise both hands past <Picture 1>."
+    both_doc["timeline"][0]["visual"] = "The camera frames both as <Subject 1> turns toward <Picture 1>."
+    both_fixed_p, _, both_fixed_rep = compiler.execute(json.dumps(both_doc), ref_cfg, "raise_error", 2, 2.5, True).args
+    assert "The camera frames <Subject 1> and <Subject 2> as <Subject 1> turns" in both_fixed_p and "both hands" in both_fixed_p
+    assert json.loads(both_fixed_rep)["valid"] is True
+    _, _, both_raw_rep = compiler.execute(json.dumps(both_doc), ref_cfg, "raise_error", 2, 2.5, False).args
+    assert any("both" in e for e in json.loads(both_raw_rep)["errors"]) and not any("summary" in e for e in json.loads(both_raw_rep)["errors"])
+    for pol_name, auto_flag, exp_valid, exp_fixed, exp_flagged, exp_norm_dash in policy_matrix:
+        p_out, _, rep_out_str = compiler.execute(json.dumps(policy_doc), ref_cfg, pol_name, 2, 2.5, auto_flag).args
+        rep_out = json.loads(rep_out_str)
+        assert rep_out["valid"] is exp_valid
+        assert ("The coat of <Subject 1>" in p_out) is exp_fixed
+        assert bool(rep_out["autocorrections"]) is exp_fixed
+        if exp_fixed:
+            auto_blob = json.dumps(rep_out["autocorrections"])
+            assert "<Subject 1>" in auto_blob and not any(0xE000 <= ord(ch) <= 0xF8FF for ch in auto_blob)
+        assert bool(rep_out["flagged_lines"]) is exp_flagged
+        assert ("\u2014" not in p_out) is exp_norm_dash
+        if pol_name == "sanitize_and_warn":
+            assert any("banned pronoun" in w for w in rep_out["warnings"])
+
 
 def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     splitter = minimax_h3_vlm_nodes.UC_MiniMaxH3TimelineWindowSplitter
@@ -1303,3 +1464,140 @@ def test_minimax_h3_timeline_window_splitter_and_encoder_context_config():
     assert "Marco leans over the butcher block" not in strict_prompts[1]
     sliver_prompts, _, _, _, _, _ = splitter.execute(["Timeline:\n[00.00s-05.75s]:\n[VISUAL]: Part A.\n\n[05.75s-09.50s]:\n[VISUAL]: Part B."], segment_lengths=[[141, 107]], min_segment_overlap_seconds=0.0).args
     assert "Part B." in sliver_prompts[0]
+
+
+def test_minimax_h3_prompt_repair_contract(monkeypatch):
+    node = textgen_nodes.UC_MiniMaxH3PromptRepair
+    schema = node.define_schema()
+    assert schema.node_id == "UC_MiniMaxH3PromptRepair"
+    assert schema.display_name == "H3 Prompt Repair"
+    assert schema.category == "advanced/textgen"
+    assert [inp.id for inp in schema.inputs] == ["clip", "prompt", "prompt_state", "validation_report"]
+    assert [out.display_name for out in schema.outputs] == ["prompt", "prompt_state", "validation_report"]
+    assert all(getattr(inp, "tooltip", None) for inp in schema.inputs)
+    assert all(getattr(out, "tooltip", None) for out in schema.outputs)
+
+    load_calls: list[dict[str, object]] = []
+    tokenize_calls: list[str] = []
+    captured_prompts: list[str] = []
+
+    class _FakeClip:
+
+        def __init__(self, reply_text: str):
+            self._reply_text = reply_text
+
+        def tokenize(self, text, **kwargs):
+            tokenize_calls.append(text)
+            captured_prompts.append(text)
+            return {"tokens": text}
+
+        def generate(self, tokens, **kwargs):
+            return [1, 2, 3]
+
+        def decode(self, ids, **kwargs):
+            return self._reply_text
+
+    monkeypatch.setattr(textgen_nodes, "_load_qwen_textgen_model", lambda clip, **kwargs: (load_calls.append(kwargs) or (None, "cpu")))
+    monkeypatch.setattr(textgen_nodes, "_qwen_execution_context", lambda clip, device: contextlib.nullcontext())
+
+    # 1. No-op fast path: empty flagged_lines or empty/malformed prompt_state returns original prompt with zero model loads.
+    clean_rep = json.dumps({"valid": True, "flagged_lines": []})
+    noop_clip = _FakeClip("unused")
+    out_p, out_s, out_r = node.execute(noop_clip, "clean prompt", '{"summary": "ok"}', clean_rep).args
+    assert (out_p, out_s, out_r) == ("clean prompt", '{"summary": "ok"}', clean_rep)
+    flagged_stub_rep = json.dumps({"valid": False, "flagged_lines": [{"section": "visual", "segment_index": 0, "text": "They run."}]})
+    for bad_state in ("", "{not json"):
+        bp, bs, br = node.execute(noop_clip, "orig prompt", bad_state, flagged_stub_rep).args
+        assert bp == "orig prompt" and bs == bad_state and any("prompt_state is empty" in w for w in json.loads(br)["warnings"])
+    assert not load_calls and not tokenize_calls
+
+    # 2. Mocked Qwen3.5 repair on flagged summary (with [task_types]), [VISUAL], multi-line [SPEECH] (speech_index=1), and rollback on bad tag.
+    coord = minimax_h3_vlm_nodes.UC_MiniMaxH3VLMResponseSchemaPresets
+    compiler = utils_nodes.UC_MiniMaxH3JSONToPrompt
+    _, _, ref_cfg = coord.execute("video_timeline_minimax_h3_ref2va_general", False, "", "", 1, 0, 0, "preset_default").args
+    repair_doc = {
+        "subjects": [
+            {
+                "id": 1,
+                "description": "a woman in red",
+                "provenance_pictures": [1]
+            },
+            {
+                "id": 2,
+                "description": "a man in blue",
+                "provenance_pictures": [1]
+            },
+        ],
+        "retention_analysis": [{
+            "target_type": "Picture",
+            "target_id": 1,
+            "marker": "attribute_transfer",
+            "descriptor": "Reference look from <Picture 1>."
+        }],
+        "summary": {
+            "task_types": ["reference generation"],
+            "caption": "They walk across <Subject 1>'s room."
+        },
+        "timeline": [
+            {
+                "start_seconds": 0.0,
+                "end_seconds": 2.5,
+                "visual": "<Subject 1> and <Subject 2> face <Picture 1> while they smile.",
+                "speech_lines": [
+                    {
+                        "speaker_alias": "<Subject 1> (S1)",
+                        "delivery_before": "calmly",
+                        "language": "Warm",
+                        "spoken_content": "Hello."
+                    },
+                    {
+                        "speaker_alias": "<Subject 2> (S2)",
+                        "delivery_before": "",
+                        "language": "Calm",
+                        "spoken_content": "Wait for them.",
+                        "post_dialogue_note": "while she nods."
+                    },
+                ],
+                "sounds": "Footsteps.",
+                "music": "N/A",
+            },
+            {
+                "start_seconds": 2.5,
+                "end_seconds": 5.0,
+                "visual": "They look at <Picture 1>.",
+                "speech_lines": [],
+                "sounds": "Room tone.",
+                "music": "N/A",
+            },
+        ],
+        "audio_channels": {
+            "overall_soundscape": "Quiet hall.",
+            "non_diegetic_music": "N/A"
+        },
+    }
+    in_prompt, in_state_str, in_rep_str = compiler.execute(json.dumps(repair_doc), ref_cfg, "sanitize_and_warn", 2, 2.5, True).args
+    in_rep = json.loads(in_rep_str)
+    assert len(in_rep["flagged_lines"]) == 4
+
+    mock_reply = ("<think>resolve aliases</think>\n"
+                  "LINE 0: [reference generation] <Subject 1> and <Subject 2> walk across the room of __H3T0__.\n"
+                  "LINE 1: __H3T0__ and __H3T1__ face __H3T2__ while <Subject 1> and <Subject 2> smile.\n"
+                  "LINE 2: __H3T0__ __H3T1__ __H3D0__ while <Subject 2> nods.\n"
+                  "LINE 3: <Subject 99> looks.")
+    rep_prompt, rep_state_str, rep_report_str = node.execute(_FakeClip(mock_reply), in_prompt, in_state_str, in_rep_str).args
+    assert len(load_calls) == 1 and len(captured_prompts) == 1
+    assert "__H3T2__" in captured_prompts[0] and "__H3D0__" in captured_prompts[0]
+    assert "<d>[Calm] Wait for them.</d>" not in captured_prompts[0].split("Lines to repair:", 1)[1]
+
+    rep_state = json.loads(rep_state_str)
+    rep_report = json.loads(rep_report_str)
+    assert rep_prompt == text_helpers.compile_h3_prompt(rep_state_str)
+    assert rep_state["summary"]["text"] == "<Subject 1> and <Subject 2> walk across the room of <Subject 1>."
+    assert rep_prompt.count("[reference generation]") == 1
+    assert "<Subject 1> and <Subject 2> face <Picture 1> while <Subject 1> and <Subject 2> smile." in rep_prompt
+    assert rep_state["segments"][0]["speech"][0]["subject"] == "<Subject 1>"
+    assert "while <Subject 2> nods." in rep_prompt and "<d>[Calm] Wait for them.</d>" in rep_prompt
+    assert "They look at <Picture 1>." in rep_prompt and "<Subject 99>" not in rep_prompt
+    assert [a["rule"] for a in rep_report["autocorrections"]].count("tier2_qwen_repair") == 3
+    assert len(rep_report["flagged_lines"]) == 1 and rep_report["flagged_lines"][0]["segment_index"] == 1
+    assert any("Tier 2 repair rejected for LINE 3" in w for w in rep_report["warnings"])

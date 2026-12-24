@@ -1,9 +1,13 @@
+import contextvars
 import hashlib
 import json
 import logging
 import math
 import numbers
 import re
+import sys
+import threading
+import time
 from contextlib import ExitStack, contextmanager
 from typing import Any
 
@@ -14,6 +18,7 @@ try:
 except ImportError:
     jsonschema = None
 
+import comfy.model_state
 import comfy.ops
 from comfy import model_management
 from comfy.text_encoders.minimax import process_video_block
@@ -25,6 +30,8 @@ except ImportError:
     stream_generated_tokens = None
 
 from .encoder_helpers import fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
+from .json_helpers import parse_llm_json, strip_llm_json_wrappers
+from .vlm_token_prune_helpers import DEFAULT_VLM_PRUNE_SCORER, build_embedding_keep_mask, build_token_keep_mask, read_vlm_token_prune_config, score_image_patch_importance, score_video_pair_importance, splice_pruned_visual_tokens
 
 QWEN_IMAGE_PAD_ID = 151655
 QWEN_VIDEO_PAD_ID = 151656
@@ -118,20 +125,47 @@ def _visual_grid_shape(block):
     return shape
 
 
-def _load_qwen_generation_model(clip):
+def _load_qwen_generation_model(clip, tokens=None, mtp=None, model_state=None):
     model = _qwen_clip_model(clip)
     if model is None:
         raise ValueError("Qwen multimodal generation requires a supported Core Qwen model wrapper.")
     if hasattr(model, "reset_clip_options"):
         model.reset_clip_options()
+    if mtp is not None and hasattr(model, "set_clip_options"):
+        model.set_clip_options({"mtp": mtp})
     if hasattr(clip, "load_model"):
-        clip.load_model()
+        if tokens is not None:
+            clip.load_model(tokens)
+        else:
+            clip.load_model()
     device = getattr(getattr(clip, "patcher", None), "load_device", None) or getattr(model, "execution_device", None)
     if device is None:
         device = model.transformer.get_input_embeddings().weight.device
     if hasattr(model, "set_clip_options"):
-        model.set_clip_options({"layer": None, "execution_device": device})
+        options = {"layer": None, "execution_device": device}
+        if model_state is not None:
+            options["model_state"] = model_state
+        model.set_clip_options(options)
     return model, device
+
+
+def _resolve_model_state(clip, model_state=None):
+    """Return a patcher-owned ModelState, allocating an ephemeral one when omitted."""
+    if model_state is None:
+        state = comfy.model_state.ModelState()
+        model_management.register_ephemeral_model(state)
+    else:
+        state = model_state
+    state.owner = clip.patcher
+    return state
+
+
+def _model_state_fingerprint(model_state):
+    if model_state is None:
+        return None
+    meta = getattr(model_state, "metadata", None)
+    values = getattr(model_state, "_values", None)
+    return {"version": getattr(values, "version", None), "length": meta.get("length") if isinstance(meta, dict) else None, "position": meta.get("position") if isinstance(meta, dict) else None}
 
 
 def _qwen_execution_context(clip, device):
@@ -208,24 +242,106 @@ def _attach_preprocessed_visuals(rows, image_blocks, video_blocks):
     return tagged
 
 
-def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False):
-    model, device = _load_qwen_generation_model(clip)
+def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_config, generation_args, thinking=False, model_state=None, vlm_prune_config=None):
+    model = _qwen_clip_model(clip)
+    if model is None:
+        raise ValueError("Qwen multimodal generation requires a supported Core Qwen model wrapper.")
     has_deepstack = hasattr(model.transformer, "build_image_inputs")
     if not has_deepstack and (not hasattr(model.transformer, "visual") or not callable(getattr(model.transformer, "preprocess_embed", None))):
         raise ValueError("Video input requires a Core Qwen3-VL or Qwen3.5 model wrapper.")
 
+    tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking)
+    state = None if has_deepstack else _resolve_model_state(clip, model_state)
+    model, device = _load_qwen_generation_model(clip, tokens=tokens, mtp=generation_args.get("mtp"), model_state=state)
+
+    prune_cfg = read_vlm_token_prune_config(clip) if vlm_prune_config is None else vlm_prune_config
+    prune_active = prune_cfg.get("mode", "off") != "off" and fusion_config is None
+    scoring_method = prune_cfg.get("scoring_method", DEFAULT_VLM_PRUNE_SCORER)
+
     with _qwen_execution_context(clip, device):
-        image_blocks = [_preprocess_qwen3vl_image(model, device, image) for image in images]
+        block_keep_masks: dict[int, torch.Tensor | None] = {}
+        t_visual = time.perf_counter()
+        image_blocks = []
+        for image in images:
+            block = _preprocess_qwen3vl_image(model, device, image)
+            if prune_active and prune_cfg.get("apply_to_images", True):
+                if scoring_method == "pixel_detail":
+                    grid_h, grid_w = _visual_grid_shape(block)
+                    scores = score_image_patch_importance(image, grid_h, grid_w)
+                    block_keep_masks[id(block)] = build_token_keep_mask(
+                        scores,
+                        mode=prune_cfg["mode"],
+                        keep_ratio=prune_cfg["keep_ratio"],
+                        min_keep_tokens=prune_cfg["min_keep_tokens"],
+                        detail_threshold=prune_cfg["detail_threshold"],
+                    )
+                else:
+                    block_keep_masks[id(block)] = build_embedding_keep_mask(
+                        block["embedding"],
+                        mode=prune_cfg["mode"],
+                        scorer=scoring_method,
+                        keep_ratio=prune_cfg["keep_ratio"],
+                        min_keep_tokens=prune_cfg["min_keep_tokens"],
+                        detail_threshold=prune_cfg["detail_threshold"],
+                        hybrid_novelty_weight=prune_cfg["hybrid_novelty_weight"],
+                        leverage_rank=prune_cfg["leverage_rank"],
+                        leverage_subsample_cap=prune_cfg["leverage_subsample_cap"],
+                    )
+            image_blocks.append(block)
         if fusion_config is not None:
             if fusion_config.get("save_blended_embeds", False):
                 logging.warning("UC_TextGenerate ignores save_blended_embeds in mixed image/video generation.")
             image_blocks = [_fuse_preprocessed_qwen3vl_images(image_blocks, fusion_config, device)]
-        video_batches = list(video_frames) if isinstance(video_frames, (list, tuple)) else [video_frames]
-        video_blocks = [_preprocess_qwen3vl_video_pair(model, device, batch[index:index + 2]) for batch in video_batches for index in range(0, batch.shape[0], 2)]
+        video_batches = [] if video_frames is None else (list(video_frames) if isinstance(video_frames, (list, tuple)) else [video_frames])
+        video_blocks = []
+        for batch in video_batches:
+            prev_frame = None
+            for index in range(0, batch.shape[0], 2):
+                pair = batch[index:index + 2]
+                block = _preprocess_qwen3vl_video_pair(model, device, pair)
+                if prune_active and prune_cfg.get("apply_to_video", True):
+                    if scoring_method == "pixel_detail":
+                        grid_h, grid_w = _visual_grid_shape(block)
+                        scores, motion = score_video_pair_importance(pair, grid_h, grid_w, prev_frame_hwc=prev_frame)
+                        block_keep_masks[id(block)] = build_token_keep_mask(
+                            scores,
+                            mode=prune_cfg["mode"],
+                            keep_ratio=prune_cfg["keep_ratio"],
+                            min_keep_tokens=prune_cfg["min_keep_tokens"],
+                            detail_threshold=prune_cfg["detail_threshold"],
+                            motion_scores=motion,
+                            motion_threshold=prune_cfg["motion_threshold"],
+                        )
+                    else:
+                        motion = None
+                        if scoring_method == "hybrid_diversity":
+                            grid_h, grid_w = _visual_grid_shape(block)
+                            _, motion = score_video_pair_importance(pair, grid_h, grid_w, prev_frame_hwc=prev_frame)
+                        block_keep_masks[id(block)] = build_embedding_keep_mask(
+                            block["embedding"],
+                            mode=prune_cfg["mode"],
+                            scorer=scoring_method,
+                            keep_ratio=prune_cfg["keep_ratio"],
+                            min_keep_tokens=prune_cfg["min_keep_tokens"],
+                            detail_threshold=prune_cfg["detail_threshold"],
+                            motion_scores=motion,
+                            motion_threshold=prune_cfg["motion_threshold"],
+                            hybrid_novelty_weight=prune_cfg["hybrid_novelty_weight"],
+                            leverage_rank=prune_cfg["leverage_rank"],
+                            leverage_subsample_cap=prune_cfg["leverage_subsample_cap"],
+                        )
+                prev_frame = pair[-1]
+                video_blocks.append(block)
+        visual_ms = (time.perf_counter() - t_visual) * 1000.0
 
-        tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking)
         rows = _token_rows(tokens)
         tagged = _attach_preprocessed_visuals(rows, image_blocks, video_blocks)
+        meta = state.metadata if state is not None and isinstance(state.metadata, dict) else {}
+        resume = "pending" in meta
+        if resume:
+            if len(rows) != 1:
+                raise ValueError("Continuing a saved generation supports one sequence")
+            rows[0] = list(meta["pending"]) + rows[0]
         other_values = [value for row in rows for value in row if not isinstance(value, numbers.Integral)]
         embeds, _, _, embeds_info = model.process_tokens(rows, device)
         if len(embeds_info) != len(other_values):
@@ -233,101 +349,74 @@ def generate_qwen3vl_video(clip, full_prompt, images, video_frames, fusion_confi
 
         tagged_ids = {id(marker) for marker in tagged}
         mapped = 0
+        keep_masks: list[torch.Tensor | None] = []
         for source, info in zip(other_values, embeds_info, strict=True):
             if id(source) not in tagged_ids:
+                keep_masks.append(None)
                 continue
             block = source["_textgen_visual"]
             info["type"] = "image"
             info["extra"] = block["extra"]
             info["textgen_source_kind"] = block["kind"]
+            keep_masks.append(block_keep_masks.get(id(block)))
             mapped += 1
         if mapped != len(tagged):
             raise ValueError("Qwen3-VL could not map every prepared visual embedding into the prompt.")
 
         logging.info("UC_TextGenerate Qwen3-VL media blocks: %s", [(info.get("textgen_source_kind"), int(info["index"]), int(info["size"])) for info in embeds_info if info.get("textgen_source_kind") is not None])
 
+        splice_ms = 0.0
         if has_deepstack:
             position_ids, visual_mask, deepstack = model.transformer.build_image_inputs(embeds, embeds_info)
+            if prune_active and any(m is not None for m in keep_masks):
+                t_splice = time.perf_counter()
+                embeds, embeds_info, position_ids, visual_mask, deepstack, stats = splice_pruned_visual_tokens(embeds, embeds_info, keep_masks, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=deepstack)
+                splice_ms = (time.perf_counter() - t_splice) * 1000.0
+                if prune_cfg.get("log_stats", True):
+                    logging.info("[UC_VlmTokenPruner] Kept %d/%d visual tokens (dropped %d, %.1f%%) across %d media block(s).", stats.tokens_after, stats.tokens_before, stats.tokens_dropped, stats.drop_percent, stats.media_blocks)
             transformer_args = {k: v for k, v in generation_args.items() if k != "mtp"}
-            return model.transformer.generate(embeds, **transformer_args, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=deepstack)
+            t_gen = time.perf_counter()
+            output = model.transformer.generate(embeds, **transformer_args, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=deepstack)
+            generate_ms = (time.perf_counter() - t_gen) * 1000.0
+            if prune_cfg.get("log_stats", True) or video_frames is not None:
+                logging.info("[UC_TextGenerate] Phase timings: visual=%.1fms splice=%.1fms generate=%.1fms (seq=%d, media=%d).", visual_ms, splice_ms, generate_ms, int(embeds.shape[1]), len(tagged))
+            return output
         position_ids = qwen2vl_mrope_position_ids(embeds_info, embeds.shape[1], embeds.device)
         if position_ids is None:
             raise ValueError("Qwen3.5 video generation could not rebuild multimodal MRoPE positions.")
-        return model.transformer.generate(embeds, **generation_args, position_ids=position_ids)
+        if prune_active and any(m is not None for m in keep_masks):
+            t_splice = time.perf_counter()
+            embeds, embeds_info, position_ids, _, _, stats = splice_pruned_visual_tokens(embeds, embeds_info, keep_masks, position_ids=position_ids)
+            splice_ms = (time.perf_counter() - t_splice) * 1000.0
+            if prune_cfg.get("log_stats", True):
+                logging.info("[UC_VlmTokenPruner] Kept %d/%d visual tokens (dropped %d, %.1f%%) across %d media block(s).", stats.tokens_after, stats.tokens_before, stats.tokens_dropped, stats.drop_percent, stats.media_blocks)
+        if resume:
+            position_ids = position_ids + meta["position"]
+        t_gen = time.perf_counter()
+        output = model.transformer.generate(embeds, **generation_args, position_ids=position_ids, model_state=state)
+        generate_ms = (time.perf_counter() - t_gen) * 1000.0
+        if prune_cfg.get("log_stats", True) or video_frames is not None:
+            logging.info("[UC_TextGenerate] Phase timings: visual=%.1fms splice=%.1fms generate=%.1fms (seq=%d, media=%d).", visual_ms, splice_ms, generate_ms, int(embeds.shape[1]), len(tagged))
+        return output
 
 
 def _strip_thinking_and_fences(text: str) -> str:
-    cleaned = str(text or "")
-    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", cleaned, flags=re.IGNORECASE).strip()
-    if "</think>" in cleaned.lower():
-        cleaned = re.split(r"</think>", cleaned, maxsplit=1, flags=re.IGNORECASE)[1].strip()
-    if "<think>" in cleaned.lower() and "</think>" not in cleaned.lower():
-        cleaned = re.split(r"<think>", cleaned, flags=re.IGNORECASE)[0].strip()
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, flags=re.IGNORECASE)
-    if fence:
-        cleaned = fence.group(1).strip()
-    return cleaned
+    candidate, _unstripped, _diagnostics = strip_llm_json_wrappers(text)
+    return candidate
+
+
+def _try_extract_balanced_json(text: str, expect_array: bool = False) -> tuple[Any, bool]:
+    extracted, ok, _error_detail, diagnostics = parse_llm_json(text, expect_array=expect_array, allow_alt_root=True, repair=True, allow_truncated=True)
+    if ok:
+        for note in diagnostics:
+            if note.startswith(("Repaired JSON syntax", "Closed truncated JSON", "Stripped dangling trailing backslash")):
+                logging.warning("[UC_TextGenerate] %s", note)
+    return extracted, ok
 
 
 def _extract_balanced_json(text: str, expect_array: bool = False) -> Any:
-    cleaned = _strip_thinking_and_fences(text)
-    if not cleaned:
-        return [] if expect_array else {}
-    try:
-        return json.loads(cleaned)
-    except Exception:
-        pass
-
-    open_ch = "[" if expect_array else "{"
-    start = cleaned.find(open_ch)
-    if start < 0:
-        alt_start = cleaned.find("{" if expect_array else "[")
-        if alt_start >= 0:
-            start = alt_start
-            open_ch = cleaned[start]
-        else:
-            return [] if expect_array else {}
-
-    stack: list[str] = []
-    in_str = False
-    escape = False
-    end = -1
-    for idx in range(start, len(cleaned)):
-        ch = cleaned[idx]
-        if in_str:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_str = False
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch in "{[":
-            stack.append("}" if ch == "{" else "]")
-        elif ch in "}]":
-            if stack and stack[-1] == ch:
-                stack.pop()
-                if not stack:
-                    end = idx + 1
-                    break
-
-    candidate = cleaned[start:end] if end > start else cleaned[start:]
-    if end < 0 and stack:
-        if in_str:
-            candidate += '"'
-        candidate = re.sub(r",\s*$", "", candidate)
-        candidate += "".join(reversed(stack))
-
-    try:
-        return json.loads(candidate)
-    except Exception:
-        repaired = re.sub(r",\s*([}\]])", r"\1", candidate)
-        try:
-            return json.loads(repaired)
-        except Exception:
-            return [] if expect_array else {}
+    extracted, _ = _try_extract_balanced_json(text, expect_array=expect_array)
+    return extracted
 
 
 def _default_for_schema(schema: dict[str, Any]) -> Any:
@@ -471,20 +560,66 @@ def _conform_value_to_schema(value: Any, schema: dict[str, Any]) -> Any:
 
 
 def conform_and_validate_response_schema(text: str, response_schema: dict[str, Any] | None) -> tuple[str, bool]:
+    """Extract balanced JSON and validate the raw parsed instance against ``response_schema`` without pre-filling defaults."""
     if not isinstance(response_schema, dict) or not response_schema:
         return text, True
     expect_array = response_schema.get("type") == "array"
-    extracted = _extract_balanced_json(text, expect_array=expect_array)
-    had_content = bool(extracted)
-    conformed = _conform_value_to_schema(extracted, response_schema)
-    valid = had_content
+    extracted, parsed_ok = _try_extract_balanced_json(text, expect_array=expect_array)
+    if not parsed_ok:
+        return text, False
+    valid = True
     if jsonschema is not None:
         try:
-            jsonschema.validate(instance=conformed, schema=response_schema)
+            jsonschema.validate(instance=extracted, schema=response_schema)
         except Exception:
             valid = False
-    serialized = json.dumps(conformed, ensure_ascii=False, separators=(",", ":"))
+    serialized = json.dumps(extracted, ensure_ascii=False, separators=(",", ":"))
     return serialized, valid
+
+
+def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] | None, *, max_errors: int = 8) -> list[str]:
+    """Return formatted JSON schema validation errors directly from raw extracted JSON for repair prompts."""
+    if not isinstance(response_schema, dict) or not response_schema:
+        return []
+    expect_array = response_schema.get("type") == "array"
+    extracted, parsed_ok, error_detail, _diagnostics = parse_llm_json(text, expect_array=expect_array, allow_alt_root=True, repair=True, allow_truncated=True)
+    if not parsed_ok:
+        if error_detail not in ("", "empty", "no_json"):
+            return [f"Output contained invalid JSON: {error_detail}."]
+        return [f"Output contained no valid JSON {'array' if expect_array else 'object'}."]
+    if jsonschema is None:
+        return []
+    try:
+        validator = jsonschema.validators.validator_for(response_schema)(response_schema)
+        errors = sorted(validator.iter_errors(extracted), key=lambda e: ([str(p) for p in e.absolute_path], e.message))
+    except Exception as exc:
+        return [f"Invalid response_schema: {exc}"]
+    formatted = []
+    for err in errors:
+        path = "$"
+        for part in err.absolute_path:
+            path += f"[{part}]" if isinstance(part, int) else f".{part}"
+        detail = err.message
+        if err.validator == "minItems" and isinstance(err.instance, list):
+            detail = f"{detail} (got {len(err.instance)} items, minItems={err.validator_value})"
+        elif err.validator == "minLength" and isinstance(err.instance, str):
+            detail = f"{detail} (got length {len(err.instance)}, minLength={err.validator_value})"
+        formatted.append(f"{path}: {detail}")
+        if len(formatted) >= max_errors:
+            break
+    return formatted
+
+
+def build_schema_repair_prompt(errors: list[str], temp: dict[str, str], *, expect_array: bool, close_thinking: bool, close_assistant: bool) -> tuple[str, str]:
+    """Build a follow-up repair turn prompt without thinking, reusing saved conversation state when available or falling back to a stateless re-prompt when pending chat state is unavailable."""
+    repair_prefill = "[" if expect_array else "{"
+    user_suffix = temp.get("user_suffix") or ""
+    suppress_thinking = temp.get("suppress_thinking") or ""
+    close_prefix = ("\n</think>" + user_suffix) if close_thinking else (user_suffix if close_assistant else "")
+    error_lines = "\n".join(f"- {msg}" for msg in (errors or ["Output failed response_schema validation."]))
+    repair_user = f"Your previous JSON response did not match the required schema:\n{error_lines}\nReturn ONLY the corrected valid JSON matching the schema. Do not include any explanation or markdown fences."
+    prompt = close_prefix + (temp.get("user_prefix") or "") + repair_user + user_suffix + (temp.get("assistant_prefix") or "") + suppress_thinking + repair_prefill
+    return prompt, repair_prefill
 
 
 def _resolve_eos_token_id(clip: Any, transformer: Any) -> int:
@@ -518,27 +653,64 @@ def _resolve_eos_token_id(clip: Any, transformer: Any) -> int:
     return 151645
 
 
-@contextmanager
-def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] | None, prefilled_open: str = "", thinking_prefilled: bool = False, mtp: Any = False):
-    if not isinstance(response_schema, dict) or not response_schema:
-        yield
-        return
+class GenerationEarlyStop(Exception):
+    """Raised from a stream_generated_tokens callback to abort generation early after Core cleanup."""
 
+    def __init__(self, token_ids, reason: str):
+        super().__init__(reason)
+        self.token_ids = list(token_ids)
+        self.reason = reason
+
+
+def detect_trailing_repetition_loop(ids, min_run: int) -> int | None:
+    """Return trimmed length if the trailing token tail repeats >= 3 times across >= min_run tokens."""
+    n = len(ids)
+    if min_run <= 0 or n < min_run:
+        return None
+    max_period = min(n // 3, min_run)
+    for period in range(1, max_period + 1):
+        tail = ids[n - period:n]
+        copies = 1
+        pos = n - 2 * period
+        while pos >= 0 and ids[pos:pos + period] == tail:
+            copies += 1
+            pos -= period
+        if copies >= 3 and copies * period >= min_run:
+            return n - (copies - 1) * period
+    return None
+
+
+@contextmanager
+def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] | None, prefilled_open: str = "", thinking_prefilled: bool = False, mtp: Any = False, *, repetition_stop_tokens: int = 0, abort_on_json_close: bool = False):
+    track_json = isinstance(response_schema, dict) and bool(response_schema)
+    repeat_min_run = max(0, int(repetition_stop_tokens)) if repetition_stop_tokens is not None else 0
     model = _qwen_clip_model(clip)
     transformer = getattr(model, "transformer", None) if model is not None else None
     orig_sample_token = getattr(transformer, "sample_token", None) if transformer is not None else None
-    if not callable(orig_sample_token):
-        yield
-        return
 
     # Qwen3.5 speculative MTP drafts tokens without calling sample_token on accepted draft rows
     # or when sampling is off, so per-token brace tracking via sample_token cannot mirror ids.
     mtp_active = mtp not in (False, None, "off", 0) and getattr(transformer, "mtp", None) is not None
-    if mtp_active:
+    patch_sample_token = track_json and not mtp_active and callable(orig_sample_token)
+
+    if not patch_sample_token and stream_generated_tokens is None:
         yield
         return
 
-    eos_token_id = _resolve_eos_token_id(clip, transformer)
+    if not track_json:
+
+        def _on_plain_tokens(ids: list[int]) -> None:
+            model_management.throw_exception_if_processing_interrupted()
+            if repeat_min_run > 0:
+                trimmed = detect_trailing_repetition_loop(ids, repeat_min_run)
+                if trimmed is not None:
+                    raise GenerationEarlyStop(ids[:trimmed], "repetition_loop")
+
+        with stream_generated_tokens(_on_plain_tokens):
+            yield
+        return
+
+    eos_token_id = _resolve_eos_token_id(clip, transformer) if patch_sample_token else None
     start_ch = "[" if response_schema.get("type") == "array" else "{"
 
     # O(1) incremental JSON brace/string/thinking tracker (avoids O(N^2) full-history decode/scan
@@ -678,11 +850,18 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
 
     def _on_committed_tokens(ids: list[int]) -> None:
         nonlocal stream_consumed, saw_token_stream
+        model_management.throw_exception_if_processing_interrupted()
         saw_token_stream = True
         total = len(ids)
         while stream_consumed < total:
             _consume_token_id(int(ids[stream_consumed]))
             stream_consumed += 1
+            if finished and abort_on_json_close and not patch_sample_token:
+                raise GenerationEarlyStop(ids[:stream_consumed], "json_closed")
+        if repeat_min_run > 0:
+            trimmed = detect_trailing_repetition_loop(ids, repeat_min_run)
+            if trimmed is not None:
+                raise GenerationEarlyStop(ids[:trimmed], "repetition_loop")
 
     def guided_sample_token(logits, *args, **kwargs):
         next_tok = orig_sample_token(logits, *args, **kwargs)
@@ -695,7 +874,8 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
             _consume_token_id(int(next_tok.reshape(-1)[0].item()))
         return next_tok
 
-    transformer.sample_token = guided_sample_token
+    if patch_sample_token:
+        transformer.sample_token = guided_sample_token
     try:
         if stream_generated_tokens is not None:
             with stream_generated_tokens(_on_committed_tokens):
@@ -703,10 +883,24 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
         else:
             yield
     finally:
-        transformer.sample_token = orig_sample_token
+        if patch_sample_token:
+            transformer.sample_token = orig_sample_token
 
 
-def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None) -> str:
+_MTP_CUDAGRAPH_PIN_ERROR = "Cannot copy between CPU and CUDA tensors during CUDA graph capture"
+
+
+def is_mtp_cudagraph_pin_error(exc: Exception) -> bool:
+    """Return True when Core fails CUDA graph capture on an unpinned CPU tensor during MTP.
+
+    ComfyUI Core's Qwen3.5 MTPHead uses plain RMSNorm modules without `_v`, so
+    `prefetch_queue_pop(..., enable_graph=True)` can enter CUDA graph capture
+    while an MTP norm weight is still on unpinned CPU memory.
+    """
+    return isinstance(exc, RuntimeError) and _MTP_CUDAGRAPH_PIN_ERROR in str(exc)
+
+
+def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128) -> str:
     sampling = sampling_mode if isinstance(sampling_mode, dict) else {}
     mode = sampling.get("sampling_mode", "off")
     if mode == "on":
@@ -740,6 +934,275 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
         "sample_fps": sample_fps,
         "visual_fusion_config": visual_fusion_config if isinstance(visual_fusion_config, dict) else None,
         "response_schema": response_schema if isinstance(response_schema, dict) else None,
+        "model_state": _model_state_fingerprint(model_state),
+        "schema_repair_retries": int(schema_repair_retries) if schema_repair_retries is not None else 1,
+        "repetition_stop_tokens": int(repetition_stop_tokens) if repetition_stop_tokens is not None else 128,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=repr).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+CLIP_ATTENTION_CONFIG_KEY = "uc_clip_attention"
+CLIP_ATTENTION_BACKENDS = ("auto", "sdpa", "FlashAttention", "SageAttention", "ComfyKitchen")
+DEFAULT_CLIP_ATTENTION_MIN_TOKENS = 128
+
+_CLIP_ATTENTION_PATCH_LOCK = threading.RLock()
+_ACTIVE_TEXTGEN_ATTENTION: contextvars.ContextVar[tuple[str, int, Any] | None] = contextvars.ContextVar("uc_textgen_attention", default=None)
+_TEXTGEN_ATTENTION_INSTALLED: dict[int, list[Any]] = {}
+_TEXTGEN_ATTENTION_MODULES = (
+    "comfy.ldm.modules.attention",
+    "comfy.text_encoders.llama",
+    "comfy.text_encoders.qwen_vl",
+    "comfy.text_encoders.qwen35",
+    "comfy.text_encoders.gemma4",
+)
+
+
+def patch_clip_attention(clip, attention_backend: str = "auto", min_tokens: int = DEFAULT_CLIP_ATTENTION_MIN_TOKENS):
+    """Clone ``clip`` and store text-generation attention backend settings on ``patcher.model_options``."""
+    if attention_backend not in CLIP_ATTENTION_BACKENDS:
+        raise ValueError(f"Unsupported clip attention backend {attention_backend!r}. Expected one of: {', '.join(CLIP_ATTENTION_BACKENDS)}.")
+    if isinstance(min_tokens, bool) or not isinstance(min_tokens, numbers.Integral) or int(min_tokens) < 1:
+        raise ValueError("min_tokens must be an integer >= 1.")
+
+    patched = clip.clone()
+    patcher = getattr(patched, "patcher", None)
+    if patcher is None:
+        return patched
+
+    model_options = dict(getattr(patcher, "model_options", None) or {})
+    if attention_backend == "auto":
+        model_options.pop(CLIP_ATTENTION_CONFIG_KEY, None)
+    else:
+        model_options[CLIP_ATTENTION_CONFIG_KEY] = {
+            "backend": attention_backend,
+            "min_tokens": int(min_tokens),
+        }
+    patcher.model_options = model_options
+    return patched
+
+
+def read_clip_attention_config(clip) -> tuple[str, int]:
+    """Read ``(backend, min_tokens)`` stored by ``patch_clip_attention`` without mutating ``clip``."""
+    patcher = getattr(clip, "patcher", None)
+    model_options = getattr(patcher, "model_options", None)
+    if not isinstance(model_options, dict):
+        return ("auto", DEFAULT_CLIP_ATTENTION_MIN_TOKENS)
+    cfg = model_options.get(CLIP_ATTENTION_CONFIG_KEY)
+    if not isinstance(cfg, dict):
+        return ("auto", DEFAULT_CLIP_ATTENTION_MIN_TOKENS)
+    backend = cfg.get("backend", "auto")
+    if backend not in CLIP_ATTENTION_BACKENDS:
+        backend = "auto"
+    raw_min_tokens = cfg.get("min_tokens", DEFAULT_CLIP_ATTENTION_MIN_TOKENS)
+    try:
+        min_tokens = max(1, int(raw_min_tokens))
+    except (TypeError, ValueError):
+        min_tokens = DEFAULT_CLIP_ATTENTION_MIN_TOKENS
+    return (backend, min_tokens)
+
+
+def _try_import_sageattn():
+    try:
+        from sageattention import sageattn
+        return sageattn if callable(sageattn) else None
+    except Exception:
+        return None
+
+
+def _try_import_flash_attn():
+    try:
+        import comfy_kitchen
+        ck_flash = getattr(comfy_kitchen, "flash_attention", None)
+        if callable(ck_flash):
+            return ck_flash
+    except Exception:
+        pass
+    try:
+        from flash_attn import flash_attn_func
+        return flash_attn_func if callable(flash_attn_func) else None
+    except Exception:
+        return None
+
+
+def _try_get_comfy_kitchen_int8(device):
+    try:
+        import comfy_kitchen
+        avail = getattr(comfy_kitchen, "int8_attention_is_available", None)
+        int8_fn = getattr(comfy_kitchen, "int8_attention", None)
+        if callable(avail) and callable(int8_fn) and avail(device):
+            return int8_fn
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_q_len(q, skip_reshape: bool) -> int:
+    if not torch.is_tensor(q) or q.ndim not in (3, 4):
+        return 0
+    if q.ndim == 4:
+        return int(q.shape[2] if skip_reshape else q.shape[1])
+    return int(q.shape[1])
+
+
+def _wrap_textgen_attention_fn(backend: str, min_tokens: int, original_fn, fallback_fn=None):
+    """Wrap a Core attention callable with backend dispatch while keeping decode/MTP/mask calls on ``original_fn``."""
+    threshold = max(1, int(min_tokens))
+    if backend == "auto":
+        return original_fn
+
+    def _wrapped(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
+        if mask is not None or not torch.is_tensor(q) or q.device.type == "cpu":
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if backend == "sdpa":
+            target = fallback_fn if callable(fallback_fn) else original_fn
+            return target(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if kwargs.get("enable_gqa") or kwargs.get("scale") is not None:
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if _resolve_q_len(q, skip_reshape) < threshold:
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if backend == "SageAttention":
+            if q.dtype not in (torch.float16, torch.bfloat16) or k.dtype != q.dtype or v.dtype != q.dtype:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            sageattn = _try_import_sageattn()
+            if sageattn is None:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            if skip_reshape and q.ndim == 4:
+                out = sageattn(q, k, v, tensor_layout="HND", is_causal=False)
+                if not skip_output_reshape:
+                    b, h, n, d = out.shape
+                    out = out.transpose(1, 2).reshape(b, n, h * d)
+                return out
+            if not skip_reshape and q.ndim == 3:
+                b, n_q, dim = q.shape
+                d = dim // heads
+                if dim != heads * d:
+                    return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+                q4 = q.view(b, n_q, heads, d)
+                k4 = k.view(b, k.shape[1], heads, d)
+                v4 = v.view(b, v.shape[1], heads, d)
+                out = sageattn(q4, k4, v4, tensor_layout="NHD", is_causal=False)
+                return out.transpose(1, 2) if skip_output_reshape else out.reshape(b, n_q, dim)
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if backend == "ComfyKitchen":
+            if q.dtype not in (torch.float16, torch.bfloat16) or k.dtype != q.dtype or v.dtype != q.dtype:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            int8_fn = _try_get_comfy_kitchen_int8(q.device)
+            if int8_fn is None:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            if skip_reshape and q.ndim == 4:
+                out = int8_fn(q, k, v)
+                if not skip_output_reshape:
+                    b, h, n, d = out.shape
+                    out = out.transpose(1, 2).reshape(b, n, h * d)
+                return out
+            if not skip_reshape and q.ndim == 3:
+                b, n_q, dim = q.shape
+                d = dim // heads
+                if dim != heads * d:
+                    return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+                q4 = q.view(b, n_q, heads, d).transpose(1, 2)
+                k4 = k.view(b, k.shape[1], heads, d).transpose(1, 2)
+                v4 = v.view(b, v.shape[1], heads, d).transpose(1, 2)
+                out = int8_fn(q4, k4, v4)
+                return out if skip_output_reshape else out.transpose(1, 2).reshape(b, n_q, dim)
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        if backend == "FlashAttention":
+            if q.dtype not in (torch.float16, torch.bfloat16) or k.dtype != q.dtype or v.dtype != q.dtype:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            flash_fn = _try_import_flash_attn()
+            if flash_fn is None:
+                return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+            if skip_reshape and q.ndim == 4:
+                out = flash_fn(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2))
+                if skip_output_reshape:
+                    return out.transpose(1, 2)
+                b, n, h, d = out.shape
+                return out.reshape(b, n, h * d)
+            if not skip_reshape and q.ndim == 3:
+                b, n_q, dim = q.shape
+                d = dim // heads
+                if dim != heads * d:
+                    return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+                q4 = q.view(b, n_q, heads, d)
+                k4 = k.view(b, k.shape[1], heads, d)
+                v4 = v.view(b, v.shape[1], heads, d)
+                out = flash_fn(q4, k4, v4)
+                return out.transpose(1, 2) if skip_output_reshape else out.reshape(b, n_q, dim)
+            return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+        return original_fn(q, k, v, heads, mask=mask, attn_precision=attn_precision, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
+
+    return _wrapped
+
+
+def _make_textgen_attention_dispatcher(orig_getter):
+
+    def _scoped_getter(device, mask=False, small_input=False):
+        orig_fn = orig_getter(device, mask=mask, small_input=small_input)
+        active = _ACTIVE_TEXTGEN_ATTENTION.get()
+        if active is None:
+            return orig_fn
+        # Do not skip small_input: Core text/vision encoders (qwen_vl, qwen35 vision,
+        # llama, gemma4) pass small_input=True even for long unmasked vision/prefill calls.
+        # _wrap_textgen_attention_fn keeps short decode/MTP steps (q_len < min_tokens),
+        # masked causal calls, GQA, and custom-scale calls on orig_fn.
+        if mask or (device is not None and getattr(device, "type", None) == "cpu"):
+            return orig_fn
+        active_backend, active_min_tokens, active_fallback = active
+        return _wrap_textgen_attention_fn(active_backend, active_min_tokens, orig_fn, fallback_fn=active_fallback)
+
+    return _scoped_getter
+
+
+@contextmanager
+def scoped_textgen_attention_backend(backend: str, min_tokens: int = DEFAULT_CLIP_ATTENTION_MIN_TOKENS):
+    """Temporarily route text-encoder prefill attention to ``backend`` for the current context without disturbing other threads, streaming, or MTP CUDA graphs."""
+    if not backend or backend == "auto":
+        yield
+        return
+
+    core_attn = sys.modules.get("comfy.ldm.modules.attention")
+    sdpa_fallback = getattr(core_attn, "attention_pytorch", None) if core_attn is not None else None
+    touched: list[tuple[int, Any, Any]] = []
+
+    with _CLIP_ATTENTION_PATCH_LOCK:
+        for mod_name in _TEXTGEN_ATTENTION_MODULES:
+            mod = sys.modules.get(mod_name)
+            if mod is None:
+                continue
+            mod_id = id(mod)
+            entry = _TEXTGEN_ATTENTION_INSTALLED.get(mod_id)
+            cur_getter = getattr(mod, "optimized_attention_for_device", None)
+            if entry is not None and entry[0] is mod and cur_getter is entry[2]:
+                entry[3] += 1
+                touched.append((mod_id, mod, entry[2]))
+                continue
+            if not callable(cur_getter):
+                continue
+            dispatcher = _make_textgen_attention_dispatcher(cur_getter)
+            _TEXTGEN_ATTENTION_INSTALLED[mod_id] = [mod, cur_getter, dispatcher, 1]
+            mod.optimized_attention_for_device = dispatcher
+            touched.append((mod_id, mod, dispatcher))
+
+    token = _ACTIVE_TEXTGEN_ATTENTION.set((backend, int(min_tokens), sdpa_fallback))
+    try:
+        yield
+    finally:
+        _ACTIVE_TEXTGEN_ATTENTION.reset(token)
+        with _CLIP_ATTENTION_PATCH_LOCK:
+            for mod_id, mod, dispatcher in reversed(touched):
+                entry = _TEXTGEN_ATTENTION_INSTALLED.get(mod_id)
+                if entry is None or entry[0] is not mod or entry[2] is not dispatcher:
+                    continue
+                entry[3] -= 1
+                if entry[3] <= 0:
+                    _TEXTGEN_ATTENTION_INSTALLED.pop(mod_id, None)
+                    if getattr(mod, "optimized_attention_for_device", None) is dispatcher:
+                        mod.optimized_attention_for_device = entry[1]

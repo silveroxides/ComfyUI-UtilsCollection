@@ -17,19 +17,20 @@ class UC_LoraLoaderCLIPOnly(io.ComfyNode):
             node_id="UC_LoraLoaderCLIPOnly",
             display_name="Load LoRA for CLIP Only",
             category="advanced/model",
+            description="Applies a LoRA to the text encoder only, changing how prompts are read without altering the image or video model.",
             inputs=[
-                io.Clip.Input("clip"),
+                io.Clip.Input("clip", tooltip="Connect the text encoder (CLIP) you want to modify with this LoRA."),
                 io.Combo.Input("lora_name", get_filename_list("loras"), tooltip="Choose a LoRA to apply to the text encoder. LoRAs without text-encoder data cannot be used here."),
-                io.Float.Input("strength_clip", default=1.0, min=-10.0, max=10.0, step=0.05, tooltip="Strength of the LoRA effect on text encoding."),
+                io.Float.Input("strength_clip", default=1.0, min=-10.0, max=10.0, step=0.05, tooltip="How strongly the LoRA changes how your prompt is read. 1.0 is normal strength, 0 turns it off, and negative values push in the opposite direction."),
             ],
-            outputs=[io.Clip.Output(display_name="clip")],
+            outputs=[io.Clip.Output(display_name="clip", tooltip="Text encoder with the LoRA applied. Connect to your prompt encoding node.")],
         )
 
     @classmethod
     def execute(cls, clip, lora_name: str, strength_clip: float) -> io.NodeOutput:
         global _LORA_LOADER_CACHE
         if strength_clip == 0:
-            return (io.NodeOutput(clip), )
+            return io.NodeOutput(clip)
         # Placeholder for actual LoRA loading logic
         lora_path = get_full_path_or_raise("loras", lora_name)
         lora = None
@@ -56,22 +57,23 @@ class UC_LoraLoaderModelOnly(io.ComfyNode):
             node_id="UC_LoraLoaderModelOnly",
             display_name="Load LoRA for Model Only (Filtered)",
             category="advanced/model",
-            description="Loads a LoRA into the diffusion model with layer regex and transformer block filtering.",
+            description="Applies a LoRA to your model, with options to limit it to specific parts or layers by name or number.",
             inputs=[
                 io.Model.Input("model", tooltip="The diffusion model the LoRA will be applied to."),
                 io.Combo.Input("lora_name", options=get_filename_list("loras"), tooltip="Choose a LoRA to apply to the diffusion model."),
                 io.Float.Input("strength_model", default=1.0, min=-100.0, max=100.0, step=0.01, tooltip="How strongly to modify the diffusion model. This value can be negative."),
-                io.String.Input("layer_filter", multiline=True, default="", tooltip="Substring regex patterns (one per line) to match layer names."),
-                io.String.Input("block_filter", default="", tooltip="Comma-separated block numbers or ranges (e.g. '1, 2, 3', '1,2,4-5,7') for transformer blocks."),
-                io.Boolean.Input("whitelist", default=True, tooltip="When True, matching layers are loaded (whitelist). When False, matching layers are excluded (blacklist)."),
+                io.String.Input("layer_filter", multiline=True, default="", tooltip="Optional list of layer name patterns (one per line) to pick which parts of the model get the LoRA. Leave empty to apply to everything."),
+                io.String.Input("block_filter", default="", tooltip="Optional list of layer group numbers or ranges (for example: 1, 2, 4-5, 7). Leave empty to apply to all groups."),
+                io.Boolean.Input("whitelist", default=True, tooltip="On: apply the LoRA only to the matching parts above. Off: skip the matching parts and apply the LoRA to everything else."),
+                io.Boolean.Input("bypass", default=False, optional=True, advanced=True, tooltip="When enabled, applies the LoRA dynamically during generation instead of merging it into the base model weights. Useful when keeping base weights untouched or offloaded."),
             ],
-            outputs=[io.Model.Output("model", display_name="model")],
+            outputs=[io.Model.Output("model", display_name="model", tooltip="Model with the filtered LoRA applied. Connect to your sampler or next model node.")],
         )
 
     @classmethod
-    def execute(cls, model, lora_name: str, strength_model: float, layer_filter: str = "", block_filter: str = "", whitelist: bool = True) -> io.NodeOutput:
+    def execute(cls, model, lora_name: str, strength_model: float, layer_filter: str = "", block_filter: str = "", whitelist: bool = True, bypass: bool = False) -> io.NodeOutput:
         global _LORA_LOADER_CACHE
-        new_model, _LORA_LOADER_CACHE = load_filtered_lora_for_model(model=model, lora_name=lora_name, strength_model=strength_model, layer_filter=layer_filter, block_filter=block_filter, whitelist=whitelist, cache=_LORA_LOADER_CACHE)
+        new_model, _LORA_LOADER_CACHE = load_filtered_lora_for_model(model=model, lora_name=lora_name, strength_model=strength_model, layer_filter=layer_filter, block_filter=block_filter, whitelist=whitelist, cache=_LORA_LOADER_CACHE, bypass=bypass)
         return io.NodeOutput(new_model)
 
 
@@ -83,9 +85,13 @@ class UC_SAM31CheckpointLoader(io.ComfyNode):
             node_id="UC_SAM31CheckpointLoader",
             display_name="Load SAM 3.1 Checkpoint",
             category="advanced/model",
-            description="Loads a SAM 3.1 checkpoint with automatic or forced FP32 model and text-encoder precision.",
-            inputs=[io.Combo.Input("ckpt_name", options=get_filename_list("checkpoints"), tooltip="SAM 3.1 checkpoint from the checkpoints folder."), io.Combo.Input("precision", options=["auto", "fp32"], default="fp32", tooltip="fp32 prevents Core from downcasting model and text-encoder weights.")],
-            outputs=[io.Model.Output("model"), io.Clip.Output("clip"), io.Vae.Output("vae")],
+            description="Loads a SAM 3.1 model for finding and cutting out objects in images, with an option to keep full number accuracy.",
+            inputs=[io.Combo.Input("ckpt_name", options=get_filename_list("checkpoints"), tooltip="SAM 3.1 checkpoint from the checkpoints folder."), io.Combo.Input("precision", options=["auto", "fp32"], default="fp32", tooltip="Use 'fp32' to keep full accuracy and avoid rounding errors on the model and text encoder, or 'auto' to let ComfyUI pick automatically.")],
+            outputs=[
+                io.Model.Output("model", tooltip="Loaded SAM 3.1 model. Connect to SAM3 Detect or SAM3 Segment Picker."),
+                io.Clip.Output("clip", tooltip="Text encoder for SAM 3.1 prompts. Connect to your text prompt node or SAM3 Segment Picker."),
+                io.Vae.Output("vae", tooltip="VAE output from the SAM 3.1 checkpoint file."),
+            ],
         )
 
     @classmethod
@@ -107,12 +113,12 @@ class UC_LoraStackLoaderModelOnly(io.ComfyNode):
             search_aliases=["lora", "lora stack", "load lora stack", "lora loader", "stack loader"],
             inputs=[
                 io.Model.Input("model", tooltip="The diffusion model the LoRA stack will be applied to."),
-                io.String.Input("lora_stack_state", default="[]", multiline=False, socketless=True, advanced=True, tooltip="Serialized LoRA stack table state."),
-                io.String.Input("stack_config", optional=True, force_input=True, advanced=True, tooltip="Optional text or JSON LoRA stack specification. Overrides the table state when connected and non-empty. Use the stack_config output to get the exact formatting, then drive this input via API or MCP more easily than editing the table."),
+                io.String.Input("lora_stack_state", default="[]", multiline=False, socketless=True, advanced=True, tooltip="Saved list of LoRAs and strengths from the table UI (entries also support optional \"bypass\": true). You normally do not need to edit this directly."),
+                io.String.Input("stack_config", optional=True, force_input=True, advanced=True, tooltip="Optional text list of LoRAs and strengths (entries may include optional \"bypass\": true to apply that LoRA dynamically without merging into base weights). When connected, it replaces the table above. Connect this node's stack_config output to a text display to see the exact format."),
             ],
             outputs=[
                 io.Model.Output("model", display_name="model", tooltip="The diffusion model with all enabled LoRAs applied."),
-                io.String.Output("stack_config", display_name="stack_config", tooltip="Serialized LoRA stack settings used by this node (or a fillable template when empty)."),
+                io.String.Output("stack_config", display_name="stack_config", tooltip="Text version of the LoRA list currently used by this node (or a blank example if the table is empty)."),
             ],
         )
 
@@ -132,10 +138,10 @@ class UC_LoraStack(io.ComfyNode):
             node_id="UC_LoraStack",
             display_name="LoRA Stack",
             category="advanced/model",
-            description="Specifies a stack of LoRAs using a recursive DynamicCombo template matching the DynamicGroup format.",
+            description="Builds a reusable list of LoRAs to send to a compatible LoRA loader node.",
             search_aliases=["lora", "lora stack", "stack", "dynamic group", "lora template"],
             inputs=[build_lora_stack_dynamic_combo(depth=1, max_depth=15, strength_key="strength")],
-            outputs=[io.Custom("COMFY_DYNAMICGROUP_V3").Output("loras", display_name="loras", tooltip="The LoRA stack specification matching the DynamicGroup format expected by LoadLoraModel and LoadLoraTextEncoder.")],
+            outputs=[io.Custom("COMFY_DYNAMICGROUP_V3").Output("loras", display_name="loras", tooltip="The list of chosen LoRAs and their strengths. Connect to a compatible LoRA loader node.")],
         )
 
     @classmethod

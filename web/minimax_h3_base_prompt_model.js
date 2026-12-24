@@ -211,9 +211,9 @@ export function compileBasePrompt(state) {
   if (task === "I2VA") {
     instruction = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
   } else if (task === "FL2VA") {
-    instruction = `How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot ${finalShot}) aligns with the ${durStr}-second mark of the target video.`;
+    instruction = `How the reference pictures align with the target video: Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot ${finalShot}) aligns with the ${durStr}-second mark of the target video.`;
   } else if (task === "L2VA") {
-    instruction = `How the reference pictures align with the target video — <Picture 1> (from [Shot ${finalShot}]) aligns with the ${durStr}-second mark of the target video.`;
+    instruction = `How the reference pictures align with the target video: <Picture 1> (from [Shot ${finalShot}]) aligns with the ${durStr}-second mark of the target video.`;
   }
 
   const blocks = [];

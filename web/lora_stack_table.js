@@ -323,7 +323,7 @@ class LoraStackTableController {
     // LoRA name typeahead (filter-as-you-type; see buildNameField)
     const nameField = this.buildNameField(row, index);
 
-    // Strength: a click opens the native Value prompt — the same dialog the
+    // Strength: a click opens the native Value prompt, the same dialog the
     // standard numeric widgets use (app.canvas.prompt). The input opens
     // pre-highlighted; Enter or OK commits through the callback, Escape
     // cancels. The dialog anchors at the click point.
@@ -341,7 +341,7 @@ class LoraStackTableController {
       userSelect: "none",
     }, {
       textContent: formatStrength(row.strength),
-      title: `Strength (${STRENGTH_MIN} to ${STRENGTH_MAX}, step 0.01). 0 = off, negative inverts. Click to edit.`,
+      title: `How strongly this LoRA affects the image (${STRENGTH_MIN} to ${STRENGTH_MAX}). 0 turns it off; negative numbers push away from its style. Click to edit.`,
       "aria-label": `Strength for row ${index + 1}`,
     });
     strengthCell.addEventListener("click", (event) => {
@@ -435,7 +435,7 @@ class LoraStackTableController {
    * Typeahead LoRA name field. Shows the current selection; on focus it
    * selects all text and lists every option, then filters by case-insensitive
    * substring as the user types (handles dozens/hundreds of LoRAs). The match
-   * list is portal'd to document.body — like the native WidgetSelect popover —
+   * list is portal'd to document.body (like the native WidgetSelect popover)
    * so it escapes node clipping, and only exists while open, so renderRows
    * rebuilds never leak it.
    * @param {import("./lora_stack_table_model.js").LoraStackRow} row
@@ -561,7 +561,7 @@ class LoraStackTableController {
       // Re-fetch /models/loras on every open: the backend list changes as
       // LoRA files are added or removed, and a cached list would hide them
       // until a page reload. The cached list renders instantly; when the
-      // fresh list arrives, re-render the open dropdown — the full list,
+      // fresh list arrives, re-render the open dropdown: the full list,
       // unless the user has already typed a filter.
       const valueAtFocus = input.value;
       this.refreshLoraOptions().then(() => {

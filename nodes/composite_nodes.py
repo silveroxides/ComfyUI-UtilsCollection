@@ -14,6 +14,8 @@ from ..helpers.composite_helpers import (
     _DEFAULT_LAYER_PLACEMENT_V2,
     _RESIZE_METHODS,
     _STAGED_BACKGROUND_OPTION_DEFAULTS,
+    INPUT_COORD_SPACE_OPTIONS,
+    INPUT_COORD_SPACE_TOOLTIP,
     _blur_mask,
     _broadcast_batch,
     _crop_bounds,
@@ -47,13 +49,13 @@ FaceCompositeOptionsType = io.Custom("UC_FACE_COMPOSITE_OPTIONS")
 StagedBackgroundOptionsType = io.Custom("UC_STAGED_LAYERED_BACKGROUND_OPTIONS")
 StagedFaceOptionsType = io.Custom("UC_STAGED_MEDIAPIPE_FACE_OPTIONS")
 
-_MASK_THRESHOLD_TOOLTIP = "Minimum background-removal confidence retained as foreground before cleanup."
-_BORDER_CLEANUP_TOOLTIP = "Source-edge strip width in pixels where weak foreground predictions are removed; 0 disables it."
-_ARTIFACT_CLEANUP_TOOLTIP = "Opening radius in pixels used to remove small or thin mask artifacts; 0 disables it."
-_GAP_FILL_TOOLTIP = "Closing radius in pixels used to fill small mask cracks and holes; 0 disables it."
-_FEATHER_TOOLTIP = "Inward mask-edge softness in pixels; 0 keeps the resized edge unchanged."
-_IMAGE_RESIZE_TOOLTIP = "Foreground resampling method. auto uses FP32 area reduction when shrinking and bicubic when enlarging; choose another method to override it."
-_MASK_RESIZE_TOOLTIP = "Mask resampling method. auto uses area when shrinking and bilinear when enlarging while preserving soft coverage; nearest-exact produces a hard binary edge."
+_MASK_THRESHOLD_TOOLTIP = "Cutoff for what counts as the subject before cleanup. Raise it to cut away more background (may trim thin edges); lower it to keep more of the subject."
+_BORDER_CLEANUP_TOOLTIP = "How many pixels inward from the image edges to clear faint leftover background bits. Set to 0 to turn off."
+_ARTIFACT_CLEANUP_TOOLTIP = "Size in pixels for removing tiny stray specks and thin lines from the cutout edges. Raise it for stronger cleanup, or set to 0 to turn off."
+_GAP_FILL_TOOLTIP = "Size in pixels for filling small cracks and pinholes inside the cutout. Raise it to patch larger gaps, or set to 0 to turn off."
+_FEATHER_TOOLTIP = "Softens the outer edge of the cutout inward so it blends smoothly, in pixels. Set to 0 for a hard edge."
+_IMAGE_RESIZE_TOOLTIP = "Method used to resize the cutout. auto uses smooth shrinking and sharp enlarging; pick another option to choose manually."
+_MASK_RESIZE_TOOLTIP = "Method used to resize the mask. auto keeps smooth edges when shrinking or enlarging; nearest-exact gives a hard edge."
 _MISSING = object()
 
 
@@ -65,13 +67,21 @@ class UC_CropByMask(io.ComfyNode):
             node_id="UC_CropByMask",
             display_name="Crop By Mask",
             category="utils/image",
+            description="Crops an image and mask down to the masked area, with optional extra border space and size rounding.",
             inputs=[
-                io.Image.Input("image"),
-                io.Mask.Input("mask"),
-                io.Int.Input("padding", default=64, min=0, max=MAX_RESOLUTION, step=8, tooltip="Pixels added around the combined nonzero mask bounds before alignment to the selected multiple."),
-                io.Int.Input("multiple", default=8, min=4, max=256, step=4, tooltip="Expand the crop dimensions to this pixel multiple without resizing the image or mask."),
+                io.Image.Input("image", tooltip="Image to crop around the masked area."),
+                io.Mask.Input("mask", tooltip="Mask showing the area to keep. White areas are kept; black areas are cropped away."),
+                io.Int.Input("padding", default=64, min=0, max=MAX_RESOLUTION, step=8, tooltip="Extra pixels to keep around the masked area before rounding the crop size to the Multiple value."),
+                io.Int.Input("multiple", default=8, min=4, max=256, step=4, tooltip="Round the crop width and height up to a step of this many pixels by widening the crop area, without stretching the image."),
             ],
-            outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.Int.Output("crop_x", display_name="x"), io.Int.Output("crop_y", display_name="y"), io.Int.Output("crop_width", display_name="width"), io.Int.Output("crop_height", display_name="height")],
+            outputs=[
+                io.Image.Output("image", tooltip="The cropped image."),
+                io.Mask.Output("mask", tooltip="The cropped mask matching the output image."),
+                io.Int.Output("crop_x", display_name="x", tooltip="Left edge of the crop inside the original image, in pixels."),
+                io.Int.Output("crop_y", display_name="y", tooltip="Top edge of the crop inside the original image, in pixels."),
+                io.Int.Output("crop_width", display_name="width", tooltip="Width of the cropped area, in pixels."),
+                io.Int.Output("crop_height", display_name="height", tooltip="Height of the cropped area, in pixels."),
+            ],
         )
 
     @classmethod
@@ -91,12 +101,13 @@ class UC_StagedLayerCrops(io.ComfyNode):
             node_id="UC_StagedLayerCrops",
             display_name="Crop Staged Layers by Index",
             category="utils/image",
+            description="Cuts selected layers out of a combined image using a matching batch of layer masks.",
             inputs=[
-                io.Image.Input("image", display_name="composed_image"),
-                io.Mask.Input("layer_masks", display_name="layer_masks", tooltip="Mask batch in staged compositor layer order; each selected index uses the matching mask to crop the composed image."),
-                io.String.Input("layer_indices", multiline=False, default="0", tooltip=("Zero-based layer indices in output order, separated by commas or spaces. Crops use tight bounds with no padding.")),
+                io.Image.Input("image", display_name="composed_image", tooltip="The full combined image containing the layers you want to cut out."),
+                io.Mask.Input("layer_masks", display_name="layer_masks", tooltip="List of masks matching the layers in the combined image. Each number you enter below uses the mask at that spot to cut out that layer."),
+                io.String.Input("layer_indices", multiline=False, default="0", tooltip=("Layer numbers to cut out, starting from 0 (for example: 0, 2), separated by commas or spaces. Cuts tightly around each layer with no extra border.")),
             ],
-            outputs=[io.Image.Output("images", display_name="images", is_output_list=True)],
+            outputs=[io.Image.Output("images", display_name="images", is_output_list=True, tooltip="List of cropped layer images in the order you listed.")],
         )
 
     @classmethod
@@ -112,17 +123,18 @@ class UC_ImageCropMerge(io.ComfyNode):
             node_id="UC_ImageCropMerge",
             display_name="Image Crop Merge",
             category="utils/image",
+            description="Pastes an edited cropped image back into its matching spot on the original full image.",
             inputs=[
-                io.Image.Input("cropped_image", tooltip="Processed crop to resize and merge into the original image region."),
+                io.Image.Input("cropped_image", tooltip="The edited cropped image to resize and paste back onto the original image."),
                 io.Image.Input("original_image", tooltip="Full image that receives the processed crop."),
                 io.Int.Input("crop_x", default=0, min=0, max=MAX_RESOLUTION, force_input=True, tooltip="Left edge of the crop region in original-image pixels."),
                 io.Int.Input("crop_y", default=0, min=0, max=MAX_RESOLUTION, force_input=True, tooltip="Top edge of the crop region in original-image pixels."),
-                io.Int.Input("crop_width", default=512, min=1, max=MAX_RESOLUTION, force_input=True, tooltip="Width of the destination crop region; the processed crop is resized to this width."),
-                io.Int.Input("crop_height", default=512, min=1, max=MAX_RESOLUTION, force_input=True, tooltip="Height of the destination crop region; the processed crop is resized to this height."),
-                io.Combo.Input("resize_method", options=_RESIZE_METHODS, default="lanczos", tooltip="Interpolation used when resizing the processed crop to the destination region."),
-                io.Mask.Input("mask", optional=True, tooltip="Optional blend mask for the crop region; disconnected replaces the region completely."),
+                io.Int.Input("crop_width", default=512, min=1, max=MAX_RESOLUTION, force_input=True, tooltip="Width of the area to paste into, in pixels. The cropped image is stretched or shrunk to fit this width."),
+                io.Int.Input("crop_height", default=512, min=1, max=MAX_RESOLUTION, force_input=True, tooltip="Height of the area to paste into, in pixels. The cropped image is stretched or shrunk to fit this height."),
+                io.Combo.Input("resize_method", options=_RESIZE_METHODS, default="lanczos", tooltip="Method used to scale the cropped image to fit the paste area. Use lanczos for sharp details or bilinear for softer scaling."),
+                io.Mask.Input("mask", optional=True, tooltip="Optional mask that controls how the pasted crop blends with the original image. If left unconnected, the whole cropped area is replaced."),
             ],
-            outputs=[io.Image.Output()],
+            outputs=[io.Image.Output(tooltip="The full original image with the edited crop pasted back in.")],
         )
 
     @classmethod
@@ -155,17 +167,18 @@ class UC_ImageAndMaskResize(io.ComfyNode):
             node_id="UC_ImageAndMaskResize",
             display_name="Image and Mask Resize",
             category="utils/image",
+            description="Resizes an image and its matching mask together to a target size or reference image size.",
             inputs=[
-                io.Image.Input("image"),
-                io.Mask.Input("mask"),
-                io.Image.Input("target", tooltip="Reference image whose width and height are used when explicit dimensions are disconnected."),
-                io.Combo.Input("resize_method", options=_RESIZE_METHODS, default="lanczos", tooltip="Interpolation used to resize the image to the target dimensions."),
+                io.Image.Input("image", tooltip="Image to resize."),
+                io.Mask.Input("mask", tooltip="Mask to resize along with the image."),
+                io.Image.Input("target", tooltip="Image whose width and height are copied when no custom width and height are connected."),
+                io.Combo.Input("resize_method", options=_RESIZE_METHODS, default="lanczos", tooltip="Method used to scale the image to the new size. Use lanczos for sharp details or bilinear for softer scaling."),
                 io.Combo.Input("crop", options=["disabled", "center"], default="disabled", tooltip="Center crops while resizing when enabled; disabled stretches directly to the target dimensions."),
-                io.Int.Input("mask_blur_radius", default=0, min=0, max=256, step=1, tooltip="Gaussian blur radius applied to the resized mask; zero disables blur."),
-                io.Int.Input("width", default=512, min=1, max=MAX_RESOLUTION, force_input=True, optional=True, tooltip="Optional output width overriding the target image width."),
-                io.Int.Input("height", default=512, min=1, max=MAX_RESOLUTION, force_input=True, optional=True, tooltip="Optional output height overriding the target image height."),
+                io.Int.Input("mask_blur_radius", default=0, min=0, max=256, step=1, tooltip="How much to soften the mask edges after resizing. 0 keeps the edges sharp; higher values make them softer."),
+                io.Int.Input("width", default=512, min=1, max=MAX_RESOLUTION, force_input=True, optional=True, tooltip="Optional final width in pixels. When connected, this replaces the width from the target image."),
+                io.Int.Input("height", default=512, min=1, max=MAX_RESOLUTION, force_input=True, optional=True, tooltip="Optional final height in pixels. When connected, this replaces the height from the target image."),
             ],
-            outputs=[io.Image.Output(), io.Mask.Output()],
+            outputs=[io.Image.Output(tooltip="Resized image matched to the target or custom width and height."), io.Mask.Output(tooltip="Resized mask matched to the output image size, with optional edge softening.")],
         )
 
     @classmethod
@@ -189,12 +202,12 @@ class UC_ResizeMask(io.ComfyNode):
             display_name="Resize Mask",
             category="utils/mask",
             inputs=[
-                io.Mask.Input("mask"),
-                io.Int.Input("width", default=512, min=0, max=MAX_RESOLUTION, step=1),
-                io.Int.Input("height", default=512, min=0, max=MAX_RESOLUTION, step=1),
+                io.Mask.Input("mask", tooltip="Mask to resize to the requested width and height."),
+                io.Int.Input("width", default=512, min=0, max=MAX_RESOLUTION, step=1, tooltip="Target width in pixels."),
+                io.Int.Input("height", default=512, min=0, max=MAX_RESOLUTION, step=1, tooltip="Target height in pixels."),
                 io.Boolean.Input("keep_proportions", default=False, tooltip="Fits the mask inside the requested width and height while preserving its aspect ratio."),
-                io.Combo.Input("upscale_method", options=_RESIZE_METHODS, default="bilinear", tooltip="Interpolation used to resize the mask."),
-                io.Combo.Input("crop", options=["disabled", "center"], default="disabled", tooltip="Center crops while resizing when enabled; disabled resizes to the calculated dimensions."),
+                io.Combo.Input("upscale_method", options=_RESIZE_METHODS, default="bilinear", tooltip="Method used to resize the mask. Softer options give smoother edges, while sharper options keep crisp edges."),
+                io.Combo.Input("crop", options=["disabled", "center"], default="disabled", tooltip="When set to center, trims the edges from the center so the shape stays natural while resizing. When disabled, stretches the mask to fit the new size."),
             ],
             outputs=[io.Mask.Output(), io.Int.Output("width"), io.Int.Output("height")],
         )
@@ -220,12 +233,12 @@ class UC_BackgroundRemovalPreserveAlpha(io.ComfyNode):
             node_id="UC_BackgroundRemovalPreserveAlpha",
             display_name="Background Removal (Preserve Alpha)",
             category="utils/image",
-            description=("Removes backgrounds while retaining the source resolution and soft alpha. RGBA inputs preserve their existing alpha without running a model."),
+            description=("Removes the background while keeping the original image size and smooth see-through edges. Images that already have transparency keep it as-is without running a model."),
             inputs=[
-                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional Core background-removal model. When connected it overrides the internal BiRefNet/Lucida selector.")),
+                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional background-removal model. Connect one to use it instead of the built-in model chosen below.")),
                 io.Image.Input("image"),
-                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
-                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip=("Optional staged-compositor mask settings. Applies threshold, processing resolution, border cleanup, artifact cleanup, gap fill, feather, and mask resizing. RGBA inputs still preserve their embedded alpha exactly.")),
+                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Downloads automatically from Hugging Face the first time you run it.")),
+                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip=("Optional extra settings to clean up and soften the cutout edges and control processing size. Images that already have transparency keep it unchanged.")),
             ],
             outputs=[io.Image.Output("image", display_name="rgba_image"), io.Mask.Output("mask", display_name="alpha_mask")],
         )
@@ -255,11 +268,11 @@ class UC_FaceRemovalPreserveAlpha(io.ComfyNode):
             node_id="UC_FaceRemovalPreserveAlpha",
             display_name="Face Removal (Preserve Alpha)",
             category="utils/image",
-            description=("Keeps detected faces as expanded straight-RGBA crops and returns their matching alpha masks. Differently sized crops are centered on transparent batch padding."),
+            description=("Finds faces, cuts them out with extra space around them on a see-through background, and also outputs matching face masks. Smaller face crops are centered on clear padding so all outputs share the same size."),
             inputs=[
-                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional Core background-removal model. When connected it overrides the internal BiRefNet/Lucida selector.")),
+                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional background-removal model. Connect one to use it instead of the built-in model chosen below.")),
                 io.Image.Input("image"),
-                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
+                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Downloads automatically from Hugging Face the first time you run it.")),
                 StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True),
                 StagedFaceOptionsType.Input("face_options", display_name="face_options", optional=True),
             ],
@@ -295,20 +308,20 @@ class UC_UnifiedBackgroundReplace(io.ComfyNode):
             display_name="Unified Background Replace",
             category="utils/image",
             inputs=[
-                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, tooltip="Optional Core background-removal model. Uses the internal BiRefNet model when disconnected."),
-                io.Image.Input("background", tooltip="Single image used as the shared output canvas."),
-                io.Float.Input("foreground_scale", default=0.90, min=0.05, max=10.0, step=0.01, tooltip="Fraction of the background's shortest side occupied by the foreground's longest bound. Values above 1 overscale and crop at the canvas edges."),
-                io.Float.Input("long_axis_shift", default=0.0, min=-1.0, max=1.0, step=0.01, tooltip="Position along the background's longest axis: -1 is left/up, 0 is centered, and 1 is right/down."),
-                io.Float.Input("short_axis_shift", default=0.0, min=-1.0, max=1.0, step=0.01, tooltip="Position along the background's shortest axis: -1 is up/left, 0 is centered, and 1 is down/right."),
-                io.Float.Input("mask_threshold", default=0.50, min=0.0, max=1.0, step=0.01, tooltip="Minimum model confidence retained as solid foreground."),
-                io.Int.Input("border_cleanup_width", default=2, min=0, max=64, step=1, advanced=True, tooltip="Width of the source-edge strip where weak foreground predictions are removed."),
-                io.Int.Input("artifact_cleanup_radius", default=2, min=0, max=64, step=1, advanced=True, tooltip="Opening radius used to remove small and thin mask artifacts."),
-                io.Int.Input("gap_fill_radius", default=2, min=0, max=64, step=1, advanced=True, tooltip="Closing radius used to fill small cracks and holes in the foreground."),
-                io.Int.Input("feather_radius", default=2, min=0, max=64, step=1, advanced=True, tooltip="Inward edge softness; the foreground interior remains fully opaque."),
+                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, tooltip="Optional background-removal model. Uses the built-in BiRefNet model when nothing is connected."),
+                io.Image.Input("background", tooltip="Single image used as the background behind every cutout. Its size sets the output size."),
+                io.Float.Input("foreground_scale", default=0.90, min=0.05, max=10.0, step=0.01, tooltip="Size of the cutout compared to the shorter side of the background. Raise it to make the subject bigger; values above 1 enlarge it past the edges and trim what sticks out."),
+                io.Float.Input("long_axis_shift", default=0.0, min=-1.0, max=1.0, step=0.01, tooltip="Moves the cutout along the longer side of the background. Use -1 for left (or top on tall images), 0 for center, and 1 for right (or bottom)."),
+                io.Float.Input("short_axis_shift", default=0.0, min=-1.0, max=1.0, step=0.01, tooltip="Moves the cutout along the shorter side of the background. Use -1 for top (or left on tall images), 0 for center, and 1 for bottom (or right)."),
+                io.Float.Input("mask_threshold", default=0.50, min=0.0, max=1.0, step=0.01, tooltip="Cutoff for what counts as part of the subject. Raise it to cut away more background (risks trimming thin edges); lower it to keep more of the subject."),
+                io.Int.Input("border_cleanup_width", default=2, min=0, max=64, step=1, advanced=True, tooltip="How many pixels inward from the image edges to clear out faint leftover background bits. Set to 0 to turn off."),
+                io.Int.Input("artifact_cleanup_radius", default=2, min=0, max=64, step=1, advanced=True, tooltip="Removes tiny stray specks and thin lines from the cutout edges. Raise it for stronger cleanup, or set to 0 to keep everything."),
+                io.Int.Input("gap_fill_radius", default=2, min=0, max=64, step=1, advanced=True, tooltip="Fills small cracks and pinholes inside the cutout. Raise it to patch larger gaps, or set to 0 to turn off."),
+                io.Int.Input("feather_radius", default=2, min=0, max=64, step=1, advanced=True, tooltip="Softens the outer edge of the cutout inward so it blends smoothly with the background. The inside of the subject stays completely solid; 0 gives a hard edge."),
                 io.Combo.Input("image_resize_method", options=_COMPOSITE_RESIZE_METHODS, default="auto", advanced=True, tooltip=_IMAGE_RESIZE_TOOLTIP),
                 io.Combo.Input("mask_resize_method", options=_COMPOSITE_RESIZE_METHODS, default="auto", advanced=True, tooltip=_MASK_RESIZE_TOOLTIP),
-                io.Float.Input("workspace_padding", default=0.5, min=0.0, max=1.0, step=0.05, advanced=True, tooltip="Permitted off-canvas placement margin, up to 25% of each background axis."),
-                io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="Images to isolate, resize, and position over the background; each flattened image produces an independent output."),
+                io.Float.Input("workspace_padding", default=0.5, min=0.0, max=1.0, step=0.05, advanced=True, tooltip="How far outside the background edges you are allowed to place the cutout (up to 25% of each side). Set to 0 to keep it inside the image."),
+                io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="Subject images to cut out, resize, and place onto the background. Each input image makes its own separate output image."),
             ],
             outputs=[io.Image.Output("images"), io.Mask.Output("masks")],
         )
@@ -414,15 +427,15 @@ class UC_StagedLayeredBackgroundCompositeOptions(io.ComfyNode):
             display_name="Staged Composite Options",
             category="utils/image",
             inputs=[
-                io.Float.Input("mask_threshold", default=0.5, min=0, max=1, step=0.01, tooltip=("Threshold removal-model masks and determine tight bounds for embedded alpha. Embedded alpha values inside those bounds remain unchanged.")),
+                io.Float.Input("mask_threshold", default=0.5, min=0, max=1, step=0.01, tooltip=("Sets the cutoff for what the model keeps as the subject. For images that already have transparency, it only finds the outer box around the subject and leaves the transparency inside unchanged.")),
                 io.Int.Input("border_cleanup_width", default=2, min=0, max=64, tooltip=_BORDER_CLEANUP_TOOLTIP),
                 io.Int.Input("artifact_cleanup_radius", default=2, min=0, max=64, tooltip=_ARTIFACT_CLEANUP_TOOLTIP),
                 io.Int.Input("gap_fill_radius", default=2, min=0, max=64, tooltip=_GAP_FILL_TOOLTIP),
                 io.Int.Input("feather_radius", default=2, min=0, max=64, tooltip=_FEATHER_TOOLTIP),
                 io.Combo.Input("image_resize_method", options=_COMPOSITE_RESIZE_METHODS, default="auto", tooltip=_IMAGE_RESIZE_TOOLTIP),
                 io.Combo.Input("mask_resize_method", options=_COMPOSITE_RESIZE_METHODS, default="auto", tooltip=_MASK_RESIZE_TOOLTIP),
-                io.Float.Input("foreground_blend", default=1.0, min=0.0, max=1.0, step=0.01, tooltip=("1.0 is fully foreground; 0.0 is a 50/50 normal blend where another foreground or face is underneath. Background-only areas remain fully foreground.")),
-                io.Int.Input("mask_processing_resolution", default=0, min=0, max=65536, step=64, advanced=True, tooltip=("Longest edge used for background-removal mask refinement. 0 uses the connected model's native image_size. Original-resolution RGB is preserved.")),
+                io.Float.Input("foreground_blend", default=1.0, min=0.0, max=1.0, step=0.01, tooltip=("How strongly this cutout shows when it overlaps another cutout or face. 1.0 shows it completely solid; 0.0 blends it 50/50 with what is underneath. Areas over just the background stay solid.")),
+                io.Int.Input("mask_processing_resolution", default=0, min=0, max=65536, step=64, advanced=True, tooltip=("Size of the longest side used when cleaning up the cutout edges. Leave at 0 to use the model's default size. Your final image keeps its full original detail.")),
             ],
             outputs=[StagedBackgroundOptionsType.Output(display_name="background_options")],
         )
@@ -442,13 +455,13 @@ class UC_StagedMediaPipeFaceOptions(io.ComfyNode):
             display_name="Staged MediaPipe Face Options",
             category="utils/image",
             inputs=[
-                io.Float.Input("detection_threshold", default=0.55, min=0, max=1, step=0.01, tooltip="Minimum MediaPipe confidence required to retain a detected face."),
-                io.Int.Input("maximum_faces", default=16, min=1, max=16, tooltip="Maximum detected faces retained from each foreground image."),
-                io.Int.Input("bbox_expansion", default=64, min=0, max=MAX_RESOLUTION, tooltip="Pixels added around each detected face box before extraction."),
+                io.Float.Input("detection_threshold", default=0.55, min=0, max=1, step=0.01, tooltip="How sure the detector must be to count a face. Raise it to ignore false matches; lower it to catch harder-to-see faces."),
+                io.Int.Input("maximum_faces", default=16, min=1, max=16, tooltip="Most faces to keep from each input image."),
+                io.Int.Input("bbox_expansion", default=64, min=0, max=MAX_RESOLUTION, tooltip="Extra pixels added on every side of each found face box before cutting it out."),
                 io.Int.Input("mask_expansion", default=0, min=-MAX_RESOLUTION, max=MAX_RESOLUTION, tooltip="Pixels used to grow the face mask; negative values shrink it."),
-                io.Int.Input("face_feather_radius", default=0, min=0, max=512, tooltip="Optional inward softness applied to the extracted face-mask edge; 0 preserves the expanded mask boundary."),
-                io.Float.Input("initial_face_scale", default=0.25, min=0.05, max=10, step=0.01, tooltip="Initial face-layer size relative to the background's shortest side."),
-                io.Float.Input("face_blend", default=1.0, min=0.0, max=1.0, step=0.01, tooltip=("1.0 is fully face; 0.0 is a 50/50 normal blend where another foreground or face is underneath. Background-only areas remain fully face.")),
+                io.Int.Input("face_feather_radius", default=0, min=0, max=512, tooltip="Softens the outer edge of each face cutout inward so it blends smoothly. Set to 0 for a sharp edge."),
+                io.Float.Input("initial_face_scale", default=0.25, min=0.05, max=10, step=0.01, tooltip="Starting size of each face cutout compared to the shorter side of the background. Larger values make the faces start out bigger."),
+                io.Float.Input("face_blend", default=1.0, min=0.0, max=1.0, step=0.01, tooltip=("How strongly each face shows when it overlaps another cutout or face. 1.0 shows the face completely solid; 0.0 blends it 50/50 with what is underneath. Areas over just the background stay solid.")),
             ],
             outputs=[StagedFaceOptionsType.Output(display_name="face_options")],
         )
@@ -470,12 +483,12 @@ class UC_StagedMediaPipeFaceBackgroundComposite(io.ComfyNode):
             node_id="UC_StagedMediaPipeFaceBackgroundComposite",
             display_name="Staged Face Background Composite",
             category="utils/image",
-            description=("Automatically retains face-aware foreground cutouts while source pixels and staging settings remain unchanged. Placement edits reuse the retained images and masks without rerunning either model."),
+            description=("Saves your face and subject cutouts as long as the input images and cutout settings stay the same. Moving or resizing layers reuses those saved cutouts without running either model again."),
             inputs=[
                 io.Image.Input("background"),
                 StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True),
                 StagedFaceOptionsType.Input("face_options", display_name="face_options", optional=True),
-                io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Frontend-managed staging request; ordinary composition validates and reuses retained cutouts automatically."),
+                io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Controlled automatically by the editor buttons. Normally checks if your saved cutouts are still up to date and reuses them without running the model again."),
                 io.String.Input("placement_data", default='{"version":3,"workspace_padding":0.5,"layers":{}}', advanced=True),
                 io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr"),
                 io.Autogrow.Input("foreground_images", template=foreground_template),
@@ -525,20 +538,20 @@ class UC_StagedLayeredBackgroundComposite(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        foreground_template = io.Autogrow.TemplatePrefix(io.Image.Input("foreground", lazy=True, tooltip="Foreground image to isolate and retain as a placeable layer."), prefix="foreground_", min=1, max=50)
+        foreground_template = io.Autogrow.TemplatePrefix(io.Image.Input("foreground", lazy=True, tooltip="Subject image to cut out and save as a layer you can move and resize."), prefix="foreground_", min=1, max=50)
         return io.Schema(
             node_id="UC_StagedLayeredBackgroundComposite",
             display_name="Staged Background Composite",
-            description=("Automatically rebuilds retained cutouts when foreground pixels or mask-generation settings change. Background and placement edits reuse the retained images and masks without rerunning background removal."),
+            description=("Saves your subject cutouts and only rebuilds them when the subject images or cutout settings change. Changing the background or moving layers reuses those saved cutouts without running background removal again."),
             category="utils/image",
             inputs=[
-                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional external Core background-removal model. When connected it overrides the internal BiRefNet/Lucida selector.")),
-                io.Image.Input("background", tooltip="Single image used as the scene canvas."),
-                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip=("Optional Staged Composite Options. Uses the option node defaults when disconnected.")),
-                io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip=("Frontend-managed staging request. Ordinary composition fingerprints foregrounds and reuses valid cutouts; the editor's Run Staging action forces a preview refresh.")),
-                io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True, tooltip="Versioned per-layer placement data managed by the LiteGraph scene editor."),
-                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Internal model used when background_removal_model_opt is disconnected. Auto-downloads from Hugging Face on first use.")),
-                io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="Foregrounds staged and composited from foreground_0 at the back to the highest socket at the front."),
+                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional background-removal model. Connect one to use it instead of the built-in model chosen below.")),
+                io.Image.Input("background", tooltip="Single image used as the background. Its size sets the output size."),
+                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip=("Optional extra settings for cutout cleanup, edge softness, blending, and resizing. Uses default settings when nothing is connected.")),
+                io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip=("Controlled automatically by the editor buttons. Normally checks if your subject images changed and reuses saved cutouts; clicking Run Staging forces a fresh preview.")),
+                io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True, tooltip="Saved position, size, and order for each layer, updated automatically when you drag items in the editor."),
+                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Downloads automatically from Hugging Face the first time you run it.")),
+                io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="Subject images stacked in order: foreground_0 sits at the back, and higher numbers sit in front."),
             ],
             outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="boxes"), io.Mask.Output("layer_masks", display_name="layer_masks")],
             hidden=[io.Hidden.unique_id],
@@ -613,12 +626,12 @@ class UC_StagedIndividualComposites(io.ComfyNode):
             node_id="UC_StagedIndividualComposites",
             display_name="Staged Individual Composites",
             category="utils/image",
-            description=("Automatically retains foreground cutouts and returns one full background composite per included foreground. Placement edits reuse cached images and masks."),
+            description=("Saves each subject cutout and outputs one separate image of each subject placed on the background. Moving or resizing layers reuses the saved cutouts without running the model again."),
             inputs=[
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True),
                 io.Image.Input("background"),
-                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip="foreground_blend is ignored because each result contains one foreground."),
-                io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Frontend-managed staging request; retained cutouts are validated automatically."),
+                StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip="Optional extra settings for cutout cleanup, edge softness, and resizing. The foreground_blend setting is ignored here because each output only has one subject."),
+                io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Controlled automatically by the editor buttons. Normally checks if your saved cutouts are still up to date and reuses them."),
                 io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True),
                 io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr"),
                 io.Autogrow.Input("foreground_images", template=foreground_template),
@@ -679,14 +692,14 @@ class UC_LayeredBackgroundComposite(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        foreground_template = io.Autogrow.TemplatePrefix(io.Image.Input("foreground", tooltip="Foreground image to isolate and add as a placeable layer."), prefix="foreground_", min=1, max=50)
+        foreground_template = io.Autogrow.TemplatePrefix(io.Image.Input("foreground", tooltip="Subject image to cut out and add as a layer you can move and resize."), prefix="foreground_", min=1, max=50)
         return io.Schema(
             node_id="UC_LayeredBackgroundComposite",
             display_name="Layered Background Composite",
             category="utils/image",
             inputs=[
-                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, tooltip="Optional Core background-removal model. Uses the internal BiRefNet model when disconnected."),
-                io.Image.Input("background", tooltip="Single image used as the scene canvas."),
+                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, tooltip="Optional background-removal model. Uses the built-in BiRefNet model when nothing is connected."),
+                io.Image.Input("background", tooltip="Single image used as the background. Its size sets the output size."),
                 io.Float.Input("mask_threshold", default=0.50, min=0.0, max=1.0, step=0.01, tooltip=_MASK_THRESHOLD_TOOLTIP),
                 io.Int.Input("border_cleanup_width", default=2, min=0, max=64, step=1, advanced=True, tooltip=_BORDER_CLEANUP_TOOLTIP),
                 io.Int.Input("artifact_cleanup_radius", default=2, min=0, max=64, step=1, advanced=True, tooltip=_ARTIFACT_CLEANUP_TOOLTIP),
@@ -694,8 +707,8 @@ class UC_LayeredBackgroundComposite(io.ComfyNode):
                 io.Int.Input("feather_radius", default=2, min=0, max=64, step=1, advanced=True, tooltip=_FEATHER_TOOLTIP),
                 io.Combo.Input("image_resize_method", options=_COMPOSITE_RESIZE_METHODS, default="auto", advanced=True, tooltip=_IMAGE_RESIZE_TOOLTIP),
                 io.Combo.Input("mask_resize_method", options=_COMPOSITE_RESIZE_METHODS, default="auto", advanced=True, tooltip=_MASK_RESIZE_TOOLTIP),
-                io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True, tooltip="Versioned per-layer placement data managed by the LiteGraph scene editor."),
-                io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="One image per socket, composited from foreground_0 at the back to the highest socket at the front."),
+                io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True, tooltip="Saved position, size, and order for each layer, updated automatically when you drag items in the editor."),
+                io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="One subject image per slot, stacked in order: foreground_0 sits at the back, and higher numbers sit in front."),
             ],
             outputs=[io.Image.Output("image"), io.Mask.Output("mask")],
         )
@@ -805,10 +818,10 @@ class UC_MediaPipeFaceCompositeOptions(io.ComfyNode):
             category="utils/image",
             inputs=[
                 io.Int.Input("bbox_expansion", default=64, min=0, max=MAX_RESOLUTION, step=1),
-                io.Int.Input("mask_expansion", default=0, min=-MAX_RESOLUTION, max=MAX_RESOLUTION, step=1, tooltip="Pixels used to expand (positive) or contract (negative) the face mask. Automatically preserves nose and profile features based on distance to the nose landmark."),
-                io.Int.Input("feather_radius", default=8, min=-512, max=512, step=1, tooltip="Radius used to feather the face mask boundary. Automatically preserves crisp facial feature edges near the nose landmark."),
-                io.Float.Input("source_warp_strength", default=1.0, min=-10.0, max=10.0, step=0.01, tooltip="Strength of thin-plate-spline warping applied to the donor face towards the target facial shape (default 1.0 = donor adapts to target head geometry, negative values reverse the adaptation)."),
-                io.Float.Input("target_warp_strength", default=0.0, min=-10.0, max=10.0, step=0.01, tooltip="Strength of thin-plate-spline warping applied to the target recipient face towards the donor face shape (default 0.0 = recipient head/neck undistorted, negative values reverse the adaptation)."),
+                io.Int.Input("mask_expansion", default=0, min=-MAX_RESOLUTION, max=MAX_RESOLUTION, step=1, tooltip="Number of pixels to grow (positive) or shrink (negative) the face cutout. Automatically keeps the nose and side of the face protected so they do not get cut off."),
+                io.Int.Input("feather_radius", default=8, min=-512, max=512, step=1, tooltip="How softly the face cutout edges blend into the other face. Automatically keeps sharp details around the nose."),
+                io.Float.Input("source_warp_strength", default=1.0, min=-10.0, max=10.0, step=0.01, tooltip="How much to stretch the new face to match the shape of the target face. At 1.0 (default), the new face matches the target face shape; at 0.0, it keeps its original shape; negative values push it the opposite way."),
+                io.Float.Input("target_warp_strength", default=0.0, min=-10.0, max=10.0, step=0.01, tooltip="How much to stretch the target face to match the shape of the new face. At 0.0 (default), the target head and neck stay unchanged; higher values pull them toward the new face shape; negative values push them the opposite way."),
                 io.Int.Input("warp_decay_radius", default=64, min=1, max=MAX_RESOLUTION, step=1),
                 io.Float.Input("score_thresh", default=0.25, min=0.0, max=1.0, step=0.01),
             ],
@@ -829,15 +842,15 @@ class UC_MediaPipeFaceComposite(io.ComfyNode):
             node_id="UC_MediaPipeFaceComposite",
             display_name="MediaPipe Face Composite",
             category="utils/image",
-            description="Composites the largest source face into the largest target face using full-range MediaPipe detection.",
+            description="Blends the biggest face from the first image onto the biggest face in the second image using MediaPipe face detection.",
             inputs=[
-                FaceDetectionType.Input("face_detection_model", display_name="face_detection_model_opt", optional=True, tooltip="Optional Core MediaPipe face model. Uses mediapipe_face_fp32.safetensors when disconnected."),
-                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, tooltip="Optional Core background-removal model. Uses the internal BiRefNet model when disconnected."),
-                io.Image.Input("source"),
-                io.Image.Input("target"),
+                FaceDetectionType.Input("face_detection_model", display_name="face_detection_model_opt", optional=True, tooltip="Optional MediaPipe face-detection model. Uses the built-in mediapipe_face_fp32.safetensors model when nothing is connected."),
+                io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, tooltip="Optional background-removal model. Leave disconnected to use the built-in background remover automatically."),
+                io.Image.Input("source", tooltip="Source image to copy from or place onto the target."),
+                io.Image.Input("target", tooltip="Target image that receives the result."),
                 FaceCompositeOptionsType.Input("options", optional=True),
             ],
-            outputs=[io.Image.Output("image"), io.Image.Output("face_crop", display_name="face_crop")],
+            outputs=[io.Image.Output("image", tooltip="Final combined image."), io.Image.Output("face_crop", display_name="face_crop", tooltip="Cropped image of the detected face region.")],
         )
 
     @classmethod
@@ -932,28 +945,25 @@ class UC_CreateBoundingBoxes(io.ComfyNode):
             node_id="UC_CreateBoundingBoxes",
             display_name="Create Bounding Boxes (Nodes 1.0)",
             category="utils/image",
-            description=("Draw, move, resize, and label bounding boxes directly on an interactive Nodes 1.0 canvas. Outputs layout prompt elements for FLUX.3 Layout Prompt and Ideogram JSON prompts, pixel-space bounding boxes, and a rendered preview image."),
+            description=("Draw, move, resize, and label boxes on an interactive canvas. Outputs layout items for FLUX.3 and Ideogram prompts, pixel boxes, and a preview image."),
             inputs=[
                 io.Image.Input("background", optional=True, tooltip=("Optional reference image displayed behind the bounding-box canvas and dimmed in the rendered preview output.")),
-                io.MultiType.Input("bboxes", [io.BoundingBox, io.Array, io.String], optional=True, tooltip=("Optional upstream bounding boxes, prompt layout elements, or JSON string to seed the canvas. When the upstream value changes, it initializes the canvas; manual canvas edits stay active until a new upstream value arrives.")),
+                io.MultiType.Input("bboxes", [io.BoundingBox, io.Array, io.String], optional=True, tooltip=("Optional starting boxes, layout items, or JSON text to load onto the canvas. Your manual edits stay until this connected input changes.")),
                 io.Int.Input("width", default=0, min=0, max=16384, step=16, tooltip=("Width of the canvas and pixel grid. Leave at 0 to match the connected background image width (or 1024 when no background is connected).")),
                 io.Int.Input("height", default=0, min=0, max=16384, step=16, tooltip=("Height of the canvas and pixel grid. Leave at 0 to match the connected background image height (or 1024 when no background is connected).")),
                 io.Combo.Input(
                     "input_coord_space",
-                    options=["gemini_0_to_1000", "qwen_0_to_1000", "moss_centered_pixels"],
+                    options=INPUT_COORD_SPACE_OPTIONS,
                     default="gemini_0_to_1000",
-                    tooltip=("Format of incoming JSON bounding boxes connected to bboxes. Use gemini_0_to_1000 for Gemini "
-                             "layout JSON outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local "
-                             "Qwen3-VL / Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or "
-                             "moss_centered_pixels when feeding an already-converted MOSS-Image layout prompt."),
+                    tooltip=INPUT_COORD_SPACE_TOOLTIP,
                 ),
-                io.String.Input("box_data", default='{"version":1,"boxes":[],"last_incoming":null}', advanced=True, tooltip=("Serialized bounding-box list and metadata managed by the Nodes 1.0 interactive canvas editor.")),
+                io.String.Input("box_data", default='{"version":1,"boxes":[],"last_incoming":null}', advanced=True, tooltip=("Saved box positions and labels managed automatically by the canvas editor. You normally do not need to edit this by hand.")),
             ],
             outputs=[
                 io.Image.Output("preview", display_name="preview", tooltip="Preview image showing the dimmed background or canvas with numbered boxes, labels, and swatches."),
-                io.BoundingBox.Output("bboxes", display_name="bboxes", tooltip="Pixel bounding boxes aligned to the resolved canvas width and height."),
-                io.Array.Output("elements", display_name="elements", tooltip=("Layout elements ready to connect to FLUX.3 Layout Prompt (referenced as <obj_1>, <obj_2>, ...) or Build JSON Prompt (Ideogram).")),
-                io.String.Output("moss_prompt", display_name="moss_prompt", tooltip=("Ready-to-encode MOSS-Image layout JSON prompt with centered pixel box coordinates aligned to the resolved canvas width and height.")),
+                io.BoundingBox.Output("bboxes", display_name="bboxes", tooltip="Box positions in pixels, matched to the final canvas width and height."),
+                io.Array.Output("elements", display_name="elements", tooltip=("Layout items for FLUX.3 Layout Prompt (refer to boxes as <obj_1>, <obj_2>, and so on) or Build JSON Prompt (Ideogram).")),
+                io.String.Output("moss_prompt", display_name="moss_prompt", tooltip=("Finished MOSS-Image layout JSON prompt with centered box positions matched to the final canvas size.")),
             ],
             is_output_node=True,
         )
@@ -974,25 +984,22 @@ class UC_MOSSImageBBoxConvert(io.ComfyNode):
             node_id="UC_MOSSImageBBoxConvert",
             display_name="MOSS-Image BBox Coordinate Convert",
             category="utils/image",
-            description=("Converts Gemini layout JSON or Create Bounding Boxes elements into a ready-to-encode MOSS-Image layout JSON prompt with centered pixel box coordinates matched to your image or target canvas size."),
+            description=("Turns Gemini layout JSON or Create Bounding Boxes items into a MOSS-Image layout JSON prompt matched to your image or canvas size."),
             inputs=[
-                io.String.Input("prompt", multiline=True, dynamic_prompts=False, default="", tooltip=("Connect Gemini's structured JSON text output here (or enter a scene summary caption when connecting boxes through the elements input).")),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=False, default="", tooltip=("Paste or connect Gemini's JSON layout text here, or write a short scene description if you connect boxes to elements.")),
                 io.Image.Input("image", optional=True, tooltip="Optional reference image used to automatically set width and height when they are left at 0."),
-                io.Array.Input("elements", optional=True, tooltip="Optional elements list from Create Bounding Boxes to override or supply the layout boxes."),
+                io.Array.Input("elements", optional=True, tooltip="Optional box items from Create Bounding Boxes to supply or replace the boxes from prompt."),
                 io.Int.Input("width", default=0, min=0, max=16384, step=16, tooltip="Target canvas width in pixels. Leave at 0 to match the connected image width (or 1024 when no image is connected)."),
                 io.Int.Input("height", default=0, min=0, max=16384, step=16, tooltip="Target canvas height in pixels. Leave at 0 to match the connected image height (or 1024 when no image is connected)."),
                 io.Combo.Input(
                     "input_coord_space",
-                    options=["gemini_0_to_1000", "qwen_0_to_1000", "moss_centered_pixels"],
+                    options=INPUT_COORD_SPACE_OPTIONS,
                     default="gemini_0_to_1000",
-                    tooltip=("Format of the incoming JSON boxes in prompt. Use gemini_0_to_1000 for Gemini layout JSON "
-                             "outputs ([ymin, xmin, ymax, xmax] on a 0 to 1000 grid), qwen_0_to_1000 for local Qwen3-VL / "
-                             "Qwen3.5 JSON outputs ([xmin, ymin, xmax, ymax] on a 0 to 1000 grid), or moss_centered_pixels "
-                             "when feeding an already-converted MOSS-Image layout prompt."),
+                    tooltip=INPUT_COORD_SPACE_TOOLTIP,
                 ),
-                io.String.Input("character_boxes", default="", optional=True, tooltip=("Optional 1-based box numbers (such as '1, 3') to mark as character boxes when boxes come from Create Bounding Boxes elements or Ideogram JSON. Leave empty when feeding Gemini MOSS JSON.")),
+                io.String.Input("character_boxes", default="", optional=True, tooltip=("Optional box numbers starting at 1 (for example, '1, 3') to mark as characters when using Create Bounding Boxes items or Ideogram JSON. Leave blank for Gemini MOSS JSON.")),
             ],
-            outputs=[io.String.Output("moss_prompt", display_name="moss_prompt", tooltip="Ready-to-encode MOSS-Image layout JSON prompt with centered pixel box coordinates. Connect directly to your MOSS-Image text encoder.")],
+            outputs=[io.String.Output("moss_prompt", display_name="moss_prompt", tooltip="Finished MOSS-Image layout JSON prompt with centered box positions, ready to connect to your MOSS-Image text encoder.")],
         )
 
     @classmethod

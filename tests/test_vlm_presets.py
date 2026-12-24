@@ -1212,7 +1212,7 @@ def test_minimax_h3_scene_image_any2va_contract():
         # assert "do not create a `<Video N>` tag from an image or unreferenced video" in instruction
         # assert "Conditional User-Instructed Reference Rule:" in instruction
         # assert "referenced from <Picture N>" in instruction
-        # assert "Variant D — First-Frame Anchor / Dual First-Frame + Multi-Picture Reference Intent" in instruction
+        # assert "Variant D: First-Frame Anchor / Dual First-Frame + Multi-Picture Reference Intent" in instruction
         # assert "<Picture 1> is the fixed first frame anchor at 00.00s." in instruction
         # assert "referenced from <Picture 1> and <Picture 2>." in instruction
         # assert "[keyframe completion + reference generation]" in instruction
@@ -1459,12 +1459,13 @@ def test_moss_image_json_preset_contract():
         instruction = vlm_presets.system_instructions_vlm[key]
         assert '"summary":{"meta":["..."],"canvas":"single","caption":"..."}' in instruction
         assert '"bbox_coord_space":"abs_centralized"' in instruction
-        assert '"bbox_format":"yxyx"' in instruction
         assert '"label":"character"' in instruction
         if key.endswith("_qwen"):
+            assert '"bbox_format":"xyxy"' in instruction
             assert "[xmin, ymin, xmax, ymax]" in instruction
             assert "[ymin, xmin, ymax, xmax]" not in instruction
         else:
+            assert '"bbox_format":"yxyx"' in instruction
             assert "[ymin, xmin, ymax, xmax]" in instruction
         assert key in options
         sys_text, resp_schema = vlm_nodes.UC_VLMSysInstrPresets.execute(key).args
@@ -1547,7 +1548,6 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
             collection = module.system_instructions_vlm if hasattr(module, "system_instructions_vlm") else module.motion_system_instructions_vlm
             inst = collection[key]
             assert "[SPEECH]: <Subject {N}> (S{x})" in inst, key
-            assert "## Dialogue Pacing Constraints" in inst and "Default baseline: 4.0-4.5 SPS." in inst, key
             assert "independent of <Subject N> numbering" in inst and "<Subject 2> (S1)" in inst, key
             assert "[SPEECH]: (S1)" not in inst, key
             assert "schema [SPEECH]: <Subject N> (Sx) `<d>`[Language]" in inst, key
@@ -1557,7 +1557,7 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
         collection = module.system_instructions_vlm if hasattr(module, "system_instructions_vlm") else module.motion_system_instructions_vlm
         for key in H3_CAMERA_CONTINUITY_PRESETS:
             inst = collection[key]
-            assert "opera, operatic arias" in inst, key
+            assert "encompassing solo or group singing and foreign-language lyrics" in inst, key
             assert "never misclassified as instrumental music" in inst, key
             assert "The segment introducing [Shot N] dictates the camera framing and shot scale" in inst, key
             assert "Intermediate segments inherit that framing automatically and must never" in inst, key
@@ -1584,4 +1584,3 @@ def test_minimax_h3_camera_motion_forbids_destination_and_arbitrary_examples():
     schema_src = (CUSTOM_NODE_ROOT / "helpers" / "minimax_h3_response_schema_helpers.py").read_text(encoding="utf-8")
     assert "Never state a destination angle, end framing, or reveal target" in schema_src
     assert "without stating a destination angle, end framing, or reveal target" in schema_src
-

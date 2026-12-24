@@ -2,6 +2,7 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import {
   droppedImageFiles,
+  ensureAudioUploadPlayerInput,
   retainPropertyAssignedImage,
   uploadDroppedImages,
 } from "./load_image_alpha.js";
@@ -9,6 +10,10 @@ import {
 app.registerExtension({
   name: "ComfyUI.UtilsCollection.LoadImageAlphaCompatibility",
   async beforeRegisterNodeDef(nodeType, nodeData) {
+    if (nodeData.name === "UC_LoadAudio") {
+      ensureAudioUploadPlayerInput(nodeData);
+      return;
+    }
     if (nodeData.name !== "UC_LoadImageWithAlpha") return;
 
     const onNodeCreated = nodeType.prototype.onNodeCreated;

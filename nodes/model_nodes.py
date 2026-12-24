@@ -56,8 +56,8 @@ class UC_WhisperLoader(io.ComfyNode):
             node_id="UC_WhisperLoader",
             display_name="Whisper Loader",
             category="utils/audio",
-            description="Loads native Whisper safetensors through UEL and ComfyUI model management.",
-            inputs=[io.Combo.Input("model_name", options=list(WHISPER_MODELS), default="base", tooltip="Uses models/whisper. Executing downloads only the selected model if missing.")],
+            description="Loads a Whisper speech-to-text model for transcribing or translating audio.",
+            inputs=[io.Combo.Input("model_name", options=list(WHISPER_MODELS), default="base", tooltip="Choose a Whisper model from models/whisper. Running this node downloads only the chosen model if you do not have it yet.")],
             outputs=[WhisperModel.Output("whisper_model")],
         )
 
@@ -74,20 +74,20 @@ class UC_WhisperTranscribe(io.ComfyNode):
             node_id="UC_WhisperTranscribe",
             display_name="Whisper Transcribe",
             category="utils/audio",
-            description="Transcribes full recordings or translates speech to English; one aligned result per audio batch item.",
+            description="Turns speech in audio clips into written text or English translation, outputting one result for each clip.",
             inputs=[
                 WhisperModel.Input("whisper_model"),
-                io.Audio.Input("audio"),
-                io.Combo.Input("task", options=["transcribe", "translate"], default="transcribe"),
+                io.Audio.Input("audio", tooltip="Connect the audio clip or clips you want to turn into text."),
+                io.Combo.Input("task", options=["transcribe", "translate"], default="transcribe", tooltip="Choose 'transcribe' to write out the spoken words in the same language, or 'translate' to turn them into English."),
                 io.Combo.Input("language", options=["auto", *WHISPER_LANGUAGES], default="auto", tooltip="Spoken language code, or automatic detection. Translation outputs English."),
-                io.Boolean.Input("word_timestamps", default=True, optional=True, tooltip="Compute cross-attention alignment. Adds words with start/end seconds and confidence to each segment; required for syllable-counted phrase lines."),
-                io.Combo.Input("timestamp_format", options=list(VIDEO_FRAME_TIMESTAMP_FORMATS), default="00.000s", optional=True, tooltip="Timestamp formatting for formatted phrase lines, matching the timeline nodes."),
+                io.Boolean.Input("word_timestamps", default=True, optional=True, tooltip="Find the exact start and end time of every word. Turn on if you want timed word lists or formatted phrase lines."),
+                io.Combo.Input("timestamp_format", options=list(VIDEO_FRAME_TIMESTAMP_FORMATS), default="00.000s", optional=True, tooltip="Choose how time labels look in the formatted phrase output (for example: 00.000s)."),
             ],
             outputs=[
-                io.String.Output("text", is_output_list=True),
-                io.String.Output("segments", is_output_list=True, tooltip="JSON array of start/end seconds and text. With word timestamps enabled, each segment also has words containing word, start, end, and probability."),
-                io.String.Output("language", is_output_list=True),
-                io.String.Output("formatted_transcription", is_output_list=True, tooltip="Word-timed phrases split before uppercase words and after punctuation, partitioned into 4–6 syllable lines with [start–end] timestamps matching H3 Reference Video Components."),
+                io.String.Output("text", is_output_list=True, tooltip="Full written text from each audio clip."),
+                io.String.Output("segments", is_output_list=True, tooltip="Structured list of lines with start/end times and text. When word timestamps are on, each line also lists every word, its timing, and how sure the model is."),
+                io.String.Output("language", is_output_list=True, tooltip="The spoken language detected or chosen for each audio clip."),
+                io.String.Output("formatted_transcription", is_output_list=True, tooltip="Short 4–6 syllable phrase lines labeled with [start–end] times, broken up neatly at punctuation and capital letters."),
             ],
         )
 
@@ -179,11 +179,11 @@ class UC_MiniMaxH3RefExtract(io.ComfyNode):
             inputs=[
                 io.Image.Input("images", tooltip="Image mode fuses the batch into one reference. Video mode treats the batch as one 24 fps clip; provide at least five frames."),
                 io.Vae.Input("vae", display_name="visual_vae", tooltip="Connect the MiniMax H3 video VAE for both images and video."),
-                io.DynamicCombo.Input("media_type", options=media_type_options, tooltip="Choose image to fuse multiple stills into one reference, or video for one temporal clip."),
+                io.DynamicCombo.Input("media_type", options=media_type_options, tooltip="Choose 'image' to combine still pictures into one reference, or 'video' to turn a sequence of frames into one video clip reference."),
                 io.String.Input("description", default="", multiline=True, dynamic_prompts=False, tooltip="Optional notes to save with the reference. These notes do not change your prompt."),
-                io.Clip.Input("clip", optional=True, tooltip="Optional MiniMax H3 qwen3vl_32b encoder. Stores independently encoded Qwen conditioning with each visual reference."),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, optional=True, tooltip="Qwen image target. 256–4096 resizes; other values keep original resolution. Used only with clip."),
-                io.Int.Input("vlm_reference_start", default=17, min=17, step=1, optional=True, tooltip="Qwen Picture/Video number stored in this fused reference. Use distinct numbers when combining refs extracted in separate runs."),
+                io.Clip.Input("clip", optional=True, tooltip="Optional MiniMax H3 text/vision encoder. Connect this to save extra prompt-side understanding inside each reference."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, optional=True, tooltip="Size in pixels to resize images before the optional encoder reads them (256–4096). Values outside that range keep the original size. Only used when clip is connected."),
+                io.Int.Input("vlm_reference_start", default=17, min=17, step=1, optional=True, tooltip="Starting label number for this saved reference. Pick different numbers if you combine references created in separate runs so they do not clash."),
                 io.Boolean.Input("fuse_images", default=True, optional=True, tooltip="When multiple images are provided: True fuses them into a single blended reference; False creates separate references for each image."),
             ],
             outputs=[MiniMaxH3Ref.Output("ref", display_name="ref", tooltip="Connect to Ref Save to keep these references, or Ref Apply to use them."), io.String.Output("info", display_name="info", tooltip="Summary of the created references, including any video frames left out.")],
@@ -318,7 +318,7 @@ class UC_MiniMaxH3RefApply(io.ComfyNode):
             inputs=[
                 io.Conditioning.Input("conditioning", tooltip="Connect conditioning from your MiniMax H3 workflow. Existing settings and references are kept."),
                 io.Float.Input("retention", default=1.0, min=0.0, max=1.0, step=0.01, tooltip="Detail to keep in the references connected here. 1 keeps all stored detail; lower values soften detail; 0 leaves these references out. Existing references are unchanged."),
-                io.Int.Input("max_ref_tokens", default=0, min=0, step=1, tooltip="Optional reference-size limit, measured in tokens. Includes existing references. 0 means no limit; exceeding a limit reports an error instead of removing detail."),
+                io.Int.Input("max_ref_tokens", default=0, min=0, step=1, tooltip="Optional maximum combined size allowed for all references. Set to 0 for no limit. If exceeded, the run stops with an error instead of dropping detail."),
                 io.Autogrow.Input("refs", template=io.Autogrow.TemplatePrefix(MiniMaxH3Ref.Input("ref", optional=True), prefix="ref_", min=1, max=100), tooltip="Connect one or more references to add. Input order is preserved; references remain separate."),
             ],
             outputs=[io.Conditioning.Output("conditioning", tooltip="Connect to your sampler in place of the original conditioning.")],
@@ -341,23 +341,23 @@ class UC_SAM3Detect(io.ComfyNode):
             node_id="UC_SAM3Detect",
             display_name="SAM3 Detect (Tiled)",
             category="image/detection",
-            description="Text, box, and point detection using SAM3 and SAM3.1. Runs full-image global detection fused with overlapping 2D tiles and high-resolution object-crop SAM refinement for seamless, gap-free masks matching the input image dimensions.",
+            description="Finds and cuts out objects in images using text, boxes, or points with SAM3/SAM3.1. Combines full-image and tiled scanning for clean masks the same size as your image.",
             search_aliases=["sam3", "segment anything", "open vocabulary", "text detection", "segment"],
             inputs=[
                 io.Model.Input("model", display_name="model", tooltip="SAM3 or SAM3.1 model loaded from SAM3.1 Checkpoint Loader."),
                 io.Image.Input("image", display_name="image", tooltip="Image or batch of images to run detection and segmentation on."),
-                io.Conditioning.Input("conditioning", display_name="conditioning", optional=True, tooltip="Text conditioning from CLIPTextEncode."),
-                io.BoundingBox.Input("bboxes", display_name="bboxes", force_input=True, optional=True, tooltip="Bounding boxes to segment within."),
-                io.String.Input("positive_coords", display_name="positive_coords", force_input=True, optional=True, tooltip='Positive point prompts as JSON [{"x": int, "y": int}, ...] (pixel coords).'),
-                io.String.Input("negative_coords", display_name="negative_coords", force_input=True, optional=True, tooltip='Negative point prompts as JSON [{"x": int, "y": int}, ...] (pixel coords).'),
+                io.Conditioning.Input("conditioning", display_name="conditioning", optional=True, tooltip="Connect a text prompt from CLIPTextEncode describing which objects to find and mask."),
+                io.BoundingBox.Input("bboxes", display_name="bboxes", force_input=True, optional=True, tooltip="Optional boxes marking the areas where the node should look for and cut out objects."),
+                io.String.Input("positive_coords", display_name="positive_coords", force_input=True, optional=True, tooltip='Optional points inside the object you want to include, formatted like [{"x": 100, "y": 200}].'),
+                io.String.Input("negative_coords", display_name="negative_coords", force_input=True, optional=True, tooltip='Optional points on areas you want to leave out, formatted like [{"x": 100, "y": 200}].'),
                 io.Float.Input("threshold", display_name="threshold", default=0.5, min=0.0, max=1.0, step=0.01, tooltip="Minimum confidence required to keep a detection. Raise to reject weak detections; lower to recover faint targets."),
-                io.Int.Input("refine_iterations", display_name="refine_iterations", default=2, min=0, max=5, tooltip="SAM decoder refinement passes on cropped objects (0=use raw detector masks)."),
-                io.Boolean.Input("tiling", display_name="tiling", default=True, tooltip="Enable 2D overlapping tile detection alongside global full-frame detection. Small or distant objects in high-resolution images are captured via tiles and fused with global detections via IoU NMS."),
-                io.Boolean.Input("edge_padding", display_name="edge_padding", default=True, tooltip="Replicate outer image edge before tiling, then discard from returned masks."),
-                io.Float.Input("border_gap_fill", display_name="border_gap_fill", default=0.02, min=0.0, max=0.1, step=0.005, tooltip="Fill tiny gaps between detected masks and canvas borders within this fraction of image dimensions (default 0.02 = 2%). Compensates for scaling artifacts at image edges. Set to 0 to disable."),
-                io.Boolean.Input("individual_masks", display_name="individual_masks", default=False, tooltip="Output per-object masks instead of union."),
+                io.Int.Input("refine_iterations", display_name="refine_iterations", default=2, min=0, max=5, tooltip="How many extra cleanup passes to run on each object for sharper edges. Set to 0 to skip cleanup."),
+                io.Boolean.Input("tiling", display_name="tiling", default=True, tooltip="Scan large images in overlapping tiles as well as all at once to catch small or distant objects, then merge duplicate finds."),
+                io.Boolean.Input("edge_padding", display_name="edge_padding", default=True, tooltip="Add a temporary border copied from the image edges while scanning tiles, then trim it off, so objects touching the edges are not cut off."),
+                io.Float.Input("border_gap_fill", display_name="border_gap_fill", default=0.02, min=0.0, max=0.1, step=0.005, tooltip="Close tiny gaps between a mask and the image edge (default 0.02 = 2% of image size) to fix edge glitches. Set to 0 to turn off."),
+                io.Boolean.Input("individual_masks", display_name="individual_masks", default=False, tooltip="On: output a separate mask for each found object. Off: combine them into one mask per image."),
             ],
-            outputs=[io.Mask.Output("masks", tooltip="Detected binary masks matching the input image dimensions: one combined mask per frame, or individual masks when individual_masks is enabled."), io.BoundingBox.Output("bboxes", tooltip="List of detected pixel bounding boxes [x, y, width, height] for each frame.")],
+            outputs=[io.Mask.Output("masks", tooltip="Found masks at the same size as your input image: one combined mask per image, or one mask per object when individual_masks is on."), io.BoundingBox.Output("bboxes", tooltip="List of detected pixel bounding boxes [x, y, width, height] for each frame.")],
         )
 
     @classmethod
@@ -380,18 +380,20 @@ class UC_SAM3SegmentPicker(io.ComfyNode):
                 io.Model.Input("model", display_name="model", lazy=True, tooltip="SAM3 or SAM3.1 model loaded from Load SAM 3.1 Checkpoint. Skipped automatically on subsequent runs when the current frame and detection settings are already cached."),
                 io.Clip.Input("clip", display_name="clip", lazy=True, tooltip="CLIP text encoder from Load SAM 3.1 Checkpoint, used to encode concepts and interactive text prompts. Skipped automatically when no new text prompts need encoding."),
                 io.Image.Input("image", display_name="image", tooltip="Source image to segment. When an image batch is connected, segments the selected frame index."),
-                io.Int.Input("frame_index", display_name="frame_index", default=0, min=0, max=99999, step=1, optional=True, tooltip="Zero-based frame index to segment when a multi-frame batch is connected (clamped to batch length)."),
+                io.Int.Input("frame_index", display_name="frame_index", default=0, min=0, max=99999, step=1, optional=True, tooltip="Which frame to edit when a video or image batch is connected (0 is the first frame). Out-of-range numbers use the nearest valid frame."),
                 io.String.Input("concepts", display_name="concepts", default=DEFAULT_PICKER_CONCEPTS, tooltip="Comma-separated labels to detect automatically on run (for example: person, animal, car). Leave blank to add objects interactively only."),
-                io.Float.Input("threshold", display_name="threshold", default=0.4, min=0.05, max=0.95, step=0.05, tooltip="Confidence threshold for keeping detections. Lower finds more objects with higher false-positive risk; raise for stricter matches."),
+                io.Float.Input("threshold", display_name="threshold", default=0.4, min=0.05, max=0.95, step=0.05, tooltip="Minimum score required to keep a found object. Lower finds more objects (with more mistakes); raise for stricter matches."),
                 io.Int.Input("max_per_concept", display_name="max_per_concept", default=8, min=1, max=32, step=1, tooltip="Maximum detections kept per concept or interactive text prompt."),
                 io.Float.Input("min_area_ratio", display_name="min_area_ratio", default=0.002, min=0.0, max=0.5, step=0.001, tooltip="Minimum object area relative to the full image. Small fragments below this share are discarded."),
                 io.Boolean.Input("tiling", display_name="tiling", default=True, tooltip="Use overlapping tiles on high-resolution images during concept and text prompts to catch small or distant objects."),
                 io.Int.Input("refine_iterations", display_name="refine_iterations", default=2, min=0, max=5, step=1, tooltip="High-resolution crop refinement passes for sharper mask edges (0 disables refinement)."),
-                io.String.Input("tint_color", display_name="tint_color", default="#FF00FF", advanced=True, tooltip="Hex highlight color used to tint selected regions in the tinted preview image."),
+                io.String.Input("tint_color", display_name="tint_color", default="#FF00FF", advanced=True, tooltip="Highlight color code (like #FF00FF) used to shade selected areas in the tinted preview."),
                 io.Float.Input("tint_opacity", display_name="tint_opacity", default=0.3, min=0.0, max=1.0, step=0.05, advanced=True, tooltip="Opacity of the highlight tint over selected regions in the tinted preview image (0 disables tinting)."),
-                io.String.Input("picker_state", display_name="picker_state", default="{}", multiline=True, advanced=True, tooltip="Serialized selection, interactive prompts, and brush edits managed automatically by the canvas widget."),
+                io.String.Input("picker_state", display_name="picker_state", default="{}", multiline=True, advanced=True, tooltip="Saved choices, prompts, and brush edits handled automatically by the editor canvas."),
                 io.Int.Input("expand", display_name="expand", default=0, min=-512, max=512, step=1, optional=True, tooltip="Grow or contract selected output masks in pixels. Positive values expand masks outward to avoid clipped edges; negative values contract masks inward to trim background spillover (0 leaves edges unchanged)."),
-                io.Int.Input("feather", display_name="feather", default=0, min=0, max=256, step=1, optional=True, tooltip="Soften selected output mask edges with a smooth pixel falloff after expand or contract (0 keeps sharp binary edges)."),
+                io.Int.Input("feather", display_name="feather", default=0, min=0, max=256, step=1, optional=True, tooltip="Soften the edges of selected masks by this many pixels after expanding or shrinking (0 keeps sharp, hard edges)."),
+                io.Boolean.Input("fill_holes", display_name="fill_holes", default=True, optional=True, tooltip="Fill enclosed interior gaps inside detected object masks without overlapping other detected objects. User brush edits are preserved."),
+                io.Int.Input("close_radius", display_name="close_radius", default=0, min=0, max=64, step=1, optional=True, tooltip="Optional pixel radius to bridge small edge notches on detected object masks before filling interior holes, without invading other detected objects (0 disables edge closing)."),
             ],
             outputs=[
                 io.Mask.Output("mask", tooltip="Combined mask of all selected objects minus active erase or cutout entries, with expand/contract and feathering applied."),
@@ -399,7 +401,7 @@ class UC_SAM3SegmentPicker(io.ComfyNode):
                 io.BoundingBox.Output("bboxes", tooltip="Pixel bounding boxes enclosing each selected object after expand/contract and feathering, ready for Extract Bounding Box or Adjust Bounding Box."),
                 io.Image.Output("tinted_image", tooltip="Input frame tinted over the final combined selection using tint_color and tint_opacity."),
                 io.Image.Output("overlay_image", tooltip="Input frame showing all detected and added objects with numbered IDs and stronger highlight on selected items."),
-                io.String.Output("selection_json", tooltip="JSON summary containing image size, selected IDs, and metadata for every detected object."),
+                io.String.Output("selection_json", tooltip="Text summary listing the image size, selected object numbers, and details for every found object."),
             ],
             hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
             is_output_node=True,
@@ -407,7 +409,7 @@ class UC_SAM3SegmentPicker(io.ComfyNode):
         )
 
     @classmethod
-    def check_lazy_status(cls, image, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}", expand=0, feather=0, model=None, clip=None, **kwargs) -> list[str]:
+    def check_lazy_status(cls, image, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}", expand=0, feather=0, fill_holes=True, close_radius=0, model=None, clip=None, **kwargs) -> list[str]:
         hidden = getattr(cls, "hidden", None)
         return picker_required_lazy_inputs(
             image=image,
@@ -426,9 +428,9 @@ class UC_SAM3SegmentPicker(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, image, model=None, clip=None, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}", expand=0, feather=0) -> io.NodeOutput:
+    def execute(cls, image, model=None, clip=None, frame_index=0, concepts=DEFAULT_PICKER_CONCEPTS, threshold=0.4, max_per_concept=8, min_area_ratio=0.002, tiling=True, refine_iterations=2, tint_color="#FF00FF", tint_opacity=0.3, picker_state="{}", expand=0, feather=0, fill_holes=True, close_radius=0) -> io.NodeOutput:
         hidden = getattr(cls, "hidden", None)
-        mask, masks, bboxes, tinted_image, overlay_image, selection_json, payload = run_sam3_segment_picker(model=model, clip=clip, image=image, frame_index=frame_index, concepts=concepts, threshold=threshold, max_per_concept=max_per_concept, min_area_ratio=min_area_ratio, tiling=tiling, refine_iterations=refine_iterations, tint_color=tint_color, tint_opacity=tint_opacity, picker_state=picker_state, expand=expand, feather=feather, dynprompt=getattr(hidden, "dynprompt", None), unique_id=getattr(hidden, "unique_id", None))
+        mask, masks, bboxes, tinted_image, overlay_image, selection_json, payload = run_sam3_segment_picker(model=model, clip=clip, image=image, frame_index=frame_index, concepts=concepts, threshold=threshold, max_per_concept=max_per_concept, min_area_ratio=min_area_ratio, tiling=tiling, refine_iterations=refine_iterations, tint_color=tint_color, tint_opacity=tint_opacity, picker_state=picker_state, expand=expand, feather=feather, fill_holes=fill_holes, close_radius=close_radius, dynprompt=getattr(hidden, "dynprompt", None), unique_id=getattr(hidden, "unique_id", None))
         return io.NodeOutput(mask, masks, bboxes, tinted_image, overlay_image, selection_json, ui={"uc_segment_picker": [payload]})
 
 
@@ -440,7 +442,7 @@ class UC_YOLODetectorLoader(io.ComfyNode):
             node_id="UC_YOLODetectorLoader",
             display_name="YOLO Detector Loader",
             category="image/detection",
-            description="Loads a converted YOLOv8 or YOLO11 bounding-box or segmentation safetensors detector for YOLO Detect or detailer workflows. Missing models download on execution to models/yolo/segm or models/yolo/bbox.",
+            description="Loads a YOLOv8 or YOLO11 detector to find objects, boxes, or cutout masks. Missing files download automatically when run.",
             search_aliases=["yolo", "yolov8", "yolo11", "bbox detector", "segm detector", "adetailer", "impact"],
             inputs=[io.Combo.Input(
                 "model_name",
@@ -467,24 +469,24 @@ class UC_YOLODetect(io.ComfyNode):
             node_id="UC_YOLODetect",
             display_name="YOLO Detect",
             category="image/detection",
-            description="Detects faces, people, hands, skin, hair, or watermarks across single images or video frame batches using native safetensors YOLOv8 and YOLO11 models, returning masks and bounding boxes.",
+            description="Finds faces, people, hands, skin, hair, or watermarks in images or videos using YOLO models, outputting masks and boxes.",
             search_aliases=["yolo", "yolov8", "yolo11", "detect", "segment", "watermark", "face", "hand", "person", "hair", "skin"],
             inputs=[
                 io.Image.Input("image", tooltip="Image or ordered video-frame batch to scan for target objects."),
-                BBoxDetectorType.Input("bbox_detector", optional=True, tooltip="Connect bbox_detector from YOLO Detector Loader to run bounding-box detection, or as a fallback when segm_detector is disconnected."),
+                BBoxDetectorType.Input("bbox_detector", optional=True, tooltip="Connect bbox_detector from YOLO Detector Loader to detect rectangular boxes (used only if segm_detector is not connected)."),
                 SegmDetectorType.Input("segm_detector", optional=True, tooltip="Connect segm_detector from YOLO Detector Loader to run contour segmentation mask detection. Takes priority when both detectors are connected."),
                 io.Float.Input("threshold", default=0.3, min=0.0, max=1.0, step=0.01, tooltip="Minimum confidence required to keep a detection. Raise to reject weak detections; lower to recover faint or partly hidden targets."),
                 io.Float.Input("nms_threshold", default=0.45, min=0.0, max=1.0, step=0.01, tooltip="Overlap limit for removing duplicate boxes on the same object. Lower removes overlapping duplicates more aggressively; higher keeps nearby targets separate."),
-                io.Int.Input("dilation", default=0, min=-512, max=512, step=1, tooltip="Expands or shrinks detected masks in pixels. Positive values grow the mask outward; negative values erode it inward."),
+                io.Int.Input("dilation", default=0, min=-512, max=512, step=1, tooltip="Expands or shrinks found masks in pixels. Positive values grow the mask outward; negative values shrink it inward."),
                 io.Int.Input("drop_size", default=10, min=1, max=MAX_RESOLUTION, step=1, tooltip="Ignore detections whose width or height is this many pixels or smaller. Raise to filter tiny specks; lower to keep small distant objects."),
                 io.Int.Input("max_detections", default=300, min=1, max=1000, step=1, tooltip="Maximum detections kept per frame, highest confidence first."),
-                io.Int.Input("batch_size", default=5, min=1, max=64, step=1, tooltip="Maximum images or video frames processed together per network call, including partial tail chunks without padding. Lower if VRAM runs out."),
+                io.Int.Input("batch_size", default=5, min=1, max=64, step=1, tooltip="How many images or video frames to scan at once. Lower this if you run out of GPU memory."),
                 io.Boolean.Input("individual_masks", default=False, tooltip="When off, returns one combined mask per input frame. When on, returns a separate mask for each individual detection."),
                 io.String.Input("labels", default="all", tooltip="Keep all categories with 'all', or enter comma-separated category names (face, person, hand, skin, hair, watermark) to filter detections."),
                 io.Boolean.Input("temporal_filter", default=False, tooltip="Video frames only: fill missed detections on frames where neighboring frames across batch_size chunks confirm the same object. Leave off for unrelated still images."),
-                io.Int.Input("temporal_radius", default=2, min=1, max=30, step=1, tooltip="Temporal filter only: frames to inspect before and after each frame when recovering missed detections (2 checks up to four neighbors across batch_size chunks)."),
-                io.Int.Input("temporal_min_support", default=2, min=1, max=60, step=1, tooltip="Temporal filter only: neighboring frames within temporal_radius that must detect the object to fill a missed frame. Lower recovers longer dropouts; raise to require stronger neighbor agreement."),
-                io.Float.Input("temporal_match_iou", default=0.3, min=0.0, max=1.0, step=0.01, tooltip="Temporal filter only: required box overlap between neighboring frames to match the same object when filling missed frames. Lower for faster movement; raise for stationary objects."),
+                io.Int.Input("temporal_radius", default=2, min=1, max=30, step=1, tooltip="Only when temporal_filter is on: how many frames before and after to check to fill in missed detections (2 checks up to 4 neighboring frames)."),
+                io.Int.Input("temporal_min_support", default=2, min=1, max=60, step=1, tooltip="Only when temporal_filter is on: how many nearby frames must see the object before filling a gap. Lower fills longer gaps; higher requires stronger agreement."),
+                io.Float.Input("temporal_match_iou", default=0.3, min=0.0, max=1.0, step=0.01, tooltip="Only when temporal_filter is on: how much two boxes must overlap across nearby frames to count as the same object. Lower for fast motion; raise for still subjects."),
             ],
             outputs=[
                 io.Mask.Output("masks", tooltip="Detected masks at input image dimensions: one combined mask per frame when individual_masks is off, or one mask per detection when on."),
@@ -521,7 +523,7 @@ class UC_DepthAnythingV3Loader(io.ComfyNode):
             node_id="UC_DepthAnythingV3Loader",
             display_name="Depth Anything V3 Loader",
             category="image/depth",
-            description="Loads a converted Depth Anything V3 safetensors model from models/depthanything3 through UEL and ComfyUI model management. Missing models download on execution.",
+            description="Loads a Depth Anything V3 model to estimate distance and depth from images or videos. Missing files download automatically when run.",
             search_aliases=["depth anything", "depth anything v3", "da3", "depth loader", "monocular depth", "multiview depth"],
             inputs=[io.Combo.Input(
                 "model_name",
@@ -545,7 +547,7 @@ class UC_DepthAnythingV3(io.ComfyNode):
             node_id="UC_DepthAnythingV3",
             display_name="Depth Anything V3",
             category="image/depth",
-            description="Estimates depth maps, confidence masks, sky masks, and camera poses across single images, multi-view sets, or video frame batches using Depth Anything V3, with independent lower- and upper-tail clipping for normalized depth outputs.",
+            description="Creates depth maps, sky masks, confidence masks, and camera estimates from images or videos using Depth Anything V3, with controls to trim extreme near or far values.",
             search_aliases=["depth anything", "depth anything v3", "da3", "depth map", "controlnet depth", "disparity", "camera pose", "sky mask"],
             inputs=[
                 DepthAnythingModel.Input("da3_model", tooltip="Connect da3_model from Depth Anything V3 Loader."),
@@ -555,7 +557,7 @@ class UC_DepthAnythingV3(io.ComfyNode):
                     "resize_method",
                     options=list(DEPTH_ANYTHING_RESIZE_METHODS),
                     default="upper_bound_resize",
-                    tooltip="How input dimensions are scaled to process_res and aligned to 14-pixel patches. upper_bound sets the longer edge to process_res; lower_bound sets the shorter edge. resize rounds each edge to the nearest multiple of 14; crop center-crops to a multiple of 14.",
+                    tooltip="How images are resized to process_res and rounded to multiples of 14 pixels. upper_bound fits the longer edge; lower_bound fits the shorter edge. resize stretches slightly; crop trims the edges.",
                 ),
                 io.Combo.Input(
                     "multi_view_mode",
@@ -567,13 +569,13 @@ class UC_DepthAnythingV3(io.ComfyNode):
                     "ref_view_strategy",
                     options=list(DEPTH_ANYTHING_REF_VIEW_STRATEGIES),
                     default="saddle_balanced",
-                    tooltip="Multi-view mode only (3 or more frames per chunk on any-view models): how the anchor frame is chosen. saddle_balanced picks the most balanced view; saddle_sim_range picks the widest similarity span; first or middle locks the anchor to the first or middle frame in each chunk.",
+                    tooltip="Multi-view mode only (3+ frames): chooses which frame acts as the main reference. saddle_balanced picks an average view; saddle_sim_range picks a view spanning the widest scene change; first or middle always picks that frame.",
                 ),
                 io.Combo.Input(
                     "output_mode",
                     options=list(DEPTH_ANYTHING_OUTPUT_MODES),
                     default="disparity",
-                    tooltip="disparity converts distance to inverse depth and scales to 0–1 with closer surfaces brighter (white) and distant background darker (black), matching standard ControlNet Depth maps. depth scales linear distance to 0–1 with closer surfaces brighter when invert_depth is off. raw_depth keeps unscaled model distance values.",
+                    tooltip="disparity (best for ControlNet Depth) makes nearby objects bright white and far backgrounds dark black, giving stronger separation for close subjects. depth spreads distance evenly from near to far. raw_depth leaves raw unscaled values.",
                 ),
                 io.Combo.Input(
                     "normalization_scope",
@@ -581,20 +583,20 @@ class UC_DepthAnythingV3(io.ComfyNode):
                     default="per_frame",
                     tooltip="When scaling disparity or depth to 0–1: per_frame scales each frame independently for maximum single-image contrast; per_batch scales across the whole batch together to keep consistent brightness across video frames or multi-view sets.",
                 ),
-                io.Float.Input("percentile_clip", default=0.0, min=0.0, max=10.0, step=0.1, tooltip="Symmetric baseline percentage clipped from each end before 0–1 scaling. 0 uses exact minimum and maximum; 2 clips the lowest and highest 2%. The lower- and upper-tail controls can increase clipping on either side independently."),
+                io.Float.Input("percentile_clip", default=0.0, min=0.0, max=10.0, step=0.1, tooltip="Trim this percentage off both the nearest and farthest extremes before mapping depth to black-and-white. 0 keeps the full range; 2 trims 2% from each end."),
                 io.Boolean.Input("invert_depth", default=False, tooltip="Flips 0–1 depth output so closer surfaces are black (0) and farther surfaces are white (1). Ignored in raw_depth mode."),
-                io.Boolean.Input("sky_fill", default=True, tooltip="On da3mono_large, clamps detected sky regions to the 99th-percentile non-sky distance so open sky does not crush foreground depth contrast."),
+                io.Boolean.Input("sky_fill", default=True, tooltip="On da3mono_large, pulls sky areas closer to the farthest solid object so huge empty skies do not flatten the depth detail in the foreground."),
                 io.Boolean.Input("keep_model_size", default=False, tooltip="When off, resizes the output depth map, confidence mask, and sky mask back to the input image dimensions. When on, keeps the 14-pixel-aligned processing dimensions."),
-                io.Int.Input("batch_size", default=4, min=1, max=64, step=1, tooltip="Maximum images or video frames processed together per network call, including partial tail chunks without padding. Lower if VRAM runs out; raise in multi_view mode to share scale across more frames at once."),
-                io.Float.Input("lower_clip_percentile", default=0.0, min=0.0, max=99.0, step=0.1, tooltip="Percentage of the lowest depth or disparity values to clip before 0–1 scaling. Effective lower-tail clipping is the larger of this value and percentile_clip. Keep at 0 to use only symmetric clipping."),
-                io.Float.Input("upper_clip_percentile", default=0.0, min=0.0, max=99.0, step=0.1, tooltip="Percentage of the highest depth or disparity values to clip before 0–1 scaling. Effective upper-tail clipping is the larger of this value and percentile_clip. Combined lower and upper clipping must stay below 100%."),
+                io.Int.Input("batch_size", default=4, min=1, max=64, step=1, tooltip="How many images or video frames to process together at once. Lower if GPU memory runs out; raise in multi_view mode so more frames share the same depth scale."),
+                io.Float.Input("lower_clip_percentile", default=0.0, min=0.0, max=99.0, step=0.1, tooltip="Extra percentage to trim off the lowest (darkest) depth values before mapping to black-and-white. Uses whichever is larger between this and percentile_clip."),
+                io.Float.Input("upper_clip_percentile", default=0.0, min=0.0, max=99.0, step=0.1, tooltip="Extra percentage to trim off the highest (brightest) depth values before mapping to black-and-white. Uses whichever is larger between this and percentile_clip (combined trim must be under 100%)."),
             ],
             outputs=[
                 io.Image.Output("depth_image", tooltip="Grayscale depth map image ready for ControlNet Depth, MOSS-Image depth control, or preview."),
                 io.Mask.Output("depth_mask", tooltip="Single-channel depth mask with the same values as depth_image."),
-                io.Mask.Output("confidence", tooltip="Normalized 0–1 per-pixel depth confidence mask from any-view models (da3_small, da3_base, da3_large); all-ones mask on da3mono_large."),
-                io.Mask.Output("sky_mask", tooltip="Binary sky mask where 1 marks sky pixels on da3mono_large; all-zeros mask on any-view models."),
-                io.String.Output("camera_poses", tooltip="JSON array of per-frame predicted camera extrinsics, intrinsics, and horizontal/vertical field of view in degrees for any-view models; empty JSON array on da3mono_large."),
+                io.Mask.Output("confidence", tooltip="0–1 mask showing how sure the model is about the depth at each pixel (white = sure, black = unsure). Always white on da3mono_large."),
+                io.Mask.Output("sky_mask", tooltip="Mask where white marks sky areas on da3mono_large. Always black on the other models."),
+                io.String.Output("camera_poses", tooltip="Structured list of estimated camera position, angle, lens info, and field of view for each frame (empty on da3mono_large)."),
             ],
         )
 
@@ -645,7 +647,7 @@ class UC_MiniMaxH3LatentUpscaleLoader(io.ComfyNode):
             node_id="UC_MiniMaxH3LatentUpscaleLoader",
             display_name="MiniMax H3 Latent Upscale Loader",
             category="model/loaders",
-            description="Loads a MiniMax H3 2D or 3D neural latent upscaler .safetensors checkpoint from models/latent_upscale_models through Unified Efficient Loader and ComfyUI model management.",
+            description="Loads a MiniMax H3 latent upscaler model from models/latent_upscale_models so you can enlarge videos before decoding.",
             search_aliases=["minimax h3 latent upscaler", "h3 latent upscale loader", "minimax upscaler", "latent upscale model"],
             inputs=[io.Combo.Input(
                 "model_name",
@@ -668,14 +670,14 @@ class UC_MiniMaxH3LatentUpscale(io.ComfyNode):
             node_id="UC_MiniMaxH3LatentUpscale",
             display_name="MiniMax H3 Latent Upscale",
             category="model/latent/minimax",
-            description="Upscales a MiniMax H3 video or joint audio-video latent directly in latent space without decoding through the video VAE, preserving any attached audio track unchanged.",
+            description="Enlarges a MiniMax H3 video latent directly without converting back to frames first, keeping any attached audio unchanged.",
             search_aliases=["minimax h3 latent upscale", "h3 latent upscaler", "minimax video upscale", "h3 hires latent"],
             inputs=[
                 io.LatentUpscaleModel.Input("model", tooltip="Connect model from MiniMax H3 Latent Upscale Loader or Core Load Latent Upscale Model."),
                 io.Latent.Input("samples", tooltip="MiniMax H3 joint audio-video latent or standalone video latent to upscale. When an audio stream is present, it passes through untouched."),
                 io.DynamicCombo.Input(
                     "mode",
-                    tooltip="Choose how the upscaled output resolution is specified: multiply the current size, set exact pixel width and height, or target a total megapixel budget while keeping aspect ratio.",
+                    tooltip="Choose how to set the new size: multiply the current size, enter exact pixel width and height, or pick a total megapixel target that keeps the same shape.",
                     options=[
                         io.DynamicCombo.Option("scale_by", [io.Float.Input("scale", default=2.0, min=1.0, max=4.0, step=0.05, tooltip="Multiplier applied to both width and height (1.0 leaves size unchanged; 2.0 doubles width and height).")]),
                         io.DynamicCombo.Option(
@@ -689,12 +691,12 @@ class UC_MiniMaxH3LatentUpscale(io.ComfyNode):
                     ],
                 ),
                 io.Int.Input("sharpness", default=1, min=1, max=6, step=1, tooltip="Detail crispness for 2D checkpoints trained with sharpness levels: 1 stays closest to the source (recommended default), while 6 adds the strongest edge crispness. Ignored on 3D checkpoints."),
-                io.Int.Input("align", default=32, min=16, max=512, step=16, tooltip="Pixel-grid multiple applied independently to output width and height. Keep at 32 so dimensions align cleanly with MiniMax H3's 16x VAE and 2x2 patch grid without border artifacts."),
+                io.Int.Input("align", default=32, min=16, max=512, step=16, tooltip="Rounds output width and height to a multiple of this number. Keep at 32 to avoid border glitches in MiniMax H3."),
                 io.DynamicCombo.Input(
                     "temporal_chunking",
-                    tooltip="Controls temporal windowing on 2D checkpoints for long clips. chunked caps VRAM while keeping exact temporal context; single_pass processes the entire clip at once (3D checkpoints always use built-in slabbing).",
+                    tooltip="How 2D models handle long clips: 'chunked' processes pieces at a time to save GPU memory without losing smooth motion; 'single_pass' processes the whole clip at once. (3D models always split automatically.)",
                     options=[
-                        io.DynamicCombo.Option("chunked", [io.Int.Input("chunk_frames", default=32, min=4, max=256, step=4, tooltip="Latent frames finalized per pass on 2D checkpoints (each pass automatically includes neighboring frames for seamless temporal context). Lower if VRAM is tight on long clips.")]),
+                        io.DynamicCombo.Option("chunked", [io.Int.Input("chunk_frames", default=32, min=4, max=256, step=4, tooltip="How many video frames each chunk finishes at a time on 2D models (neighboring frames are included automatically for smooth motion). Lower if GPU memory runs out.")]),
                         io.DynamicCombo.Option("single_pass", []),
                     ],
                 ),

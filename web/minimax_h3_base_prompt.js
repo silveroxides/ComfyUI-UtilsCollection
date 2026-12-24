@@ -509,7 +509,7 @@ class H3BaseCanvasPromptEditor {
     const tabWidth = Math.floor(available / BASE_TABS.length);
     const tabTooltips = {
       task: "Select your video generation mode (text-to-video or keyframe pictures) and configure frame alignment.",
-      description: "Write what happens in the video, either as chronological timed segments or as continuous shot-by-shot text.",
+      description: "Write what happens in the video, either in timed chunks from start to finish or as continuous shot-by-shot text.",
       soundscape: "Describe the background ambience, environment noise, and physical action sounds heard across the entire video.",
       music: "Describe the audience-only background music, including instruments, tempo, and rhythm.",
     };
@@ -679,9 +679,9 @@ class H3BaseCanvasPromptEditor {
     if (curTask === "I2VA") {
       instr = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.";
     } else if (curTask === "FL2VA") {
-      instr = `How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot ${finalShot}) aligns with the ${durStr}-second mark of the target video.`;
+      instr = `How the reference pictures align with the target video: Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot ${finalShot}) aligns with the ${durStr}-second mark of the target video.`;
     } else if (curTask === "L2VA") {
-      instr = `How the reference pictures align with the target video — <Picture 1> (from [Shot ${finalShot}]) aligns with the ${durStr}-second mark of the target video.`;
+      instr = `How the reference pictures align with the target video: <Picture 1> (from [Shot ${finalShot}]) aligns with the ${durStr}-second mark of the target video.`;
     }
     this.drawMultilineText(ctx, instr, left + 8, sy(cy + 8), available - 16, 15, curTask === "T2VA" ? "#64748b" : "#67e8f9", "11px sans-serif");
     cy += headerBoxH + 16;
@@ -960,7 +960,7 @@ class H3BaseCanvasPromptEditor {
     }), false, "center", false, false, "Fills in a ready-made description for a low atmospheric synthesizer rhythm.");
     this.button(ctx, left + 292, sy(cy), 54, 20, "Set N/A", () => this.change(() => {
       this.state.non_diegetic_music = "N/A";
-    }), false, "center", false, false, "Sets background music to N/A when no music should play.");
+    }), false, "center", false, false, "Sets background music to \"N/A\" (no music) when the video should stay silent of music.");
     cy += 28;
 
     const boxH = 120;
@@ -972,7 +972,7 @@ class H3BaseCanvasPromptEditor {
     const rect = { x: left, y: sy(cy), w: available, h: boxH };
     this.hit(left, sy(cy), available, boxH, () => {
       this.openMultilineEditor(rect, this.state.non_diegetic_music || "", (v) => { this.state.non_diegetic_music = v; });
-    }, "Click to edit audience background music description.");
+    }, "Click to edit the background music description.");
     cy += boxH + 16;
 
     return cy;

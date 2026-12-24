@@ -2787,3 +2787,413 @@ def test_minimax_h3_step_interval_lora_contract(tmp_path, monkeypatch, caplog):
         assert torch.allclose(stacked_v - base_v, 2.0 * (step0_v - base_v), atol=1e-5)
     finally:
         cloned_mp.unpatch_model()
+
+
+def test_uc_clip_attention_patcher_contract(monkeypatch):
+    import sys
+
+    from utils_collection_patcher_test.helpers import textgen_helpers
+
+    schema = patcher_nodes.UC_ClipAttentionPatcher.define_schema()
+    assert schema.node_id == "UC_ClipAttentionPatcher"
+    assert schema.inputs
+    assert schema.outputs
+    for item in schema.inputs:
+        assert getattr(item, "tooltip", None), f"Missing tooltip on input {item.id}"
+    for item in schema.outputs:
+        assert getattr(item, "tooltip", None), f"Missing tooltip on output {item.id}"
+    backend_input = next(i for i in schema.inputs if i.id == "attention_backend")
+    assert "xformers" not in [opt.lower() for opt in backend_input.options]
+    assert list(backend_input.options) == list(textgen_helpers.CLIP_ATTENTION_BACKENDS)
+
+    class _FakePatcher:
+
+        def __init__(self, model_options):
+            self.model_options = model_options
+
+    class _FakeClip:
+
+        def __init__(self, model_options=None):
+            self.patcher = _FakePatcher({} if model_options is None else model_options)
+
+        def clone(self):
+            return _FakeClip(dict(self.patcher.model_options))
+
+    source_clip = _FakeClip({"existing": 1})
+    patched_clip = patcher_nodes.UC_ClipAttentionPatcher.execute(source_clip, attention_backend="SageAttention", min_tokens=256).result[0]
+    assert patched_clip is not source_clip
+    assert source_clip.patcher.model_options == {"existing": 1}
+    assert textgen_helpers.read_clip_attention_config(source_clip) == ("auto", textgen_helpers.DEFAULT_CLIP_ATTENTION_MIN_TOKENS)
+    assert textgen_helpers.read_clip_attention_config(patched_clip) == ("SageAttention", 256)
+    assert patched_clip.patcher.model_options["existing"] == 1
+
+    reset_clip = textgen_helpers.patch_clip_attention(patched_clip, attention_backend="auto", min_tokens=128)
+    assert textgen_attention_key_absent(reset_clip, textgen_helpers.CLIP_ATTENTION_CONFIG_KEY)
+
+    # No-op for "auto" and restores module attribute on exception
+    calls = []
+
+    def _orig_attn(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
+        calls.append(("orig", q.shape, mask is not None, kwargs))
+        return q
+
+    def _orig_getter(device, mask=False, small_input=False):
+        return _orig_attn
+
+    fake_mod = types.SimpleNamespace(optimized_attention_for_device=_orig_getter)
+    monkeypatch.setitem(sys.modules, "comfy.text_encoders.llama", fake_mod)
+
+    with textgen_helpers.scoped_textgen_attention_backend("auto", 128):
+        assert fake_mod.optimized_attention_for_device is _orig_getter
+
+    import threading
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with textgen_helpers.scoped_textgen_attention_backend("SageAttention", 128):
+            assert fake_mod.optimized_attention_for_device is not _orig_getter
+            other_thread_fn = []
+
+            def _check_other_thread():
+                other_thread_fn.append(fake_mod.optimized_attention_for_device(torch.device("cuda")))
+
+            t = threading.Thread(target=_check_other_thread)
+            t.start()
+            t.join()
+            assert other_thread_fn == [_orig_attn]
+            assert fake_mod.optimized_attention_for_device(torch.device("cuda")) is not _orig_attn
+            raise RuntimeError("boom")
+    assert fake_mod.optimized_attention_for_device is _orig_getter
+
+    # Fallback conditions: mask is not None, q_len < min_tokens, enable_gqa=True, scale provided
+    wrapped = textgen_helpers._wrap_textgen_attention_fn("SageAttention", 128, _orig_attn)
+    q_short = torch.zeros(1, 4, 32, 64, dtype=torch.bfloat16)
+    q_long = torch.zeros(1, 4, 128, 64, dtype=torch.bfloat16)
+    mask = torch.zeros(1, 1, 128, 128, dtype=torch.bfloat16)
+    wrapped(q_long, q_long, q_long, 4, mask=mask, skip_reshape=True)
+    wrapped(q_short, q_short, q_short, 4, skip_reshape=True)
+    wrapped(q_long, q_long, q_long, 4, skip_reshape=True, enable_gqa=True)
+    wrapped(q_long, q_long, q_long, 4, skip_reshape=True, scale=0.125)
+    assert len(calls) == 4
+
+
+def textgen_attention_key_absent(clip, key):
+    return key not in clip.patcher.model_options
+
+
+def test_uc_vlm_token_pruner_contract():
+    from utils_collection_patcher_test.helpers import vlm_token_prune_helpers as vtp
+
+    schema = patcher_nodes.UC_VlmTokenPruner.define_schema()
+    assert schema.node_id == "UC_VlmTokenPruner"
+    assert schema.inputs
+    assert schema.outputs
+    for item in schema.inputs:
+        assert getattr(item, "tooltip", None), f"Missing tooltip on input {item.id}"
+    for item in schema.outputs:
+        assert getattr(item, "tooltip", None), f"Missing tooltip on output {item.id}"
+    mode_input = next(i for i in schema.inputs if i.id == "mode")
+    assert mode_input.default == "adaptive"
+    assert list(mode_input.options) == list(vtp.VLM_TOKEN_PRUNE_MODES)
+
+    class _FakePatcher:
+
+        def __init__(self, model_options):
+            self.model_options = model_options
+
+    class _FakeClip:
+
+        def __init__(self, model_options=None):
+            self.patcher = _FakePatcher({} if model_options is None else model_options)
+
+        def clone(self):
+            return _FakeClip(dict(self.patcher.model_options))
+
+    source_clip = _FakeClip({"existing": 1})
+    patched = patcher_nodes.UC_VlmTokenPruner.execute(source_clip, mode="keep_ratio", keep_ratio=0.5, min_keep_tokens=4).result[0]
+    assert patched is not source_clip
+    assert source_clip.patcher.model_options == {"existing": 1}
+    assert vtp.read_vlm_token_prune_config(source_clip)["mode"] == "off"
+    cfg = vtp.read_vlm_token_prune_config(patched)
+    assert cfg["mode"] == "keep_ratio"
+    assert cfg["hybrid_novelty_weight"] == vtp.DEFAULT_VLM_PRUNE_HYBRID_NOVELTY_WEIGHT
+    assert cfg["leverage_rank"] == vtp.DEFAULT_VLM_PRUNE_LEVERAGE_RANK
+    assert cfg["leverage_subsample_cap"] == vtp.DEFAULT_VLM_PRUNE_LEVERAGE_SUBSAMPLE_CAP
+    assert patched.patcher.model_options["existing"] == 1
+
+    cleared = vtp.patch_vlm_token_pruner(patched, mode="off")
+    assert vtp.VLM_TOKEN_PRUNE_CONFIG_KEY not in cleared.patcher.model_options
+
+    # Scoring: flat frame scores lower than detailed/moving frame; H=1/W=1 safe; floor and keep_ratio hold.
+    flat_img = torch.zeros((16, 16, 3), dtype=torch.float32)
+    detailed_img = torch.zeros((16, 16, 3), dtype=torch.float32)
+    detailed_img[:, ::2, :] = 1.0
+    flat_scores = vtp.score_image_patch_importance(flat_img, 4, 4)
+    detailed_scores = vtp.score_image_patch_importance(detailed_img, 4, 4)
+    assert detailed_scores.mean() > flat_scores.mean()
+    assert vtp.score_image_patch_importance(torch.zeros((1, 1, 3)), 1, 1).shape == (1, )
+
+    static_pair = torch.zeros((2, 16, 16, 3), dtype=torch.float32)
+    moving_pair = static_pair.clone()
+    moving_pair[1, 8:, 8:, :] = 1.0
+    static_vid_scores, static_motion = vtp.score_video_pair_importance(static_pair, 4, 4)
+    moving_vid_scores, moving_motion = vtp.score_video_pair_importance(moving_pair, 4, 4)
+    assert moving_motion.max() > static_motion.max()
+    assert moving_vid_scores.mean() > static_vid_scores.mean()
+
+    floor_mask = vtp.build_token_keep_mask(flat_scores, mode="threshold", keep_ratio=0.5, min_keep_tokens=4, detail_threshold=0.5)
+    assert int(floor_mask.sum().item()) == 4
+    ratio_mask = vtp.build_token_keep_mask(detailed_scores, mode="keep_ratio", keep_ratio=0.5, min_keep_tokens=2, detail_threshold=0.0)
+    assert int(ratio_mask.sum().item()) == 8
+
+    # Statistical scorers: 8 identical filler tokens + 2 distinct outlier tokens; all retain outliers first.
+    filler = torch.tensor([1.0, 0.0, 0.0, 0.0], dtype=torch.float32)
+    outlier_a = torch.tensor([0.0, 1.0, 0.0, 0.0], dtype=torch.float32)
+    outlier_b = torch.tensor([0.0, 0.0, 1.0, 0.0], dtype=torch.float32)
+    synth_embeds = torch.stack([filler] * 8 + [outlier_a, outlier_b], dim=0)
+    novelty_scores = vtp.score_embedding_cosine_novelty(synth_embeds)
+    assert {8, 9}.issubset(set(torch.topk(novelty_scores, k=2).indices.tolist()))
+    leverage_scores = vtp.score_embedding_leverage(synth_embeds, rank=2)
+    assert {8, 9}.issubset(set(torch.topk(leverage_scores, k=2).indices.tolist()))
+    div_idx = vtp.select_divprune_indices(synth_embeds, keep_count=2)
+    assert div_idx.tolist() == [8, 9]
+
+    # Formatting filler compressor: strips Markdown noise while preserving prose, URLs, math, and code contents.
+    noisy = ("<|im_start|>user\n"
+             "<|vision_start|><|image_pad|><|vision_end|>"
+             "<|vision_start|><|video_pad|><|vision_end|>\n"
+             "# Heading Title   \n"
+             "---\n"
+             "1. First **bold** item with `inline_var` and a * b\t\n"
+             "```python\n"
+             "    x = 1\n"
+             "```\n"
+             "| Col A | Col B |\n"
+             "| ----- | ----- |\n"
+             "| Val 1 | Val 2 |\n\n\n\n"
+             "See https://example.com\n"
+             "<|im_end|>\n")
+    cleaned, saved = vtp.strip_excessive_formatting_filler(noisy)
+    assert saved > 0
+    assert "<|im_start|>user\n" in cleaned
+    assert "<|vision_start|><|image_pad|><|vision_end|>" in cleaned
+    assert "<|vision_start|><|video_pad|><|vision_end|>" in cleaned
+    assert "<|im_end|>" in cleaned
+    assert "```" not in cleaned
+    assert "`inline_var`" not in cleaned
+    assert "inline_var" in cleaned
+    assert "x = 1" in cleaned
+    assert "# Heading Title" not in cleaned
+    assert "Heading Title" in cleaned
+    assert "**bold**" not in cleaned
+    assert "bold" in cleaned
+    assert "a * b" in cleaned
+    assert "1. " not in cleaned
+    assert "---" not in cleaned
+    assert "Val 1 | Val 2" in cleaned
+    assert "https://example.com" in cleaned
+    assert "\n\n\n" not in cleaned
+
+    # Splice: preserves text tokens, trims embeds/position_ids/visual_pos_masks/deepstack consistently, keeps original M-RoPE coords.
+    seq_len, dim = 10, 4
+    embeds = torch.arange(seq_len * dim, dtype=torch.float32).reshape(1, seq_len, dim)
+    pos_ids = torch.arange(seq_len, dtype=torch.long).reshape(1, 1, seq_len).expand(3, 1, seq_len).clone()
+    pos_ids[1] += 100
+    pos_ids[2] += 200
+    vis_mask = torch.tensor([[False, False, True, True, True, True, False, True, True, False]], dtype=torch.bool)
+    ds0 = torch.arange(6 * dim, dtype=torch.float32).reshape(6, dim)
+    ds1 = ds0 + 1000.0
+    info = [
+        {
+            "type": "image",
+            "index": 2,
+            "size": 4,
+            "textgen_source_kind": "image"
+        },
+        {
+            "type": "image",
+            "index": 7,
+            "size": 2,
+            "textgen_source_kind": "video"
+        },
+    ]
+    keep_masks = [
+        torch.tensor([True, False, True, False], dtype=torch.bool),
+        torch.tensor([False, True], dtype=torch.bool),
+    ]
+    expected_seq = torch.tensor([True, True, True, False, True, False, True, False, True, True], dtype=torch.bool)
+    expected_vis = torch.tensor([True, False, True, False, False, True], dtype=torch.bool)
+
+    p_embeds, p_info, p_pos, p_vis, p_ds, stats = vtp.splice_pruned_visual_tokens(embeds, info, keep_masks, position_ids=pos_ids, visual_pos_masks=vis_mask, deepstack_embeds=[ds0, ds1])
+    assert torch.equal(p_embeds, embeds[:, expected_seq, :])
+    assert torch.equal(p_pos, pos_ids[..., expected_seq])
+    assert torch.equal(p_vis, vis_mask[:, expected_seq])
+    assert len(p_ds) == 2
+    assert torch.equal(p_ds[0], ds0[expected_vis])
+    assert torch.equal(p_ds[1], ds1[expected_vis])
+    assert [(e["index"], e["size"]) for e in p_info] == [(2, 2), (5, 1)]
+    assert stats == vtp.VlmTokenPruneStats(media_blocks=2, tokens_before=6, tokens_after=3, tokens_dropped=3, drop_percent=50.0, per_block=(("image", 4, 2), ("video", 2, 1)))
+
+
+def test_uc_minimax_h3_keyframe_until_contract():
+    import comfy.conds
+    from comfy.ldm.minimax import model as minimax_model
+
+    WrappersMP = patcher_helpers.comfy.patcher_extension.WrappersMP
+
+    schema = patcher_nodes.UC_MiniMaxH3KeyframeUntil.define_schema()
+    assert schema.node_id == "UC_MiniMaxH3KeyframeUntil"
+    assert [inp.id for inp in schema.inputs] == ["model", "until"]
+    assert next(inp for inp in schema.inputs if inp.id == "until").default == 0.9
+    assert all(getattr(inp, "tooltip", None) for inp in schema.inputs)
+    assert all(getattr(out, "tooltip", None) for out in schema.outputs)
+
+    class _StubMiniMaxDM(minimax_model.MiniMaxH3Model):
+
+        def __init__(self):
+            torch.nn.Module.__init__(self)
+            self.blocks = torch.nn.ModuleList([torch.nn.Identity()])
+
+        def _cond_video_rows(self, payload, device):
+            n_kf = 4 * len(payload.get("keyframes") or ())
+            return torch.arange(n_kf + 28, device=device, dtype=torch.float32).unsqueeze(1)
+
+    class _StubModel(torch.nn.Module):
+
+        def __init__(self, dm):
+            super().__init__()
+            self.diffusion_model = dm
+
+        def extra_conds(self, **kwargs):
+            return {"minimax_payload": comfy.conds.CONDRegular({"refs": list(kwargs.get("refs") or [])})}
+
+    def _make_patcher(dm):
+        model_wrap = _StubModel(dm)
+        model_wrap.train(False)
+        return comfy.model_patcher.ModelPatcher(model_wrap, load_device=torch.device("cpu"), offload_device=torch.device("cpu"), size=1)
+
+    def _dispatch_diffusion_wrappers(mp, final_exec, x_in, ts, ctx_in, opts, minimax_payload=None, **kw):
+        chain = final_exec
+        for group in reversed(list(mp.wrappers.get(WrappersMP.DIFFUSION_MODEL, {}).values())):
+            for wrapper in reversed(group):
+                prev = chain
+
+                def _step(_x, _ts, _ctx, _opts, _w=wrapper, _prev=prev, minimax_payload=None, **_kw):
+                    return _w(_prev, _x, _ts, _ctx, _opts, minimax_payload=minimax_payload, **_kw)
+
+                chain = _step
+        return chain(x_in, ts, ctx_in, opts, minimax_payload=minimax_payload, **kw)
+
+    base_mp = _make_patcher(_StubMiniMaxDM())
+    with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+        patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=1.5)
+
+    non_h3_mp = _make_patcher(torch.nn.Linear(2, 2))
+    with pytest.raises(ValueError, match="MiniMax H3"):
+        patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(non_h3_mp, until=0.9)
+
+    pruned_mp = patcher_nodes.UC_MiniMaxH3RefTokenPruner.execute(base_mp, enabled=True).args[0]
+    until_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(pruned_mp, until=0.9).args[0]
+    patched_cond_rows = until_mp.get_model_object("diffusion_model._cond_video_rows")
+
+    vid_keep = torch.zeros((7, 2, 2), dtype=torch.bool)
+    vid_keep[:, 0, :] = True  # 14 of 28 tokens kept
+    text_rows = torch.ones(6, dtype=torch.bool)
+    ref_vid = torch.full((1, 24, 7, 4, 4), 1.0)
+    ref_aud = torch.full((1, 32, 2, 14), 2.0)
+    kf_vid = torch.full((1, 24, 1, 4, 4), 3.0)
+    kf_aud = torch.full((1, 32, 2, 2), 4.0)
+    refs = [{
+        "kind": "video_audio",
+        "latent": ref_vid,
+        "audio_latent": ref_aud,
+        "latent_t": 7,
+        "latent_h": 4,
+        "latent_w": 4,
+        "ref_audio_t": 14,
+        "uc_ref_prune": {
+            "keep": vid_keep,
+            "text_rows": text_rows
+        },
+    }]
+    keyframes = [{"resolved_frame_index": 0, "latent": kf_vid, "audio_latent": kf_aud}]
+
+    seen = {}
+
+    def _final_exec(x_in, ts, ctx_in, opts, minimax_payload=None, **kw):
+        seen["payload"] = minimax_payload
+        seen["rows"] = patched_cond_rows(minimax_payload, x_in[0].device)
+        return x_in
+
+    x = [torch.zeros(1, 24, 7, 4, 4), torch.zeros(1, 32, 2, 14)]
+    ctx = torch.zeros(1, 6, 8)
+    payload = {
+        "keyframes": keyframes,
+        "refs": refs,
+        "cond_video_latents": [kf_vid, ref_vid],
+        "cond_audio_latents": [kf_aud, ref_aud],
+    }
+
+    # High-noise step (sigma = 0.95 >= 0.9): preserves keyframes and full cond latents
+    _dispatch_diffusion_wrappers(until_mp, _final_exec, x, torch.tensor([950.0]), ctx, {}, minimax_payload=payload)
+    assert seen["payload"]["keyframes"] == keyframes
+    assert len(seen["payload"]["cond_video_latents"]) == 2
+    assert len(seen["payload"]["cond_audio_latents"]) == 2
+    high_seq_len = seen["payload"]["layout"].seq_len
+
+    # Low-noise step (sigma = 0.5 < 0.9): drops keyframes, rebuilds latents from refs, keeps ref pruning intact
+    _dispatch_diffusion_wrappers(until_mp, _final_exec, x, torch.tensor([500.0]), ctx, {}, minimax_payload=payload)
+    assert seen["payload"]["keyframes"] is None
+    assert len(seen["payload"]["cond_video_latents"]) == len(refs)
+    assert len(seen["payload"]["cond_audio_latents"]) == len(refs)
+    assert seen["payload"]["cond_video_latents"] == [ref_vid]
+    assert seen["payload"]["cond_audio_latents"] == [ref_aud]
+    assert seen["payload"]["layout"] is not None
+    assert seen["payload"]["layout"].seq_len < high_seq_len
+    assert seen["rows"].shape[0] == int(vid_keep.sum().item())
+
+    # Boundary until=1.0 turns keyframes off immediately even at sigma=1.0 (timestep=1000.0)
+    immediate_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=1.0).args[0]
+    _dispatch_diffusion_wrappers(immediate_mp, lambda x_in, ts, ctx_in, opts, minimax_payload=None, **kw: seen.update({"imm_payload": minimax_payload}) or x_in, x, torch.tensor([1000.0]), ctx, {}, minimax_payload=payload)
+    assert seen["imm_payload"]["keyframes"] is None
+    assert len(seen["imm_payload"]["cond_video_latents"]) == len(refs)
+    assert len(seen["imm_payload"]["cond_audio_latents"]) == len(refs)
+
+    # Boundary until=0.0 keeps keyframes active even at sigma=0.01 (timestep=10.0)
+    always_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=0.0).args[0]
+    _dispatch_diffusion_wrappers(always_mp, lambda x_in, ts, ctx_in, opts, minimax_payload=None, **kw: seen.update({"always_payload": minimax_payload}) or x_in, x, torch.tensor([10.0]), ctx, {}, minimax_payload=payload)
+    assert seen["always_payload"]["keyframes"] == keyframes
+    assert len(seen["always_payload"]["cond_video_latents"]) == 2
+    assert len(seen["always_payload"]["cond_audio_latents"]) == 2
+
+    # Standalone UC_MiniMaxH3KeyframeUntil (without RefTokenPruner) with uc_ref_prune metadata on refs:
+    # must set layout=None at sigma < until and match unpruned _cond_video_rows cleanly.
+    standalone_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=0.9).args[0]
+    standalone_cond_rows = standalone_mp.get_model_object("diffusion_model._cond_video_rows")
+
+    def _standalone_exec(x_in, ts, ctx_in, opts, minimax_payload=None, **kw):
+        seen["standalone_payload"] = minimax_payload
+        seen["standalone_rows"] = standalone_cond_rows(minimax_payload, x_in[0].device)
+        return x_in
+
+    _dispatch_diffusion_wrappers(standalone_mp, _standalone_exec, x, torch.tensor([500.0]), ctx, {}, minimax_payload=payload)
+    assert seen["standalone_payload"]["keyframes"] is None
+    assert seen["standalone_payload"]["layout"] is None
+    assert seen["standalone_rows"].shape[0] == 28
+
+    # Reverse node order: UC_MiniMaxH3KeyframeUntil -> UC_MiniMaxH3RefTokenPruner
+    rev_until_mp = patcher_nodes.UC_MiniMaxH3KeyframeUntil.execute(base_mp, until=0.9).args[0]
+    rev_mp = patcher_nodes.UC_MiniMaxH3RefTokenPruner.execute(rev_until_mp, enabled=True).args[0]
+    rev_cond_rows = rev_mp.get_model_object("diffusion_model._cond_video_rows")
+
+    def _rev_final(x_in, ts, ctx_in, opts, minimax_payload=None, **kw):
+        seen["rev_payload"] = minimax_payload
+        seen["rev_rows"] = rev_cond_rows(minimax_payload, x_in[0].device)
+        return x_in
+
+    _dispatch_diffusion_wrappers(rev_mp, _rev_final, x, torch.tensor([500.0]), ctx, {}, minimax_payload=payload)
+    assert seen["rev_payload"]["keyframes"] is None
+    assert len(seen["rev_payload"]["cond_video_latents"]) == len(refs)
+    assert len(seen["rev_payload"]["cond_audio_latents"]) == len(refs)
+    assert seen["rev_payload"]["layout"] is not None
+    assert seen["rev_payload"]["layout"].seq_len < high_seq_len
+    assert seen["rev_rows"].shape[0] == int(vid_keep.sum().item())

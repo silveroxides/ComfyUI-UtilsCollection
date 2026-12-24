@@ -1,13 +1,35 @@
+import json
 import logging
 import re
 from enum import Enum
 
+import comfy.model_state
 import torch
+from comfy import model_management
 from comfy.text_encoders.qwen_vl import qwen2vl_mrope_position_ids
 from comfy_api.latest import io
 
 from ..helpers.encoder_helpers import evaluate_tensor_expression, fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
-from ..helpers.textgen_helpers import _qwen_execution_context, conform_and_validate_response_schema, fingerprint_textgen_inputs, generate_qwen3vl_video, prepare_qwen3vl_video_frames, qwen3vl_video_prompt, schema_guided_generation_context
+from ..helpers.minimax_h3_autocorrect_helpers import apply_h3_repair_output, build_h3_repair_messages
+from ..helpers.minimax_h3_response_schema_helpers import get_minimax_h3_preset_spec
+from ..helpers.textgen_helpers import (
+    GenerationEarlyStop,
+    _qwen_execution_context,
+    _resolve_model_state,
+    build_schema_repair_prompt,
+    conform_and_validate_response_schema,
+    diagnose_response_schema_errors,
+    fingerprint_textgen_inputs,
+    generate_qwen3vl_video,
+    is_mtp_cudagraph_pin_error,
+    prepare_qwen3vl_video_frames,
+    qwen3vl_video_prompt,
+    read_clip_attention_config,
+    schema_guided_generation_context,
+    scoped_textgen_attention_backend,
+)
+from ..helpers.textgen_helpers import _load_qwen_generation_model as _load_qwen_textgen_model
+from ..helpers.vlm_token_prune_helpers import read_vlm_token_prune_config, strip_excessive_formatting_filler
 
 VisualFusionConfig = io.Custom("VISUAL_FUSION_CONFIG")
 ResponseSchema = io.Custom("GEMINI_RESPONSE_SCHEMA")
@@ -108,11 +130,16 @@ def _load_qwen_generation_model(clip):
     return model, device
 
 
-def _encode_qwen_visual_sources(clip, model, device, full_prompt, images, thinking):
+def _encode_qwen_visual_sources(clip, model, device, full_prompt, images, thinking, pending_tokens=None):
     passes = []
     for image in images:
         tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=thinking, images=[image], image=image)
-        embeds, _, _, info = model.process_tokens(_token_rows(tokens), device)
+        rows = _token_rows(tokens)
+        if pending_tokens is not None:
+            if len(rows) != 1:
+                raise ValueError("Continuing a saved generation supports one sequence")
+            rows[0] = list(pending_tokens) + rows[0]
+        embeds, _, _, info = model.process_tokens(rows, device)
         visual = [entry for entry in info if entry.get("type") == "image"]
         if len(visual) != 1:
             raise ValueError(f"Qwen visual fusion expected one visual block per source pass, received {len(visual)}.")
@@ -170,7 +197,7 @@ def generate_fused_qwen3vl(clip, full_prompt, images, config, generation_args, t
         return model.transformer.generate(canonical, **transformer_args, position_ids=position_ids, visual_pos_masks=visual_mask, deepstack_embeds=rebuilt_deepstack)
 
 
-def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, thinking=False):
+def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, thinking=False, model_state=None):
     """Encode and fuse Qwen3.5's primary visual blocks, then generate with rebuilt MRoPE."""
     model, device = _load_qwen_generation_model(clip)
     if hasattr(model.transformer, "build_image_inputs"):
@@ -180,7 +207,10 @@ def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, th
     logging.info("UC_TextGenerate: Qwen3.5 visual fusion uses the primary visual block only; this model has no configured DeepStack outputs.")
 
     with _qwen_execution_context(clip, device):
-        passes = _encode_qwen_visual_sources(clip, model, device, full_prompt, images, thinking)
+        state = _resolve_model_state(clip, model_state)
+        meta = state.metadata if isinstance(state.metadata, dict) else {}
+        resume = "pending" in meta
+        passes = _encode_qwen_visual_sources(clip, model, device, full_prompt, images, thinking, pending_tokens=meta["pending"] if resume else None)
         canonical, canonical_info, _, _ = _fuse_qwen_primary_sources(passes, config, device, {})
         logging.info("TokenFusion visual-token fusion complete: fused %d Qwen3.5 visual sources into 1 block (%d visual tokens, no DeepStack).", len(passes), canonical_info["size"])
         fused_info = dict(canonical_info)
@@ -188,7 +218,9 @@ def generate_fused_qwen35(clip, full_prompt, images, config, generation_args, th
         position_ids = qwen2vl_mrope_position_ids([fused_info], canonical.shape[1], canonical.device)
         if position_ids is None:
             raise ValueError("Qwen3.5 visual fusion could not rebuild multimodal MRoPE positions.")
-        return model.transformer.generate(canonical, **generation_args, position_ids=position_ids)
+        if resume:
+            position_ids = position_ids + meta["position"]
+        return model.transformer.generate(canonical, **generation_args, position_ids=position_ids, model_state=state)
 
 
 # -----------------------------------------------------------------------------
@@ -314,8 +346,22 @@ class UC_TextGenerate(io.ComfyNode):
             io.DynamicCombo.Option(key="off", inputs=[]),
         ]
 
-        # Dynamic Autogrow Setup for up to 16 images
-        autogrow_template = io.Autogrow.TemplatePrefix(io.Image.Input("image", optional=True), prefix="image", min=1, max=16)
+        # Match Gemini's stable Autogrow contract: 1-indexed TemplateNames, min=0, optional inner & outer inputs.
+        video_template = io.Autogrow.TemplateNames(
+            io.Image.Input("video_1", optional=True, tooltip="Extra video clip frames added in order after the main video."),
+            names=[f"video_{index}" for index in range(1, 101)],
+            min=0,
+        )
+        audio_template = io.Autogrow.TemplateNames(
+            io.Audio.Input("audio_1", optional=True, tooltip="Optional audio clip for the model to listen to (supported by Gemma 4 models)."),
+            names=[f"audio_{index}" for index in range(1, 101)],
+            min=0,
+        )
+        image_template = io.Autogrow.TemplateNames(
+            io.Image.Input("image_1", optional=True, tooltip="Image passed to the model in socket order."),
+            names=[f"image_{index}" for index in range(1, 101)],
+            min=0,
+        )
 
         return io.Schema(
             node_id="UC_TextGenerate",
@@ -323,36 +369,41 @@ class UC_TextGenerate(io.ComfyNode):
             category="advanced/textgen",
             search_aliases=["LLM", "VLM", "textgen", "generate", "chat", "qwen", "gemma", "llama"],
             inputs=[
-                io.Clip.Input("clip"),
+                io.Clip.Input("clip", tooltip="Text or vision language model that writes the reply."),
                 io.String.Input("prompt", multiline=True, dynamic_prompts=False, default="", tooltip="Main instruction for the generated text. Braces can be used normally."),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=False, default=""),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=False, default="", tooltip="Optional background rules telling the model what role to play or how to format its reply."),
                 io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Image analysis size. Larger values retain more detail but use more memory."),
-                io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32, tooltip="Qwen3-VL / Qwen3.5 resolution for video frames. Higher values use more visual tokens."),
+                io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32, tooltip="Size used when reading video frames. Higher values keep more detail but run slower and use more memory."),
                 io.Int.Input("max_length", default=512, min=1, max=32768, tooltip="Maximum response length."),
                 io.String.Input("formula", default="", multiline=False, tooltip="Optional image blend. Leave empty to keep images separate."),
                 io.Boolean.Input("thinking", optional=True, default=False, tooltip="Include model thinking text when available."),
-                io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Multi-token speculative decoding when supported by the loaded model (auto adapts depth; off disables it; tree modes fix draft breadth and depth)."),
-                io.Boolean.Input("escape_parentheses", optional=True, default=False, tooltip="Prevents errors from parentheses left in generated text."),
+                io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Predicts several words at once to write faster when the loaded model supports it. auto picks the best speed automatically; off turns it off; tree options try multiple word branches at once."),
+                io.Boolean.Input("escape_parentheses", optional=True, default=False, tooltip="Prevents errors from parentheses left in generated text. Ignored when response_schema is connected."),
                 VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional settings for combining images before generation."),
-                ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional JSON Schema (such as from VLM System Instruction Presets or Configure Gemini Response Schema) to enforce structured JSON output."),
+                ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional format rule that forces the reply into exact JSON fields. Connect from a Schema Presets node when you need structured output."),
                 io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="sampling_mode", tooltip="On varies results using the seed. Off gives repeatable results."),
                 io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, control_after_generate=True, tooltip="Random seed used when sampling mode is on."),
-                io.Image.Input("video", optional=True, tooltip="Chronological frame batch from Get Video Components."),
+                io.Image.Input("video", optional=True, tooltip="Video frames in time order (for example, from Load Video or Get Video Components)."),
                 io.Float.Input("video_fps", default=24.0, min=0.01, max=1000.0, step=0.01, tooltip="Source frame rate from Get Video Components."),
-                io.Float.Input("sample_fps", default=2.0, min=0.01, max=1000.0, step=0.01, tooltip="Frames per second presented to Qwen3-VL or Qwen3.5."),
-                io.Autogrow.Input("videos", optional=True, template=io.Autogrow.TemplateNames(io.Image.Input("video", tooltip="Additional video frame batch."), names=[f"video{i}" for i in range(1, 101)], min=0), tooltip="Optional additional video clips passed in order."),
-                io.Autogrow.Input("audios", optional=True, template=io.Autogrow.TemplateNames(io.Audio.Input("audio", tooltip="Audio clip for Gemma 4 models."), names=[f"audio{i}" for i in range(1, 101)], min=0), tooltip="Optional audio clips passed in order (supported by Gemma 4)."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Add images in order. Each image in a batch is added in order."),
+                io.Float.Input("sample_fps", default=2.0, min=0.01, max=1000.0, step=0.01, tooltip="How many video frames per second the model looks at. Higher values catch faster motion but use more memory."),
+                io.ModelState.Input("model_state", optional=True, tooltip="Optional saved conversation state from a previous Text Generate node or Load Model State node. Leave unwired for single-node use."),
+                io.Int.Input("schema_repair_retries", default=1, min=0, max=8, optional=True, advanced=True, tooltip="How many times to automatically ask the model to fix its reply if it breaks the required JSON format. Reuses saved chat memory when available so media is not read again, and falls back to a stateless re-prompt when pending chat state is unavailable. Set to 0 to turn off."),
+                io.Int.Input("repetition_stop_tokens", default=128, min=0, max=2048, optional=True, advanced=True, tooltip="Stops writing early if the exact same chunk of text repeats 3 or more times in a row across at least this many word pieces. Set to 0 to turn off."),
+                io.Autogrow.Input("videos", template=video_template, optional=True, tooltip="Extra video clip frames growing from video_1 through video_100 in order after the main video."),
+                io.Autogrow.Input("audios", template=audio_template, optional=True, tooltip="Optional audio clips growing from audio_1 through audio_100 for Gemma 4 models."),
+                io.Autogrow.Input("image_inputs", template=image_template, optional=True, tooltip="Ordered images growing from image_1 through image_100. Each image in a batch is added in order."),
             ],
             outputs=[
                 io.String.Output("generated_text", display_name="generated_text", tooltip="Final generated response text with thinking stripped when separated."),
                 io.Int.Output("seed", display_name="seed", tooltip="Seed used to generate the response."),
                 io.String.Output("thinking", display_name="thinking", tooltip="Model reasoning text when thinking mode is enabled."),
+                io.ModelState.Output("model_state", display_name="model_state", tooltip="Saved conversation state after generation. Connect to another Text Generate node to continue without re-reading media, or leave unwired to release memory automatically."),
             ],
+            hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
         )
 
     @classmethod
-    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, **kwargs):
+    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, **kwargs):
         return fingerprint_textgen_inputs(
             prompt=prompt,
             system_prompt=system_prompt,
@@ -369,6 +420,9 @@ class UC_TextGenerate(io.ComfyNode):
             sample_fps=sample_fps,
             visual_fusion_config=visual_fusion_config,
             response_schema=response_schema,
+            model_state=model_state,
+            schema_repair_retries=schema_repair_retries,
+            repetition_stop_tokens=repetition_stop_tokens,
         )
 
     @classmethod
@@ -394,6 +448,10 @@ class UC_TextGenerate(io.ComfyNode):
         videos=None,
         audios=None,
         seed=None,
+        model_state=None,
+        schema_repair_retries=1,
+        repetition_stop_tokens=128,
+        **extra_kwargs,
     ) -> io.NodeOutput:
         if clip is None:
             raise RuntimeError("ERROR: CLIP/TextEncoder input is invalid: None")
@@ -409,14 +467,28 @@ class UC_TextGenerate(io.ComfyNode):
 
         template_name = detect_textgen_template(clip)
 
-        # 1. Parse Autogrow Inputs
-        raw_images = {}
-        if image_inputs is not None:
-            for k, v in image_inputs.items():
-                if v is not None:
-                    digits = re.findall(r"\d+", k)
-                    idx = int(digits[0]) if digits else 1
-                    raw_images[idx] = v
+        # 1. Parse Autogrow Inputs (strip dotted frontend prefixes and sort numerically)
+        def _collect_autogrow(group, group_name: str, item_prefix: str) -> dict[int, object]:
+            collected = {}
+            entries = list(group.items()) if isinstance(group, dict) else []
+            item_re = re.compile(rf"^{item_prefix}_?\d+$")
+            for raw_key, val in extra_kwargs.items():
+                key_str = str(raw_key)
+                clean_key = key_str.split(".")[-1]
+                if key_str.startswith(f"{group_name}.") or item_re.match(clean_key):
+                    entries.append((clean_key, val))
+            for raw_key, val in entries:
+                if val is None:
+                    continue
+                clean_key = str(raw_key).split(".")[-1]
+                digits = re.findall(r"\d+", clean_key)
+                idx = int(digits[-1]) if digits else len(collected) + 1
+                collected[idx] = val
+            return collected
+
+        raw_images = _collect_autogrow(image_inputs, "image_inputs", "image")
+        raw_videos = _collect_autogrow(videos, "videos", "video")
+        raw_audios = _collect_autogrow(audios, "audios", "audio")
 
         is_zero_indexed = 0 in raw_images
 
@@ -481,12 +553,15 @@ class UC_TextGenerate(io.ComfyNode):
         pattern = re.compile(r"image_input_(\d+)", re.IGNORECASE)
         has_keywords = bool(pattern.search(modified_prompt)) or bool(resolved_visuals)
 
-        all_videos = ([video] if video is not None else []) + [v for v in (videos or {}).values() if v is not None]
-        all_audios = [a for a in (audios or {}).values() if a is not None]
+        all_videos = ([video] if video is not None else []) + [v for _, v in sorted(raw_videos.items())]
+        all_audios = [a for _, a in sorted(raw_audios.items())]
 
         if fusion_active and template_name not in {"qwen3vl", "qwen35"}:
             raise ValueError(f"Active visual fusion is supported only by Core Qwen3-VL and Qwen3.5, not {template_name}.")
 
+        is_continuation = model_state is not None and bool(getattr(model_state, "metadata", None))
+        effective_system_prompt = "" if is_continuation else system_prompt
+        schema_active = isinstance(response_schema, dict) and bool(response_schema)
         if template_name == "gemma4":
             if has_keywords:
                 modified_prompt = visual_marker_pattern.sub(lambda m: (images_vl.extend(resolved_visuals[int(m.group(1))][i:i + 1] for i in range(resolved_visuals[int(m.group(1))].shape[0])), "")[1], modified_prompt)
@@ -495,10 +570,9 @@ class UC_TextGenerate(io.ComfyNode):
                     processed_img = processed_images[ImageInputMapping.get_display_name(num, is_zero_indexed)]
                     images_vl.extend(processed_img[i:i + 1] for i in range(processed_img.shape[0]))
             video_frames = None
-            schema_active = isinstance(response_schema, dict) and bool(response_schema)
             prefill_open = ""
             full_prompt = modified_prompt
-            tok_kwargs = {"images": images_vl, "videos": all_videos, "audios": all_audios, "fps": video_fps, "system_prompt": system_prompt}
+            tok_kwargs = {"images": images_vl, "videos": all_videos, "audios": all_audios, "fps": video_fps, "system_prompt": effective_system_prompt}
             if len(images_vl) == 1:
                 tok_kwargs["image"] = images_vl[0]
             tokens = clip.tokenize(modified_prompt, skip_template=False, min_length=1, thinking=thinking, **tok_kwargs)
@@ -578,8 +652,8 @@ class UC_TextGenerate(io.ComfyNode):
             full_prompt = ""
 
             # System prompt segment
-            if system_prompt and system_prompt.strip():
-                full_prompt += temp["system_prefix"] + system_prompt + temp["system_suffix"]
+            if effective_system_prompt and effective_system_prompt.strip():
+                full_prompt += temp["system_prefix"] + effective_system_prompt + temp["system_suffix"]
 
             # User query segment
             full_prompt += temp["user_prefix"] + modified_prompt + temp["user_suffix"]
@@ -587,7 +661,6 @@ class UC_TextGenerate(io.ComfyNode):
             # Assistant block entry
             full_prompt += temp["assistant_prefix"]
 
-            schema_active = isinstance(response_schema, dict) and bool(response_schema)
             if thinking and template_name == "qwen35":
                 full_prompt += "<think>\n"
             elif not thinking and temp["suppress_thinking"]:
@@ -597,6 +670,13 @@ class UC_TextGenerate(io.ComfyNode):
             if schema_active and not thinking:
                 prefill_open = "[" if response_schema.get("type") == "array" else "{"
                 full_prompt += prefill_open
+
+            vlm_prune_config = read_vlm_token_prune_config(clip)
+            if vlm_prune_config.get("strip_formatting_filler", False) and full_prompt:
+                orig_len = len(full_prompt)
+                full_prompt, saved_chars = strip_excessive_formatting_filler(full_prompt)
+                if saved_chars > 0 and vlm_prune_config.get("log_stats", True):
+                    logging.info("[UC_VlmTokenPruner] Stripped formatting filler: saved %d chars (%.1f%%).", saved_chars, 100.0 * saved_chars / orig_len)
 
             # 6. Setup Tokenizer Dispatch Arguments
             kwargs = {}
@@ -627,40 +707,240 @@ class UC_TextGenerate(io.ComfyNode):
         used_seed = int(resolved_seed) if resolved_seed is not None else 0
         generated_text = ""
         thinking_text = ""
-        for attempt in range(attempts):
-            if resolved_seed is not None:
-                used_seed = (int(resolved_seed) + attempt) & 0xFFFFFFFFFFFFFFFF
-                generation_args["seed"] = used_seed
+        repeat_stop = max(0, int(repetition_stop_tokens)) if repetition_stop_tokens is not None else 128
+        dynprompt = cls.hidden.dynprompt if cls.hidden is not None else None
+        state_output_wired = dynprompt is not None and any(value == [cls.hidden.unique_id, 3] for node_id in dynprompt.all_node_ids() for value in dynprompt.get_node(node_id)["inputs"].values())
+        clip_attn_backend, clip_attn_min_tokens = read_clip_attention_config(clip)
+        final_state = None
+        vlm_prune_config = read_vlm_token_prune_config(clip)
+        attempt_state = None
+        try:
+            for attempt in range(attempts):
+                attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
+                if resolved_seed is not None:
+                    used_seed = (int(resolved_seed) + attempt) & 0xFFFFFFFFFFFFFFFF
+                    generation_args["seed"] = used_seed
 
-            with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val):
-                if video_frames is not None:
-                    generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking)
-                elif fusion_active:
-                    if template_name == "qwen3vl":
-                        generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
-                    else:
-                        generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
-                else:
-                    generated_ids = clip.generate(tokens, **generation_args)
+                early_stop_reason = None
+                for _mtp_try in range(2):
+                    try:
+                        with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
+                            if video_frames is not None:
+                                generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                            elif fusion_active:
+                                if template_name == "qwen3vl":
+                                    generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
+                                else:
+                                    generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking, model_state=attempt_state)
+                            elif vlm_prune_config.get("mode", "off") != "off" and images_vl:
+                                if template_name in {"qwen3vl", "qwen35"}:
+                                    generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, None, None, generation_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                                else:
+                                    logging.info("[UC_VlmTokenPruner] Skipping pruning for template %r (no grid metadata).", template_name)
+                                    generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
+                            else:
+                                generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
+                        break
+                    except GenerationEarlyStop as exc:
+                        generated_ids = exc.token_ids
+                        early_stop_reason = exc.reason
+                        if early_stop_reason == "repetition_loop":
+                            logging.warning("[UC_TextGenerate] Stopped generation early after detecting a trailing repetition loop (%d tokens kept).", len(generated_ids))
+                        elif early_stop_reason == "json_closed":
+                            logging.info("[UC_TextGenerate] Stopped generation early after response_schema JSON closed (%d tokens kept).", len(generated_ids))
+                        break
+                    except RuntimeError as exc:
+                        if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                            logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP; retrying once with mtp=False.")
+                            attempt_state.release()
+                            attempt_state = None
+                            attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
+                            mtp_val = False
+                            generation_args["mtp"] = False
+                            continue
+                        raise
 
-            raw_decoded = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
-            reasoning, sep, answer = raw_decoded.partition("</think>")
-            if not sep and not reasoning.lstrip().startswith("<think>") and not full_prompt.rstrip().endswith("<think>"):
-                reasoning, answer = "", raw_decoded
-            thinking_text = reasoning.replace("<think>", "", 1).strip()
-            generated_text = answer.strip()
-            if schema_active:
-                if not generated_text and thinking_text:
-                    logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
-                generated_text, schema_valid = conform_and_validate_response_schema(generated_text, response_schema)
-                if schema_valid and generated_text.strip():
+                raw_decoded = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
+                reasoning, sep, answer = raw_decoded.partition("</think>")
+                if not sep and not reasoning.lstrip().startswith("<think>") and not full_prompt.rstrip().endswith("<think>"):
+                    reasoning, answer = "", raw_decoded
+                thinking_text = reasoning.replace("<think>", "", 1).strip()
+                generated_text = answer.strip()
+                if final_state is not None:
+                    final_state.release()
+                final_state = attempt_state
+                attempt_state = None
+                if schema_active:
+                    raw_answer = generated_text
+                    if not raw_answer and thinking_text:
+                        logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
+                    generated_text, schema_valid = conform_and_validate_response_schema(raw_answer, response_schema)
+                    repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
+                    if not (schema_valid and generated_text.strip()) and repair_retries > 0 and early_stop_reason != "repetition_loop":
+                        has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata
+                        if not has_pending:
+                            logging.info("[UC_TextGenerate] Model state has no pending continuation; using stateless schema repair fallback (%d max retries).", repair_retries)
+                        repair_temp = MODEL_TEMPLATES.get(template_name, {})
+                        expect_array = response_schema.get("type") == "array"
+                        close_thinking = not raw_answer and bool(thinking_text)
+
+                        def _needs_assistant_close(ids, closed_think):
+                            return bool(not closed_think and ids and len(ids) >= max_length and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>"})
+
+                        close_assistant = _needs_assistant_close(generated_ids, close_thinking)
+                        base_prompt = full_prompt
+                        gemma_base_prompt = None
+                        accumulated_prompt = full_prompt
+                        prior_prefill = prefill_open
+                        prior_thinking_text = thinking_text
+                        seen_invalid = {generated_text.strip()} if generated_text.strip() else set()
+                        for repair_idx in range(repair_retries):
+                            errors = diagnose_response_schema_errors(raw_answer, response_schema)
+                            logging.warning("[UC_TextGenerate] Schema validation failed (repair %d/%d): %s", repair_idx + 1, repair_retries, " | ".join(errors[:5]) or "unknown schema error")
+                            repair_prompt, repair_prefill = build_schema_repair_prompt(errors, repair_temp, expect_array=expect_array, close_thinking=close_thinking, close_assistant=close_assistant)
+                            if has_pending:
+                                repair_tokens = clip.tokenize(repair_prompt, skip_template=True, min_length=1, thinking=False)
+                                attempt_state = final_state.copy()
+                            else:
+                                prior_body = raw_answer[len(prior_prefill):] if prior_prefill and raw_answer.startswith(prior_prefill) else raw_answer
+                                if template_name == "gemma4":
+                                    if all_videos or all_audios:
+                                        logging.info("[UC_TextGenerate] Skipping stateless schema repair for Gemma 4 video/audio turn without pending state.")
+                                        break
+                                    if gemma_base_prompt is None:
+                                        think_tag = "<|think|>\n" if thinking else ""
+                                        sys_turn = f"<|turn>system\n{think_tag}{effective_system_prompt}<turn|>\n" if (thinking or effective_system_prompt) else ""
+                                        media = ("\n\n" + "\n\n\n\n".join("<|image><|image|><image|>" for _ in images_vl) + "\n\n") if images_vl else ""
+                                        gemma_base_prompt = f"{sys_turn}<|turn>user\n{full_prompt}{media}<turn|>\n<|turn>model\n"
+                                    if repair_prefill:
+                                        if repair_prompt.endswith(repair_prefill):
+                                            repair_prompt = repair_prompt[:-len(repair_prefill)]
+                                        repair_prefill = ""
+                                    clean_repair_prompt = repair_prompt
+                                    if clean_repair_prompt.startswith("\n</think>"):
+                                        clean_repair_prompt = clean_repair_prompt[len("\n</think>"):]
+                                    if clean_repair_prompt.startswith("<|im_end|>\n"):
+                                        clean_repair_prompt = clean_repair_prompt[len("<|im_end|>\n"):]
+                                    clean_repair_prompt = clean_repair_prompt.lstrip()
+                                    thought_seg = f"<|channel>thought\n{prior_thinking_text}<channel|>" if prior_thinking_text else ""
+                                    # Replace the prior invalid assistant turn instead of stacking every failed attempt in context.
+                                    accumulated_prompt = f"{gemma_base_prompt}{thought_seg}{prior_body}<turn|>\n<|turn>user\n{clean_repair_prompt}<turn|>\n<|turn>model\n"
+                                    repair_tokens = clip.tokenize(accumulated_prompt, skip_template=True, min_length=1, thinking=False, **tok_kwargs)
+                                else:
+                                    think_open_tail = base_prompt.rstrip().endswith("<think>")
+                                    if close_thinking:
+                                        if think_open_tail:
+                                            thinking_segment = prior_thinking_text
+                                        elif prior_thinking_text:
+                                            thinking_segment = f"<think>\n{prior_thinking_text}"
+                                        else:
+                                            thinking_segment = ""
+                                            if repair_prompt.startswith("\n</think>"):
+                                                repair_prompt = repair_prompt[len("\n</think>"):]
+                                    elif think_open_tail:
+                                        thinking_segment = f"{prior_thinking_text}</think>\n"
+                                    elif prior_thinking_text:
+                                        thinking_segment = f"<think>\n{prior_thinking_text}</think>\n"
+                                    else:
+                                        thinking_segment = ""
+                                    turn_close = "" if (close_thinking or close_assistant) else (repair_temp.get("user_suffix") or "")
+                                    # Replace the prior invalid assistant turn instead of stacking every failed attempt in context.
+                                    accumulated_prompt = base_prompt + thinking_segment + prior_body + turn_close + repair_prompt
+                                    if video_frames is None and not fusion_active and not (vlm_prune_config.get("mode", "off") != "off" and images_vl and template_name in {"qwen3vl", "qwen35"}):
+                                        repair_tokens = clip.tokenize(accumulated_prompt, skip_template=True, min_length=1, thinking=False, **kwargs)
+                                    else:
+                                        repair_tokens = None
+                                if final_state is not None:
+                                    final_state.release()
+                                    final_state = None
+                                attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
+                            repair_args = dict(generation_args)
+                            if do_sample and resolved_seed is not None:
+                                repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
+                            for _mtp_try in range(2):
+                                try:
+                                    # Keep abort_on_json_close off on non-final retries so Core saves pending KV state instead of re-prefilling.
+                                    abort_repair_close = (not state_output_wired) and (repair_idx + 1 == repair_retries)
+                                    with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_repair_close):
+                                        if has_pending:
+                                            repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
+                                        elif video_frames is not None:
+                                            repair_ids = generate_qwen3vl_video(clip, accumulated_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, repair_args, False, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                                        elif fusion_active:
+                                            if template_name == "qwen3vl":
+                                                repair_ids = generate_fused_qwen3vl(clip, accumulated_prompt, images_vl, visual_fusion_config, repair_args, False)
+                                            else:
+                                                repair_ids = generate_fused_qwen35(clip, accumulated_prompt, images_vl, visual_fusion_config, repair_args, False, model_state=attempt_state)
+                                        elif vlm_prune_config.get("mode", "off") != "off" and images_vl and template_name in {"qwen3vl", "qwen35"}:
+                                            repair_ids = generate_qwen3vl_video(clip, accumulated_prompt, images_vl, None, None, repair_args, False, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                                        else:
+                                            repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
+                                    break
+                                except GenerationEarlyStop as exc:
+                                    repair_ids = exc.token_ids
+                                    if exc.reason == "repetition_loop":
+                                        logging.warning("[UC_TextGenerate] Stopped schema repair early after detecting a trailing repetition loop (%d tokens kept).", len(repair_ids))
+                                    elif exc.reason == "json_closed":
+                                        logging.info("[UC_TextGenerate] Stopped schema repair early after response_schema JSON closed (%d tokens kept).", len(repair_ids))
+                                    break
+                                except RuntimeError as exc:
+                                    if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                                        logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP schema repair; retrying once with mtp=False.")
+                                        attempt_state.release()
+                                        attempt_state = None
+                                        attempt_state = final_state.copy() if has_pending else (comfy.model_state.ModelState() if model_state is None else model_state.copy())
+                                        mtp_val = False
+                                        generation_args["mtp"] = False
+                                        repair_args["mtp"] = False
+                                        continue
+                                    raise
+                            if final_state is not None:
+                                final_state.release()
+                            final_state = attempt_state
+                            attempt_state = None
+                            repair_raw = repair_prefill + clip.decode(repair_ids, skip_special_tokens=True)
+                            _, repair_sep, repair_after = repair_raw.partition("</think>")
+                            repair_answer = (repair_after if repair_sep else repair_raw).strip()
+                            repair_text, repair_valid = conform_and_validate_response_schema(repair_answer, response_schema)
+                            generated_text = repair_text
+                            if repair_valid and repair_text.strip():
+                                schema_valid = True
+                                break
+                            norm_repair = repair_text.strip()
+                            if norm_repair and norm_repair in seen_invalid and not do_sample:
+                                logging.warning("[UC_TextGenerate] Stopping schema repair early: retry %d/%d repeated the same invalid output under deterministic decoding.", repair_idx + 1, repair_retries)
+                                break
+                            if norm_repair:
+                                seen_invalid.add(norm_repair)
+                            raw_answer = repair_answer
+                            prior_prefill = repair_prefill
+                            prior_thinking_text = ""
+                            has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata
+                            close_thinking = False
+                            close_assistant = _needs_assistant_close(repair_ids, False)
+                        if not schema_valid:
+                            final_errors = diagnose_response_schema_errors(raw_answer, response_schema)
+                            logging.warning("[UC_TextGenerate] Returning invalid response_schema output after repair loop: %s", " | ".join(final_errors[:5]) or "unknown schema error")
+                    if schema_valid and generated_text.strip():
+                        break
+                elif generated_text.strip():
                     break
-            elif generated_text.strip():
-                break
+        except Exception:
+            if attempt_state is not None:
+                attempt_state.release()
+            if final_state is not None:
+                final_state.release()
+            raise
+
+        if final_state is not None and not state_output_wired:
+            model_management.register_ephemeral_model(final_state)
 
         if escape_parentheses:
-            generated_text = generated_text.replace("(", r"\(").replace(")", r"\)")
-        return io.NodeOutput(generated_text, used_seed, thinking_text)
+            if schema_active:
+                logging.warning("[UC_TextGenerate] Ignoring escape_parentheses because response_schema is connected; escaping parentheses produces invalid JSON.")
+            else:
+                generated_text = generated_text.replace("(", r"\(").replace(")", r"\)")
+        return io.NodeOutput(generated_text, used_seed, thinking_text, final_state)
 
 
 class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
@@ -676,13 +956,13 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
             io.DynamicCombo.Option(
                 key="on",
                 inputs=[
-                    io.Float.Input("temperature", default=0.7, min=0.01, max=2.0, step=0.000001),
-                    io.Int.Input("top_k", default=64, min=0, max=1000),
-                    io.Float.Input("top_p", default=0.95, min=0.0, max=1.0, step=0.01),
-                    io.Float.Input("min_p", default=0.05, min=0.0, max=1.0, step=0.01),
-                    io.Float.Input("repetition_penalty", default=1.05, min=0.0, max=5.0, step=0.01),
-                    io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF),
-                    io.Float.Input("presence_penalty", optional=True, default=0.0, min=0.0, max=5.0, step=0.01),
+                    io.Float.Input("temperature", default=0.7, min=0.01, max=2.0, step=0.000001, tooltip="Controls variety. Lower is more predictable; higher is more creative."),
+                    io.Int.Input("top_k", default=64, min=0, max=1000, tooltip="Limits each word choice to the K most likely options. 0 turns it off."),
+                    io.Float.Input("top_p", default=0.95, min=0.0, max=1.0, step=0.01, tooltip="Limits word choices to the most likely group. Higher values allow more variety."),
+                    io.Float.Input("min_p", default=0.05, min=0.0, max=1.0, step=0.01, tooltip="Skips very unlikely word choices. 0 turns it off."),
+                    io.Float.Input("repetition_penalty", default=1.05, min=0.0, max=5.0, step=0.01, tooltip="Discourages repeating the same text. 1 turns it off."),
+                    io.Int.Input("seed", default=0, min=0, max=0xFFFFFFFFFFFFFFFF, tooltip="Random number seed used when sampling mode is on."),
+                    io.Float.Input("presence_penalty", optional=True, default=0.0, min=0.0, max=5.0, step=0.01, tooltip="Discourages reusing words already written. 0 turns it off."),
                 ],
             ),
             io.DynamicCombo.Option(key="off", inputs=[]),
@@ -692,19 +972,21 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
             node_id="UC_TextGenerateQwen35SystemPrompt",
             display_name="Text Generate Qwen3.5 (System Prompt)",
             category="advanced/textgen",
+            is_deprecated=True,
+            description="Older node kept for saved workflows. Use Text Generate (TokenFusion) (UC_TextGenerate) instead.",
             search_aliases=["LLM", "VLM", "qwen", "qwen35", "system prompt", "textgen"],
             inputs=[
-                io.Clip.Input("clip"),
+                io.Clip.Input("clip", tooltip="Text or vision language model that writes the reply."),
                 io.String.Input("prompt", multiline=True, dynamic_prompts=False, default="", tooltip="Message sent to the model. Braces can be used normally."),
                 io.String.Input("system_message", multiline=True, dynamic_prompts=False, default="", tooltip="Optional instructions applied before the user message."),
-                io.Image.Input("image", optional=True),
-                io.Int.Input("max_length", default=512, min=1, max=8192),
+                io.Image.Input("image", optional=True, tooltip="Optional image for the model to look at while writing its reply."),
+                io.Int.Input("max_length", default=512, min=1, max=8192, tooltip="Maximum number of word pieces the model can write."),
                 io.Boolean.Input("thinking", optional=True, default=False, tooltip="Include model thinking text when available."),
-                io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Multi-token speculative decoding when supported by the loaded model (auto adapts depth; off disables it)."),
-                ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional JSON Schema (such as from VLM System Instruction Presets or Configure Gemini Response Schema) to enforce structured JSON output."),
-                io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="sampling_mode"),
+                io.Combo.Input("mtp", options=["auto", "off", "2", "3", "4", "5", "tree2s1", "tree2s2", "tree3s1", "tree4s1m8"], default="auto", optional=True, tooltip="Predicts several words at once to write faster when supported by the model. auto adjusts automatically; off turns it off."),
+                ResponseSchema.Input("response_schema", display_name="response_schema", optional=True, tooltip="Optional format rule that guides and validates the reply into exact JSON fields. Multi-turn schema repair retries and model_state continuation are available on Text Generate (TokenFusion) (UC_TextGenerate)."),
+                io.DynamicCombo.Input("sampling_mode", options=sampling_options, display_name="sampling_mode", tooltip="On varies replies using the seed. Off gives the same reply every time."),
             ],
-            outputs=[io.String.Output(display_name="generated_text")],
+            outputs=[io.String.Output(display_name="generated_text", tooltip="The text written by the model.")],
         )
 
     @classmethod
@@ -777,10 +1059,182 @@ class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):
         repetition_penalty = sampling_mode.get("repetition_penalty", 1.0)
         presence_penalty = sampling_mode.get("presence_penalty", 0.0)
 
-        with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=bool(thinking), mtp=mtp_val):
-            generated_ids = clip.generate(tokens, do_sample=do_sample, max_length=max_length, temperature=temperature, top_k=top_k, top_p=top_p, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, mtp=mtp_val)
+        for _mtp_try in range(2):
+            try:
+                with schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=bool(thinking), mtp=mtp_val):
+                    generated_ids = clip.generate(tokens, do_sample=do_sample, max_length=max_length, temperature=temperature, top_k=top_k, top_p=top_p, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, mtp=mtp_val)
+                break
+            except RuntimeError as exc:
+                if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                    logging.warning("[UC_TextGenerateQwen35SystemPrompt] Core failed CUDA graph capture on an unpinned CPU tensor during MTP; retrying once with mtp=False.")
+                    mtp_val = False
+                    continue
+                raise
 
         generated_text = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
         if schema_active:
             generated_text, _ = conform_and_validate_response_schema(generated_text, response_schema)
         return io.NodeOutput(generated_text)
+
+
+class UC_MiniMaxH3PromptRepair(io.ComfyNode):
+    """Text-only Qwen3.5 repair pass for MiniMax H3 lines still flagged after deterministic Tier 1 autocorrection."""
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="UC_MiniMaxH3PromptRepair",
+            display_name="H3 Prompt Repair",
+            category="advanced/textgen",
+            description="Fixes leftover multi-subject pronouns and subject-tag mistakes flagged by H3 JSON to Prompt using your loaded Qwen text model. Passes clean prompts straight through without loading the model.",
+            search_aliases=["h3 prompt repair", "minimax h3 repair", "pronoun repair", "alias autocorrect"],
+            inputs=[
+                io.Clip.Input("clip", tooltip="Qwen language model used to rewrite only the lines flagged with leftover pronoun or subject-tag warnings."),
+                io.String.Input("prompt", force_input=True, tooltip="Compiled MiniMax H3 prompt from H3 JSON to Prompt."),
+                io.String.Input("prompt_state", force_input=True, tooltip="Structured prompt state JSON from H3 JSON to Prompt so repaired lines stay in sync with prompt builder outputs."),
+                io.String.Input("validation_report", force_input=True, tooltip="Validation report JSON from H3 JSON to Prompt. If no lines are flagged, this node passes everything through unchanged without using GPU memory."),
+            ],
+            outputs=[
+                io.String.Output("prompt", display_name="prompt", tooltip="Repaired MiniMax H3 prompt, or the original prompt unchanged when no lines were flagged."),
+                io.String.Output("prompt_state", display_name="prompt_state", tooltip="Updated prompt state JSON matching the repaired prompt."),
+                io.String.Output("validation_report", display_name="validation_report", tooltip="Updated validation report JSON after checking any repaired lines."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, clip, prompt: str, prompt_state: str, validation_report: str) -> io.NodeOutput:
+        try:
+            report = json.loads(validation_report) if isinstance(validation_report, str) and validation_report.strip() else {}
+        except Exception:
+            report = {}
+        if not isinstance(report, dict):
+            report = {}
+
+        flagged_lines = report.get("flagged_lines") or []
+        if not isinstance(flagged_lines, list) or not flagged_lines:
+            return io.NodeOutput(prompt, prompt_state, validation_report)
+
+        parsed_state = None
+        if isinstance(prompt_state, str) and prompt_state.strip():
+            try:
+                parsed_state = json.loads(prompt_state)
+            except Exception:
+                parsed_state = None
+
+        state_obj = parsed_state if isinstance(parsed_state, dict) else None
+        has_summary_dict = isinstance(state_obj.get("summary"), dict) if state_obj is not None else False
+        segments_val = state_obj.get("segments") if state_obj is not None else None
+        has_nonempty_segments = isinstance(segments_val, list) and len(segments_val) > 0
+        if state_obj is None or (not has_summary_dict and not has_nonempty_segments):
+            skip_msg = "Tier 2 repair skipped: prompt_state is empty, invalid JSON, or lacks repairable summary/segments."
+            logging.warning("[UC_MiniMaxH3PromptRepair] %s", skip_msg)
+            warnings_list = report.get("warnings")
+            if not isinstance(warnings_list, list):
+                warnings_list = []
+                report["warnings"] = warnings_list
+            if skip_msg not in warnings_list:
+                warnings_list.append(skip_msg)
+            return io.NodeOutput(prompt, prompt_state, json.dumps(report, ensure_ascii=False))
+
+        subject_defs: list[str] = []
+        defined_subject_ids: set[int] = set()
+        raw_defs = state_obj.get("definitions") or state_obj.get("subjects") or []
+        if isinstance(raw_defs, list):
+            for entry in raw_defs:
+                if isinstance(entry, str) and entry.strip():
+                    line = entry.strip()
+                    subject_defs.append(line)
+                    for sid_str in re.findall(r"<Subject\s+([1-9][0-9]*)>", line):
+                        defined_subject_ids.add(int(sid_str))
+                elif isinstance(entry, dict):
+                    raw_text = str(entry.get("raw") or "").strip()
+                    if entry.get("kind") == "subject" and isinstance(entry.get("id"), int):
+                        defined_subject_ids.add(int(entry["id"]))
+                    if raw_text:
+                        subject_defs.append(raw_text)
+                        for sid_str in re.findall(r"<Subject\s+([1-9][0-9]*)>", raw_text):
+                            defined_subject_ids.add(int(sid_str))
+                    elif entry.get("kind", entry.get("type", "subject")) == "subject":
+                        d_id = entry.get("id")
+                        details = str(entry.get("text") or "").strip()
+                        if isinstance(d_id, int):
+                            defined_subject_ids.add(d_id)
+                            if details.startswith(("is ", "are ")):
+                                subject_defs.append(f"<Subject {d_id}> {details}")
+                            elif details:
+                                subject_defs.append(f"<Subject {d_id}> is {details}")
+                            else:
+                                subject_defs.append(f"<Subject {d_id}> is a primary visual subject.")
+
+        if not subject_defs and isinstance(prompt, str) and prompt.strip():
+            sec_m = re.search(
+                r"^subject_definitions:\s*\n(.*?)(?=^(?:summary|retention_analysis|detailed_description|integrated_multimodal_description|overall_soundscape|non_diegetic_music):|\Z)",
+                prompt,
+                re.MULTILINE | re.DOTALL,
+            )
+            if sec_m:
+                for raw_line in sec_m.group(1).splitlines():
+                    line = raw_line.strip()
+                    if line:
+                        subject_defs.append(line)
+                        for sid_str in re.findall(r"<Subject\s+([1-9][0-9]*)>", line):
+                            defined_subject_ids.add(int(sid_str))
+
+        raw_cfg = report.get("validation_config")
+        if isinstance(raw_cfg, dict) and raw_cfg:
+            validation_cfg = dict(raw_cfg)
+        else:
+            preset_name = report.get("base_preset")
+            validation_cfg = dict(get_minimax_h3_preset_spec(preset_name)) if preset_name else {}
+            if report.get("envelope") and not validation_cfg.get("envelope"):
+                validation_cfg["envelope"] = report["envelope"]
+            if report.get("alias_policy") and not validation_cfg.get("alias_policy"):
+                validation_cfg["alias_policy"] = report["alias_policy"]
+        for tag_key in ("def_tags", "ret_tags"):
+            if isinstance(validation_cfg.get(tag_key), list):
+                validation_cfg[tag_key] = tuple(validation_cfg[tag_key])
+
+        sys_msg, user_msg, masked_items = build_h3_repair_messages(subject_defs, flagged_lines)
+        if not masked_items:
+            return io.NodeOutput(prompt, prompt_state, validation_report)
+
+        temp = MODEL_TEMPLATES["qwen35"]
+        full_prompt = ""
+        if sys_msg and sys_msg.strip():
+            full_prompt += temp["system_prefix"] + sys_msg + temp["system_suffix"]
+        full_prompt += temp["user_prefix"] + user_msg + temp["user_suffix"]
+        full_prompt += temp["assistant_prefix"]
+        if temp["suppress_thinking"]:
+            full_prompt += temp["suppress_thinking"]
+
+        tokens = clip.tokenize(full_prompt, skip_template=True, min_length=1, thinking=False)
+        _, device = _load_qwen_textgen_model(clip, tokens=tokens, mtp=False)
+        max_length = max(256, min(2048, len(user_msg) // 2 + 128))
+        with _qwen_execution_context(clip, device):
+            for _mtp_try in range(2):
+                try:
+                    generated_ids = clip.generate(tokens, do_sample=False, max_length=max_length, mtp=False)
+                    break
+                except RuntimeError as exc:
+                    if _mtp_try == 0 and is_mtp_cudagraph_pin_error(exc):
+                        logging.warning("[UC_MiniMaxH3PromptRepair] Core failed CUDA graph capture on an unpinned CPU tensor during MTP; retrying once with mtp=False.")
+                        continue
+                    raise
+        raw_output = clip.decode(generated_ids, skip_special_tokens=True)
+
+        repaired_prompt, repaired_state_str, updated_report = apply_h3_repair_output(
+            raw_output,
+            masked_items,
+            state_obj,
+            defined_subject_ids=defined_subject_ids,
+            validation_cfg=validation_cfg,
+            incoming_report=report,
+        )
+        logging.info(
+            "[UC_MiniMaxH3PromptRepair] flagged=%d | repaired=%d | remaining_flagged=%d | valid=%s",
+            len(flagged_lines),
+            sum(1 for a in updated_report.get("autocorrections", []) if a.get("rule") == "tier2_qwen_repair"),
+            len(updated_report.get("flagged_lines", [])),
+            updated_report.get("valid"),
+        )
+        return io.NodeOutput(repaired_prompt, repaired_state_str, json.dumps(updated_report, ensure_ascii=False))

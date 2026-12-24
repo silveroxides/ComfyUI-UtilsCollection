@@ -1037,7 +1037,8 @@ class MiniMaxH3Cache:
             return torch.device("cpu")
         try:
             free_mem = comfy.model_management.get_free_memory(hidden_states.device)
-        except Exception:
+        except Exception as exc:
+            logging.warning("[UtilsCollection MiniMax H3 Cache] Failed to query free memory on %s (%s); keeping residual buffer on device.", hidden_states.device, exc)
             return hidden_states.device
         return torch.device("cpu") if free_mem < 2 * 1024**3 else hidden_states.device
 
@@ -1053,6 +1054,7 @@ class MiniMaxH3Cache:
         except torch.OutOfMemoryError:
             if self.device == "cuda":
                 raise
+            logging.warning("[UtilsCollection MiniMax H3 Cache] OOM allocating residual buffer %s on %s; falling back to CPU.", shape, device)
             buffer = torch.empty(shape, dtype=hidden_states.dtype, device="cpu")
         state.residual_buffer = buffer
         return buffer
@@ -1335,22 +1337,8 @@ class MiniMaxH3DiffusionCache(MiniMaxH3Cache):
 
     def _normalize_sigma(self, timestep: float) -> float:
         if self.sigmas is not None:
-            s_max = self.sigma_max
-            s_min = self.sigma_min
-            high = max(s_max, s_min)
-            low = min(s_max, s_min)
-            if timestep > 1.5 and high <= 1.05:
-                current = timestep / 1000.0
-            elif timestep <= 1.5 and high > 50.0:
-                current = timestep * 1000.0
-            else:
-                current = timestep
-            span = max(1e-6, high - low)
-            norm = (current - low) / span
-            return float(max(0.0, min(1.0, norm)))
-        else:
-            current = timestep / 1000.0 if timestep > 1.5 else timestep
-            return float(max(0.0, min(1.0, current)))
+            return _normalize_sigma(timestep, sigma_min=self.sigma_min, sigma_max=self.sigma_max)
+        return _normalize_sigma(timestep)
 
     def __call__(self, args: dict[str, Any], extra_options: dict[str, Any]) -> dict[str, Any]:
         original_block = extra_options["original_block"]
@@ -2834,11 +2822,14 @@ def _spark_chunked_rope_ineligible_reason(rope_freqs: torch.Tensor, head_dim: in
     """Validate comfy-kitchen #392 chunked RoPE alignment and split-half constraints before calling."""
     if not rope_split_half and (head_dim // 32) % 2:
         return f"chunked Spark-Attn head_dim {head_dim} requires split-half RoPE pairs"
-    if rope_freqs.ndim >= 3 and head_dim >= 16:
-        rot = int(rope_freqs.shape[-3]) * 2
-        step = head_dim // 16
-        if rot <= 0 or rot > head_dim or (step > 0 and rot % step != 0):
-            return f"chunked Spark-Attn rot_dim {rot} is not a multiple of {step} in (0, {head_dim}]"
+    if rope_freqs.ndim < 3:
+        return f"chunked Spark-Attn expects rope_freqs with at least 3 dims, got {rope_freqs.ndim}"
+    if head_dim < 16:
+        return f"chunked Spark-Attn head_dim {head_dim} is smaller than minimum RoPE stride 16"
+    rot = int(rope_freqs.shape[-3]) * 2
+    step = head_dim // 16
+    if rot <= 0 or rot > head_dim or (step > 0 and rot % step != 0):
+        return f"chunked Spark-Attn rot_dim {rot} is not a multiple of {step} in (0, {head_dim}]"
     return None
 
 
@@ -2968,28 +2959,31 @@ class _SparkAttnRuntime:
         head_dim = int(qk_norm_weights[0].shape[-1])
         pooled = self.pooled.get(key)
         first = pooled is None or pooled[0].device != freqs.device or pooled[0].shape != (heads, head_dim)
-        if first:
-            with _pause_malloc_graph():
+        with _pause_malloc_graph():
+            if first:
                 pooled = (
                     torch.empty((heads, head_dim), dtype=torch.float32, device=freqs.device),
                     torch.empty((heads, head_dim), dtype=torch.float32, device=freqs.device),
                 )
-        out, kmean, vscale = ck.sol_attn_chunked(
-            chunks,
-            n,
-            heads,
-            freqs,
-            qk_norm_weights,
-            kmean=None if first else pooled[0],
-            vscale=None if first else pooled[1],
-            tau=1.3,
-            topk_ratio=self.topk_ratio,
-            token_aug=0,
-            **kwargs,
-        )
-        pooled[0].copy_(kmean)
-        pooled[1].copy_(vscale)
-        self.pooled[key] = pooled
+            out, kmean, vscale = ck.sol_attn_chunked(
+                chunks,
+                n,
+                heads,
+                freqs,
+                qk_norm_weights,
+                kmean=None if first else pooled[0],
+                vscale=None if first else pooled[1],
+                tau=1.3,
+                topk_ratio=self.topk_ratio,
+                token_aug=0,
+                **kwargs,
+            )
+        if torch.isfinite(kmean).all() and torch.isfinite(vscale).all():
+            pooled[0].copy_(kmean)
+            pooled[1].copy_(vscale)
+            self.pooled[key] = pooled
+        else:
+            self.pooled.pop(key, None)
         return out
 
 
@@ -3164,6 +3158,7 @@ def _make_spark_h3_block_patch(block: Any, block_index: int, runtime: _SparkAttn
                 sink_blocks=list(sink),
                 sink_q=list(sink_q),
                 rope_eps=attn.q_norm.eps,
+                rope_split_half=True,
                 key_order_from=_spark_key_order_from(sink, n_tokens),
             )
             runtime.report_active_once("chunked_h3", n_tokens)
@@ -4468,7 +4463,7 @@ def patch_moss_image_edit_model(
     strength: float = 0.65,
     structure_retention: float = 0.50,
     uncond_skip_layer_22: bool = True,
-    reference_latent: dict[str, Any] | torch.Tensor | None = None,
+    reference_latent: dict[str, Any] | torch.Tensor | list[Any] | tuple[Any, ...] | None = None,
     mask: torch.Tensor | None = None,
     rope_mode: str | None = None,
     ref_kv_scale: float | None = None,
@@ -4481,6 +4476,9 @@ def patch_moss_image_edit_model(
     start_percent: float = 0.0,
     end_percent: float | None = None,
 ) -> Any:
+    if moss_image_model is None:
+        raise RuntimeError("MOSS-Image Edit Patcher requires ComfyUI's comfy.ldm.moss_image.model module.")
+
     preset_key = str(preset or "balanced_edit")
     if preset_key not in MOSS_IMAGE_EDIT_PRESETS:
         raise ValueError(f"Unsupported MOSS-Image edit preset: {preset_key}")
@@ -4502,23 +4500,35 @@ def patch_moss_image_edit_model(
     start_percent = float(start_percent)
     end_percent = float(end_percent if end_percent is not None else defaults["end_percent"])
 
-    if not 0.0 <= strength <= 2.0:
-        raise ValueError("MOSS-Image edit strength must be between 0.0 and 2.0.")
-    if not 0.0 <= structure_retention <= 1.0:
-        raise ValueError("MOSS-Image edit structure_retention must be between 0.0 and 1.0.")
+    if not math.isfinite(strength) or not 0.0 <= strength <= 2.0:
+        raise ValueError("MOSS-Image edit strength must be finite and between 0.0 and 2.0.")
+    if not math.isfinite(structure_retention) or not 0.0 <= structure_retention <= 1.0:
+        raise ValueError("MOSS-Image edit structure_retention must be finite and between 0.0 and 1.0.")
     if rope_mode not in MOSS_IMAGE_EDIT_ROPE_MODES:
         raise ValueError(f"Unsupported MOSS-Image edit rope_mode: {rope_mode}")
-    if ref_kv_scale <= 0.0:
-        raise ValueError("MOSS-Image edit ref_kv_scale must be positive.")
-    if not 0.0 <= start_percent <= 1.0 or not 0.0 <= end_percent <= 1.0:
-        raise ValueError("MOSS-Image edit start_percent and end_percent must be between 0.0 and 1.0.")
+    if not math.isfinite(ref_kv_scale) or ref_kv_scale <= 0.0:
+        raise ValueError("MOSS-Image edit ref_kv_scale must be finite and positive.")
+    if not math.isfinite(structure_scale) or structure_scale < 0.0:
+        raise ValueError("MOSS-Image edit structure_scale must be finite and non-negative.")
+    if not math.isfinite(structure_end_sigma) or structure_end_sigma < 0.0:
+        raise ValueError("MOSS-Image edit structure_end_sigma must be finite and non-negative.")
+    if lowpass_kernel < 0:
+        raise ValueError("MOSS-Image edit lowpass_kernel must be non-negative.")
+    if not math.isfinite(uncond_ref_anchor) or not 0.0 <= uncond_ref_anchor <= 1.0:
+        raise ValueError("MOSS-Image edit uncond_ref_anchor must be finite and between 0.0 and 1.0.")
+    if not math.isfinite(noise_anchor) or noise_anchor < 0.0:
+        raise ValueError("MOSS-Image edit noise_anchor must be finite and non-negative.")
+    if not math.isfinite(start_percent) or not 0.0 <= start_percent <= 1.0 or not math.isfinite(end_percent) or not 0.0 <= end_percent <= 1.0:
+        raise ValueError("MOSS-Image edit start_percent and end_percent must be finite and between 0.0 and 1.0.")
 
     diffusion_model = model.get_model_object("diffusion_model")
     if not _is_moss_image_diffusion_model(diffusion_model):
         raise ValueError("MOSS-Image Edit Patcher requires a MOSS-Image diffusion model.")
 
     num_layers = len(getattr(diffusion_model, "layers", ()))
-    if uncond_skip_layer >= 0 and num_layers > 0 and uncond_skip_layer >= num_layers:
+    if uncond_skip_layer < -1:
+        raise ValueError("MOSS-Image uncond_skip_layer must be -1 (disabled) or a non-negative layer index.")
+    if uncond_skip_layer >= 0 and (num_layers == 0 or uncond_skip_layer >= num_layers):
         raise ValueError(f"MOSS-Image uncond_skip_layer must be less than {num_layers} (or -1 to disable).")
 
     patched = model.clone()
@@ -4529,19 +4539,31 @@ def patch_moss_image_edit_model(
     inferred_mask = mask
     base_model = getattr(patched, "model", None)
     process_in = getattr(base_model, "process_latent_in", None)
-    if isinstance(reference_latent, dict):
-        samples = reference_latent.get("samples")
-        if torch.is_tensor(samples):
-            processed = process_in(samples) if callable(process_in) else samples
+
+    def _append_reference_latent(entry: Any) -> None:
+        nonlocal inferred_mask
+        if isinstance(entry, dict):
+            if "samples" not in entry or not torch.is_tensor(entry.get("samples")):
+                raise ValueError("MOSS-Image reference_latent dict must contain a tensor 'samples' entry.")
+            processed = process_in(entry["samples"]) if callable(process_in) else entry["samples"]
             node_ref_latents.append(processed.detach().clone())
-        if inferred_mask is None and torch.is_tensor(reference_latent.get("noise_mask")):
-            inferred_mask = reference_latent["noise_mask"].detach().clone()
-    elif torch.is_tensor(reference_latent):
-        processed = process_in(reference_latent) if callable(process_in) else reference_latent
-        node_ref_latents.append(processed.detach().clone())
+            if inferred_mask is None and torch.is_tensor(entry.get("noise_mask")):
+                inferred_mask = entry["noise_mask"].detach().clone()
+        elif torch.is_tensor(entry):
+            processed = process_in(entry) if callable(process_in) else entry
+            node_ref_latents.append(processed.detach().clone())
+        else:
+            raise TypeError(f"Unsupported MOSS-Image reference_latent item type: {type(entry).__name__}")
+
+    if reference_latent is not None:
+        if isinstance(reference_latent, (list, tuple)):
+            for item in reference_latent:
+                _append_reference_latent(item)
+        else:
+            _append_reference_latent(reference_latent)
 
     if base_model is not None and hasattr(base_model, "extra_conds") and hasattr(patched, "add_object_patch"):
-        orig_extra_conds = base_model.extra_conds
+        orig_extra_conds = (patched.get_model_object("extra_conds") if hasattr(patched, "get_model_object") else None) or base_model.extra_conds
 
         def _moss_extra_conds(self, **kwargs):
             out = orig_extra_conds(**kwargs)
@@ -4549,7 +4571,9 @@ def patch_moss_image_edit_model(
             if ref_lats is not None and comfy is not None and hasattr(comfy, "conds"):
                 latents = [self.process_latent_in(lat) if hasattr(self, "process_latent_in") else lat for lat in ref_lats if torch.is_tensor(lat)]
                 if latents:
-                    out["ref_latents"] = comfy.conds.CONDList(latents)
+                    existing = out.get("ref_latents")
+                    existing_list = list(existing.cond) if existing is not None and hasattr(existing, "cond") and isinstance(existing.cond, (list, tuple)) else []
+                    out["ref_latents"] = comfy.conds.CONDList(existing_list + latents)
             return out
 
         patched.add_object_patch("extra_conds", types.MethodType(_moss_extra_conds, base_model))
@@ -4562,7 +4586,9 @@ def patch_moss_image_edit_model(
 
     exec_state = MOSSImageEditExecutionState()
     for layer_idx, block in enumerate(getattr(diffusion_model, "layers", ())):
-        patched.add_object_patch(f"diffusion_model.layers.{layer_idx}.forward", make_moss_edit_layer_forward(layer_idx, block, block.forward, exec_state))
+        patch_key = f"diffusion_model.layers.{layer_idx}.forward"
+        orig_forward = (patched.get_model_object(patch_key) if hasattr(patched, "get_model_object") else None) or block.forward
+        patched.add_object_patch(patch_key, make_moss_edit_layer_forward(layer_idx, block, orig_forward, exec_state))
 
     if hasattr(patched, "remove_wrappers_with_key"):
         patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.OUTER_SAMPLE, MOSS_IMAGE_EDIT_OUTER_SAMPLE_WRAPPER_KEY)
@@ -4861,13 +4887,15 @@ def patch_krea2_edit_model(
 try:
     import comfy.context_windows as _comfy_context_windows
     H3_CONTEXT_FUSE_METHODS = tuple(_comfy_context_windows.ContextFuseMethods.LIST_STATIC)
-except Exception:
+except (ImportError, AttributeError) as exc:
+    logging.debug("[UtilsCollection MiniMax H3 Context] Using fallback fuse methods (%s).", exc)
     H3_CONTEXT_FUSE_METHODS = ("pyramid", "relative", "flat", "overlap-linear")
 
 try:
     import nodes as _comfy_nodes
     H3_CONTEXT_MAX_FRAMES = int(getattr(_comfy_nodes, "MAX_RESOLUTION", 16384))
-except Exception:
+except (ImportError, AttributeError, TypeError, ValueError) as exc:
+    logging.debug("[UtilsCollection MiniMax H3 Context] Using fallback max frames 16384 (%s).", exc)
     H3_CONTEXT_MAX_FRAMES = 16384
 
 
@@ -6069,7 +6097,23 @@ def build_pruned_minimax_h3_layout(
     text_rows: torch.Tensor | None,
     ref_keeps: list[torch.Tensor | None],
 ) -> _PrunedPackedLayout:
-    """Build a pruned MiniMax H3 PackedLayout retaining original 3D RoPE coordinates for all kept tokens."""
+    """Build a pruned MiniMax H3 PackedLayout retaining original 3D RoPE coordinates for all kept tokens.
+
+    Contract: `lay.signature[0]` and the `"text"` segment span must both equal `text_len_kept`.
+    If `text_rows` kept count disagrees with `text_len_kept`, falls back to sequential text RoPE
+    (`text_rows = None`) so `_embed_and_pack` never fails with a tensor size mismatch.
+    """
+    if text_rows is not None:
+        tr_check = text_rows.to(torch.bool).reshape(-1)
+        kept_count = int(tr_check.sum().item())
+        if kept_count != int(text_len_kept):
+            logging.warning(
+                "[MiniMax H3 Ref Prune] Ignoring stale uc_ref_prune_text_rows (kept=%d != context_len=%d); falling back to sequential text RoPE.",
+                kept_count,
+                int(text_len_kept),
+            )
+            text_rows = None
+
     full_text = text_len_kept if text_rows is None else int(text_rows.numel())
     full = minimax_model.PackedLayout(full_text, latent_t, lat_h, lat_w, audio_t, keyframes=keyframes, refs=refs)
     keep = torch.ones(full.seq_len, dtype=torch.bool)
@@ -6130,7 +6174,8 @@ def is_minimax_h3_ref_row_lora(path: str, num_blocks: int) -> bool:
 
     try:
         handler = MemoryEfficientSafeOpen(path, low_memory=True)
-    except Exception:
+    except Exception as exc:
+        logging.warning("[UtilsCollection MiniMax H3 Ref-Row LoRA] Failed to probe safetensors header for '%s': %s", path, exc)
         return False
     try:
         file_meta = handler.metadata() or {}
@@ -6290,6 +6335,44 @@ def _log_h3_sampler_token_pruning(payload: dict[str, Any], text_rows: torch.Tens
     logging.info("[UC MiniMax H3 Prune] Sampler layout (target=%s, media=%s): %s", target_str, media_str, " | ".join(parts))
 
 
+def _extract_h3_layout_dims(x: Any, context: Any, prior_sig: tuple[Any, ...] | None = None) -> tuple[int, int, int, int, int] | None:
+    """Resolve (text_len, lat_t, lat_h, lat_w, audio_t) from runtime tensors or prior layout signature."""
+    text_len: int | None = None
+    if prior_sig is not None and len(prior_sig) >= 1:
+        text_len = int(prior_sig[0])
+    elif torch.is_tensor(context) and context.ndim >= 2:
+        text_len = int(context.shape[1])
+    if text_len is None:
+        return None
+    video_x = x[0] if isinstance(x, (list, tuple)) else x
+    audio_x = x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else None
+    if torch.is_tensor(video_x) and video_x.ndim >= 5:
+        lat_t = int(video_x.shape[2])
+        lat_h = (int(video_x.shape[3]) + 1) // 2 * 2
+        lat_w = (int(video_x.shape[4]) + 1) // 2 * 2
+        audio_t = int(audio_x.shape[-1]) if audio_x is not None and torch.is_tensor(audio_x) else 0
+        return (text_len, lat_t, lat_h, lat_w, audio_t)
+    if prior_sig is not None and len(prior_sig) >= 5:
+        return (text_len, int(prior_sig[1]), int(prior_sig[2]), int(prior_sig[3]), int(prior_sig[4]))
+    return None
+
+
+def _rebuild_pruned_h3_layout(payload: dict[str, Any], x: Any, context: Any, keyframes: Any, info: tuple[Any, tuple[Any, ...]] | None = None, prior_layout: Any = None) -> _PrunedPackedLayout | None:
+    """Rebuild and attach pruned MiniMax H3 layout/cond_keep on payload when dimensions and prune info are available."""
+    prune_info = info if info is not None else _extract_h3_ref_prune_info(payload)
+    prior_sig = getattr(prior_layout, "signature", None) if prior_layout is not None else None
+    dims = _extract_h3_layout_dims(x, context, prior_sig=prior_sig)
+    if prune_info is None or dims is None:
+        payload["layout"] = None
+        return None
+    text_len, lat_t, lat_h, lat_w, audio_t = dims
+    text_rows, keeps = prune_info
+    lay = build_pruned_minimax_h3_layout(text_len, lat_t, lat_h, lat_w, audio_t, keyframes, payload.get("refs"), text_rows, keeps)
+    payload["layout"] = lay
+    payload["_uc_ref_prune_cond_keep"] = lay.cond_keep
+    return lay
+
+
 class _MiniMaxH3RefPruneWrapper:
     """Reversible DIFFUSION_MODEL wrapper applying pruned layout and condition-row narrowing."""
 
@@ -6307,32 +6390,31 @@ class _MiniMaxH3RefPruneWrapper:
         if info is None:
             return executor(x, timestep, context, options, minimax_payload=minimax_payload, **kwargs)
 
-        video_x = x[0] if isinstance(x, (list, tuple)) else x
-        audio_x = x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else None
-        lat_t = int(video_x.shape[2])
-        lat_h = (int(video_x.shape[3]) + 1) // 2 * 2
-        lat_w = (int(video_x.shape[4]) + 1) // 2 * 2
-        audio_t = int(audio_x.shape[-1]) if audio_x is not None else 0
+        dims = _extract_h3_layout_dims(x, context)
+        if dims is None:
+            return executor(x, timestep, context, options, minimax_payload=minimax_payload, **kwargs)
+        text_len, lat_t, lat_h, lat_w, audio_t = dims
         text_rows, keeps = info
         kfs_sig = tuple((kf.get("resolved_frame_index"), None if kf.get("latent") is None else tuple(kf["latent"].shape), None if kf.get("audio_latent") is None else tuple(kf["audio_latent"].shape)) for kf in (payload.get("keyframes") or ()))
         refs_sig = tuple((r.get("kind"), r.get("latent_t"), r.get("latent_h"), r.get("latent_w"), r.get("ref_audio_t")) for r in (payload.get("refs") or ()))
         keeps_sig = tuple(None if k is None else (id(k), tuple(k.shape)) for k in keeps)
-        cache_key = (int(context.shape[1]), lat_t, lat_h, lat_w, audio_t, kfs_sig, refs_sig, None if text_rows is None else id(text_rows), keeps_sig)
+        cache_key = (text_len, lat_t, lat_h, lat_w, audio_t, kfs_sig, refs_sig, None if text_rows is None else id(text_rows), keeps_sig)
 
+        new_payload = dict(payload)
         cached = self._layout_cache.get(cache_key)
         if cached is not None and cached[1] is text_rows and len(cached[2]) == len(keeps) and all(a is b for a, b in zip(cached[2], keeps)):
             lay = cached[0]
+            new_payload["layout"] = lay
+            new_payload["_uc_ref_prune_cond_keep"] = lay.cond_keep
         else:
-            lay = build_pruned_minimax_h3_layout(int(context.shape[1]), lat_t, lat_h, lat_w, audio_t, payload.get("keyframes"), payload.get("refs"), text_rows, keeps)
-            if len(self._layout_cache) >= 8:
-                self._layout_cache.pop(next(iter(self._layout_cache)))
-            # Retain references to the small boolean keep masks while cached so Python cannot reuse their object ids.
-            self._layout_cache[cache_key] = (lay, text_rows, tuple(keeps))
-            _log_h3_sampler_token_pruning(payload, text_rows, keeps, lay)
+            lay = _rebuild_pruned_h3_layout(new_payload, x, context, payload.get("keyframes"), info=info)
+            if lay is not None:
+                if len(self._layout_cache) >= 8:
+                    self._layout_cache.pop(next(iter(self._layout_cache)))
+                # Retain references to the small boolean keep masks while cached so Python cannot reuse their object ids.
+                self._layout_cache[cache_key] = (lay, text_rows, tuple(keeps))
+                _log_h3_sampler_token_pruning(payload, text_rows, keeps, lay)
 
-        new_payload = dict(payload)
-        new_payload["layout"] = lay
-        new_payload["_uc_ref_prune_cond_keep"] = lay.cond_keep
         return executor(x, timestep, context, options, minimax_payload=new_payload, **kwargs)
 
 
@@ -6400,6 +6482,79 @@ def patch_minimax_h3_ref_token_pruner(model: Any, enabled: bool = True) -> Any:
     return patched
 
 
+def _normalize_sigma(timestep: Any, sigma_min: float | None = None, sigma_max: float | None = None) -> float:
+    """Normalize a raw sigma or 0..1000-scaled timestep onto [0.0, 1.0]."""
+    if torch.is_tensor(timestep):
+        ts = float(timestep.flatten()[0].item()) if timestep.numel() > 0 else 0.0
+    else:
+        ts = float(timestep)
+    if sigma_min is not None and sigma_max is not None:
+        high = max(sigma_max, sigma_min)
+        low = min(sigma_max, sigma_min)
+        if ts > 1.5 and high <= 1.05:
+            current = ts / 1000.0
+        elif ts <= 1.5 and high > 50.0:
+            current = ts * 1000.0
+        else:
+            current = ts
+        span = max(1e-6, high - low)
+        norm = (current - low) / span
+        return float(max(0.0, min(1.0, norm)))
+    current = ts / 1000.0 if ts > 1.5 else ts
+    return float(max(0.0, min(1.0, current)))
+
+
+MINIMAX_H3_KEYFRAME_UNTIL_WRAPPER_KEY = "uc_h3_keyframe_until"
+
+
+class _MiniMaxH3KeyframeUntilWrapper:
+    """Reversible DIFFUSION_MODEL wrapper releasing MiniMax H3 keyframe conditioning below a sigma cutoff."""
+
+    def __init__(self, until: float) -> None:
+        self.until = float(until)
+
+    def __call__(self, executor, x, timestep, context, transformer_options, minimax_payload=None, **kwargs):
+        sigma = _normalize_sigma(timestep)
+        should_release = self.until >= 1.0 or (self.until > 0.0 and sigma < self.until)
+        if isinstance(minimax_payload, dict) and minimax_payload.get("keyframes") and should_release:
+            refs = minimax_payload.get("refs") or []
+            prior_layout = minimax_payload.get("layout")
+            had_pruned_layout = isinstance(prior_layout, _PrunedPackedLayout) or (minimax_payload.get("_uc_ref_prune_cond_keep") is not None)
+            new_payload = dict(minimax_payload)
+            new_payload["keyframes"] = None
+            new_payload["cond_video_latents"] = [r["latent"] for r in refs if "latent" in r]
+            new_payload["cond_audio_latents"] = [r["audio_latent"] for r in refs if r.get("audio_latent") is not None]
+            new_payload.pop("_uc_ref_prune_cond_keep", None)
+
+            if had_pruned_layout:
+                _rebuild_pruned_h3_layout(new_payload, x, context, None, prior_layout=prior_layout)
+            else:
+                new_payload["layout"] = None
+
+            return executor(x, timestep, context, transformer_options, minimax_payload=new_payload, **kwargs)
+
+        return executor(x, timestep, context, transformer_options, minimax_payload=minimax_payload, **kwargs)
+
+
+def patch_minimax_h3_keyframe_until(model: Any, until: float = 0.9) -> Any:
+    """Patch a MiniMax H3 model to drop keyframe conditioning once noise drops below `until`."""
+    if isinstance(until, bool):
+        raise ValueError(f"MiniMax H3 Keyframe Until 'until' must be a float between 0.0 and 1.0; received {until!r}.")
+    until_f = float(until)
+    if not math.isfinite(until_f) or until_f < 0.0 or until_f > 1.0:
+        raise ValueError(f"MiniMax H3 Keyframe Until 'until' must be between 0.0 and 1.0; received {until}.")
+
+    diffusion_model = model.get_model_object("diffusion_model") if hasattr(model, "get_model_object") else model.model.diffusion_model
+    if not isinstance(diffusion_model, minimax_model.MiniMaxH3Model):
+        raise ValueError(f"MiniMax H3 Keyframe Until requires a MiniMax H3 diffusion model; received {type(diffusion_model).__name__}.")
+
+    patched = model.clone()
+    if hasattr(patched, "remove_wrappers_with_key"):
+        patched.remove_wrappers_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_KEYFRAME_UNTIL_WRAPPER_KEY)
+    patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, MINIMAX_H3_KEYFRAME_UNTIL_WRAPPER_KEY, _MiniMaxH3KeyframeUntilWrapper(until_f))
+    return patched
+
+
 MINIMAX_H3_STEP_INTERVAL_ADDITIONAL_KEY = "uc_h3_step_interval_heads"
 MINIMAX_H3_STEP_INTERVAL_PATCH_KEY = "uc_h3_step_interval_models"
 MINIMAX_H3_STEP_INTERVAL_WRAPPER_KEY = "uc_h3_step_interval_wrapper"
@@ -6427,7 +6582,8 @@ def is_minimax_h3_step_interval_lora(path: str) -> bool:
 
     try:
         handler = MemoryEfficientSafeOpen(str(path), low_memory=True)
-    except Exception:
+    except Exception as exc:
+        logging.warning("[UtilsCollection MiniMax H3 Step-Interval LoRA] Failed to probe safetensors header for '%s': %s", path, exc)
         return False
     try:
         for key in handler.keys():
@@ -6815,8 +6971,24 @@ def apply_minimax_h3_step_interval_lora(
         "diffusion_model.final_layer.audio_out.weight": True,
     }
     allowed_heads = filter_lora_patches(head_probe, layer_filter, block_filter, whitelist=whitelist)
-    video_spec = (_validate_step_interval_stream("video", head_parts["video"], final_layer.video_out, filename) if "diffusion_model.final_layer.video_out.weight" in allowed_heads else None)
-    audio_spec = (_validate_step_interval_stream("audio", head_parts["audio"], final_layer.audio_out, filename) if "diffusion_model.final_layer.audio_out.weight" in allowed_heads else None)
+    video_allowed = "diffusion_model.final_layer.video_out.weight" in allowed_heads
+    audio_allowed = "diffusion_model.final_layer.audio_out.weight" in allowed_heads
+    skipped_heads = []
+    if head_parts["video"] and not video_allowed:
+        skipped_heads.append("video")
+    if head_parts["audio"] and not audio_allowed:
+        skipped_heads.append("audio")
+    if skipped_heads:
+        logging.warning(
+            "[UtilsCollection MiniMax H3 Step-Interval LoRA] Output head(s) skipped by filter for '%s': %s (layer_filter=%r, block_filter=%r, whitelist=%s).",
+            filename,
+            ", ".join(skipped_heads),
+            layer_filter,
+            block_filter,
+            whitelist,
+        )
+    video_spec = _validate_step_interval_stream("video", head_parts["video"], final_layer.video_out, filename) if video_allowed else None
+    audio_spec = _validate_step_interval_stream("audio", head_parts["audio"], final_layer.audio_out, filename) if audio_allowed else None
 
     key_map = comfy.lora.model_lora_keys_unet(model.model, {})
     trunk_converted = comfy.lora_convert.convert_lora(trunk_state)
@@ -6828,6 +7000,8 @@ def apply_minimax_h3_step_interval_lora(
     for key in filtered_trunk:
         if key not in applied:
             logging.warning("NOT LOADED %s", key)
+    if trunk_state and not applied:
+        logging.warning("[UtilsCollection MiniMax H3 Step-Interval LoRA] No trunk patches were applied for '%s' (filtered=%d, loaded=%d).", filename, len(filtered_trunk), len(loaded_trunk))
     if metadata and hasattr(patched, "set_attachments"):
         patched.set_attachments("lora_metadata", metadata)
 
@@ -6875,6 +7049,12 @@ def apply_minimax_h3_step_interval_lora(
             len(applied),
             v_heads,
             a_heads,
+        )
+    else:
+        logging.warning(
+            "[UtilsCollection MiniMax H3 Step-Interval LoRA] No step-interval output heads were applied for '%s' (%d trunk patches).",
+            filename,
+            len(applied),
         )
 
     return patched, (raw_state, metadata)
