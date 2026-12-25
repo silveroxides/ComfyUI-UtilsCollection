@@ -3,6 +3,7 @@ import json
 import os
 
 import cv2
+import folder_paths
 import kornia.morphology as morph
 import node_helpers
 import numpy as np
@@ -18,7 +19,7 @@ import nodes
 from nodes import MAX_RESOLUTION
 
 from ..helpers.color_palette_helpers import extract_prevalent_color_outputs
-from ..helpers.helper_functions import FLOW_PRESETS, composite, fill_mask_from_edges, gaussian_blur_nchw, hex_to_rgb, iterative_directional_stretch_fill, math_diag, pct_to_px, pil2tensor, resize_nchw, resolve_contained_path, string_to_color
+from ..helpers.helper_functions import FLOW_PRESETS, composite, fill_mask_from_edges, gaussian_blur_nchw, get_allowed_io_roots, hex_to_rgb, iterative_directional_stretch_fill, list_input_files_recursive, math_diag, pct_to_px, pil2tensor, resize_nchw, resolve_contained_path, string_to_color
 from ..helpers.image_helpers import (
     VIDEO_FRAME_SAMPLING_STRATEGIES,
     VIDEO_FRAME_TIMELINE_STYLES,
@@ -29,7 +30,6 @@ from ..helpers.image_helpers import (
     VIDEO_TIMELINE_TEXT_STRUCTURE,
     downscale_nohalo_lohalo,
     images_to_video_timeline,
-    list_input_images_recursive,
     mask_to_bounding_box,
     match_image_properties,
     overlay_pose_keypoints,
@@ -446,36 +446,79 @@ class UC_Image_Color_Noise(io.ComfyNode):
         return Image.fromarray(noise_array, "RGB")
 
 
-class UC_LoadImageWithAlpha(io.ComfyNode):
-    """Core Load Image compatibility with recursive input-folder listing and an additional RGBA IMAGE output."""
+class UC_LoadImage(io.ComfyNode):
+    """Core Load Image with a recursive, newest-first input-folder listing.
+
+    The input folder is listed with ``list_input_files_recursive``. Because
+    ``validate_inputs`` takes ``image``, Core skips its own check that the value
+    is one of the listed options, so every hook confirms the annotated path stays
+    inside ComfyUI's input, output or temp folder before reading it.
+    """
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        image_files = list_input_images_recursive()
+        image_files = list_input_files_recursive(content_types=("image", ))
+        return io.Schema(
+            node_id="UC_LoadImage",
+            display_name="Load Image (UC)",
+            category="image/loaders",
+            search_aliases=["load image uc", "uc load image", "open image", "import image", "upload image", "subfolder images"],
+            description="Loads an image from ComfyUI's input folder (including subfolders), sorted newest first, with in-browser upload.",
+            inputs=[io.Combo.Input("image", options=image_files, upload=io.UploadType.image, image_folder=io.FolderType.input, tooltip="Pick an image from your input folder or its subfolders (newest first, up to the 5000 most recent files), or upload a new one.")],
+            outputs=[io.Image.Output("image", display_name="IMAGE", tooltip="The loaded image. An animated file loads every frame as a batch."), io.Mask.Output("mask", display_name="MASK", tooltip="Mask of the image's transparent areas (white where transparent, black where solid). Empty if the image has no transparency.")],
+        )
+
+    @classmethod
+    def load_contained_image(cls, image: str):
+        """Return Core LoadImage's ``(IMAGE, MASK)`` after checking the file exists and stays in ComfyUI's folders."""
+        error = cls.validate_inputs(image)
+        if error is not True:
+            raise ValueError(error)
+        return nodes.LoadImage().load_image(image)
+
+    @classmethod
+    def execute(cls, image: str) -> io.NodeOutput:
+        return io.NodeOutput(*cls.load_contained_image(image))
+
+    @classmethod
+    def fingerprint_inputs(cls, image: str):
+        if cls.validate_inputs(image) is not True:
+            return ""
+        return nodes.LoadImage.IS_CHANGED(image)
+
+    @classmethod
+    def validate_inputs(cls, image: str):
+        if not folder_paths.exists_annotated_filepath(image):
+            return f"Invalid image file: {image}"
+        try:
+            resolve_contained_path(folder_paths.get_annotated_filepath(image), get_allowed_io_roots(), label="image")
+        except ValueError as exc:
+            return str(exc)
+        return True
+
+
+class UC_LoadImageWithAlpha(UC_LoadImage):
+    """UC_LoadImage with an additional RGBA IMAGE output."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        image_files = list_input_files_recursive(content_types=("image", ))
         return io.Schema(
             node_id="UC_LoadImageWithAlpha",
             display_name="Load Image (Preserve Alpha)",
             category="image/loaders",
             inputs=[io.Combo.Input("image", options=image_files, upload=io.UploadType.image, image_folder=io.FolderType.input, tooltip="Pick an image from your input folder or its subfolders (newest first, up to the 5000 most recent files). Also keeps transparency in the image_rgba output.")],
-            outputs=[io.Image.Output("image", display_name="IMAGE", tooltip="The loaded image without transparency."), io.Mask.Output("mask", display_name="MASK", tooltip="Transparency mask from the image (black where transparent, white where solid, or solid if there is none)."), io.Image.Output("image_rgba", display_name="IMAGE_RGBA", tooltip="The loaded image with its transparency kept as a 4th channel.")],
+            outputs=[io.Image.Output("image", display_name="IMAGE", tooltip="The loaded image without transparency."), io.Mask.Output("mask", display_name="MASK", tooltip="Mask of the image's transparent areas (white where transparent, black where solid). Empty if the image has no transparency."), io.Image.Output("image_rgba", display_name="IMAGE_RGBA", tooltip="The loaded image with its transparency kept as a 4th channel.")],
         )
 
     @classmethod
     def execute(cls, image: str) -> io.NodeOutput:
-        rgb, mask = nodes.LoadImage().load_image(image)
+        rgb, mask = cls.load_contained_image(image)
         if mask.ndim == 3 and mask.shape[:3] == rgb.shape[:3]:
             alpha = (1.0 - mask).to(device=rgb.device, dtype=rgb.dtype).unsqueeze(-1)
         else:
             alpha = torch.ones((*rgb.shape[:3], 1), device=rgb.device, dtype=rgb.dtype)
         return io.NodeOutput(rgb, mask, torch.cat((rgb, alpha), dim=-1))
-
-    @classmethod
-    def fingerprint_inputs(cls, image: str):
-        return nodes.LoadImage.IS_CHANGED(image)
-
-    @classmethod
-    def validate_inputs(cls, image: str):
-        return nodes.LoadImage.VALIDATE_INPUTS(image)
 
 
 class UC_LoadImagePath(io.ComfyNode):

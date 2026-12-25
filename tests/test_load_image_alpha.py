@@ -5,6 +5,8 @@ import sys
 import types
 
 import folder_paths
+import torch
+from PIL import Image
 
 CUSTOM_NODE_ROOT = pathlib.Path(__file__).parents[1]
 PACKAGE_NAME = "utils_collection_load_image_alpha_test"
@@ -30,13 +32,18 @@ def test_load_image_alpha_v3_hooks_accept_annotated_input(monkeypatch, tmp_path)
         "get_annotated_filepath",
         lambda value: str(image_path),
     )
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
 
     assert image_nodes.UC_LoadImageWithAlpha.validate_inputs(annotated_name) is True
     assert image_nodes.UC_LoadImageWithAlpha.fingerprint_inputs(annotated_name) == hashlib.sha256(b"edited-mask").hexdigest()
 
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path / "elsewhere"))
+    assert "allowed directories" in image_nodes.UC_LoadImageWithAlpha.validate_inputs(annotated_name)
+    assert image_nodes.UC_LoadImageWithAlpha.fingerprint_inputs(annotated_name) == ""
 
-def test_recursive_input_listing_feeds_alpha_node_dropdown(monkeypatch, tmp_path):
-    from utils_collection_load_image_alpha_test.helpers import image_helpers
+
+def test_recursive_input_listing_feeds_image_loader_dropdowns(monkeypatch, tmp_path):
+    from utils_collection_load_image_alpha_test.helpers import helper_functions
 
     input_dir = tmp_path / "input"
     (input_dir / "nested").mkdir(parents=True)
@@ -51,7 +58,7 @@ def test_recursive_input_listing_feeds_alpha_node_dropdown(monkeypatch, tmp_path
     os.utime(input_dir / "nested" / "deep.png", (newer, newer))
 
     monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(input_dir))
-    image_helpers._INPUT_IMAGE_LIST_CACHE.clear()
+    helper_functions._INPUT_FILES_LIST_CACHE.clear()
 
     walks: list[str] = []
     real_walk = os.walk
@@ -60,15 +67,36 @@ def test_recursive_input_listing_feeds_alpha_node_dropdown(monkeypatch, tmp_path
         walks.append(str(root))
         return real_walk(root, *args, **kwargs)
 
-    monkeypatch.setattr(image_helpers.os, "walk", counting_walk)
+    monkeypatch.setattr(helper_functions.os, "walk", counting_walk)
 
-    listing = image_helpers.list_input_images_recursive(str(input_dir))
+    listing = helper_functions.list_input_files_recursive(str(input_dir), content_types=("image", ))
     assert listing == ["nested/deep.png", "root.png"]
 
-    assert image_helpers.list_input_images_recursive(str(input_dir), limit=1) == ["nested/deep.png"]
-    assert image_helpers.list_input_images_recursive(str(input_dir)) == listing
+    assert helper_functions.list_input_files_recursive(str(input_dir), content_types=("image", ), limit=1) == ["nested/deep.png"]
+    assert helper_functions.list_input_files_recursive(str(input_dir), content_types=("image", )) == listing
     assert len(walks) == 1
 
-    schema = image_nodes.UC_LoadImageWithAlpha.define_schema()
-    assert schema.inputs[0].options == listing
+    for node in (image_nodes.UC_LoadImage, image_nodes.UC_LoadImageWithAlpha):
+        assert node.define_schema().inputs[0].options == listing
     assert len(walks) == 1
+
+
+def test_load_image_uc_contract(monkeypatch, tmp_path):
+    """UC_LoadImage matches Core Load Image: subfolder value in, IMAGE and inverted-alpha MASK out."""
+    (tmp_path / "nested").mkdir()
+    rgba = Image.new("RGBA", (4, 2), (255, 0, 0, 255))
+    rgba.putpixel((0, 0), (0, 0, 0, 0))
+    rgba.save(tmp_path / "nested" / "dot.png")
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path))
+
+    schema = image_nodes.UC_LoadImage.define_schema()
+    assert schema.node_id == "UC_LoadImage"
+    assert [output.display_name for output in schema.outputs] == ["IMAGE", "MASK"]
+    assert all(item.tooltip for item in (*schema.inputs, *schema.outputs))
+
+    assert image_nodes.UC_LoadImage.validate_inputs("nested/dot.png") is True
+    image, mask = image_nodes.UC_LoadImage.execute("nested/dot.png").result
+    assert image.shape == (1, 2, 4, 3)
+    assert mask.shape == (1, 2, 4)
+    assert mask[0, 0, 0].item() == 1.0 and mask[0, 1, 1].item() == 0.0
+    assert torch.allclose(image[0, 1, 1], torch.tensor([1.0, 0.0, 0.0], dtype=image.dtype))

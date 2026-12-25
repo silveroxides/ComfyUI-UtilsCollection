@@ -7,6 +7,8 @@ import {
   uploadDroppedImages,
 } from "./load_image_alpha.js";
 
+const RECURSIVE_IMAGE_LOADERS = new Set(["UC_LoadImage", "UC_LoadImageWithAlpha"]);
+
 app.registerExtension({
   name: "ComfyUI.UtilsCollection.LoadImageAlphaCompatibility",
   async beforeRegisterNodeDef(nodeType, nodeData) {
@@ -14,7 +16,7 @@ app.registerExtension({
       ensureAudioUploadPlayerInput(nodeData);
       return;
     }
-    if (nodeData.name !== "UC_LoadImageWithAlpha") return;
+    if (!RECURSIVE_IMAGE_LOADERS.has(nodeData.name)) return;
 
     const onNodeCreated = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
