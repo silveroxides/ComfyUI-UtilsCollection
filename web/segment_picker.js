@@ -336,9 +336,9 @@ export class SegmentPickerController {
     this.drawFrame = 0;
     this.layoutFrame = 0;
     this.layoutMinWidth = 0;
-    this.layoutPanelWidth = 0;
-    this.layoutMinHeight = 0;
-    this.manualNodeSize = [...(node.size || [0, 0])];
+    this.layoutPanelWidth = 226;
+    this.layoutMinHeight = 240;
+    this.manualNodeSize = [Math.max(0, (node.size?.[0] || 0) - this.layoutPanelWidth), node.size?.[1] || 0];
     this.lastAppliedSize = null;
     this.applyingLayoutSize = false;
     this.baseComputeSize = null;
@@ -363,8 +363,10 @@ export class SegmentPickerController {
       flexDirection: "column",
       gap: "6px",
       width: "100%",
+      maxWidth: "100%",
       height: "100%",
       maxHeight: "100%",
+      minWidth: "0",
       minHeight: "0",
       overflow: "hidden",
       padding: "4px",
@@ -375,8 +377,10 @@ export class SegmentPickerController {
     this.stageRow = element("div", {
       display: "flex",
       flexDirection: "row",
+      alignItems: "stretch",
       gap: "6px",
       flex: "1 1 auto",
+      maxHeight: "100%",
       minHeight: "0",
       minWidth: "0",
       overflow: "hidden",
@@ -401,6 +405,8 @@ export class SegmentPickerController {
       display: "block",
       width: "100%",
       height: "100%",
+      maxWidth: "100%",
+      maxHeight: "100%",
       outline: "none",
       touchAction: "none",
       cursor: "pointer",
@@ -491,6 +497,9 @@ export class SegmentPickerController {
       flexWrap: "nowrap",
       alignItems: "center",
       gap: "5px",
+      minWidth: "0",
+      maxWidth: "100%",
+      overflow: "hidden",
       padding: "4px 6px",
       border: "1px solid rgba(255,255,255,.16)",
       borderRadius: "4px",
@@ -652,13 +661,15 @@ export class SegmentPickerController {
     this.objectListGroup = element("div", {
       display: "flex",
       flex: "0 0 auto",
+      minWidth: "0",
+      maxWidth: "100%",
       overflow: "hidden",
       flexDirection: "column",
       gap: "3px",
     });
     this.caption = element(
       "span",
-      { opacity: ".78", fontSize: "11px" },
+      { opacity: ".78", fontSize: "11px", overflowWrap: "anywhere" },
       { textContent: "Segments (click chip or mask to toggle • outputs follow selection on next run)" },
     );
     this.objectList = element("div", {
@@ -737,6 +748,8 @@ export class SegmentPickerController {
 
   installWidget() {
     if (this.stateWidget) {
+      this.stateWidget.hidden = true;
+      this.stateWidget.type = "hidden";
       this.stateWidget.computeSize = () => [0, -4];
       this.stateWidget.draw = () => {};
       if (this.stateWidget.element) {
@@ -775,7 +788,7 @@ export class SegmentPickerController {
           Math.abs(resized[0] - this.lastAppliedSize[0]) <= 2 &&
           Math.abs(resized[1] - this.lastAppliedSize[1]) <= 2;
         if (!this.applyingLayoutSize && !matchesApplied) {
-          this.manualNodeSize = [resized[0], resized[1]];
+          this.manualNodeSize = [Math.max(0, resized[0] - this.layoutPanelWidth), resized[1]];
         }
       }
       const result = originalResize?.call(this.node, resized);
@@ -942,9 +955,7 @@ export class SegmentPickerController {
       overlayWidths: [340],
       chromeWidth: rootHorizontalChrome + widgetMargins,
     });
-    const panelExtra = 220 + stageGap;
-    const manualBaseWidth = Math.max(0, (this.manualNodeSize[0] || 0) - panelExtra);
-    const panelLayout = inlinePanelLayout(Math.max(requiredWidth, manualBaseWidth), rootHorizontalChrome + widgetMargins, 220, stageGap);
+    const panelLayout = inlinePanelLayout(Math.max(requiredWidth, this.manualNodeSize[0] || 0), rootHorizontalChrome + widgetMargins, 220, stageGap);
     this.layoutPanelWidth = panelLayout.extraWidth;
     this.layoutMinWidth = requiredWidth + panelLayout.extraWidth;
     const nodeWidth = panelLayout.nodeWidth;
@@ -968,7 +979,7 @@ export class SegmentPickerController {
       chromeHeight: rootVerticalChrome,
       gaps: 2 * gap,
     });
-    let minimumHeight = measureMinimumHeight();
+    let minimumHeight = Math.max(120, measureMinimumHeight());
     this.layoutMinHeight = minimumHeight;
 
     const requiredNode = this.baseComputeSize?.() || this.node.computeSize?.() || [requiredWidth, minimumHeight];
@@ -983,7 +994,7 @@ export class SegmentPickerController {
         this.node.setSize?.(next);
         if (widthChanged) {
           this.updateObjectListHeight();
-          minimumHeight = measureMinimumHeight();
+          minimumHeight = Math.max(120, measureMinimumHeight());
           this.layoutMinHeight = minimumHeight;
           const refreshedNode = this.baseComputeSize?.() || this.node.computeSize?.() || [requiredWidth, minimumHeight];
           next = growNodeSize(this.manualNodeSize, [nodeWidth, refreshedNode[1]]);

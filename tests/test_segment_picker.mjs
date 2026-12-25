@@ -548,6 +548,22 @@ test("canvas spill containment aligns stageRow/sidePanel heights, bounds objectL
   assert.ok(Number.parseInt(controller.objectList.style.maxHeight, 10) >= 28);
   assert.ok(Number.parseInt(controller.objectList.style.maxHeight, 10) < 120);
   assert.ok(controller.layoutPanelWidth >= 220);
+  assert.equal(controller.stateWidget.hidden, true);
+  assert.equal(controller.stateWidget.type, "hidden");
+  assert.equal(controller.root.style.maxWidth, "100%");
+  assert.equal(controller.root.style.minWidth, "0");
+  assert.equal(controller.stageRow.style.alignItems, "stretch");
+  assert.equal(controller.stageRow.style.maxHeight, "100%");
+  assert.equal(controller.canvas.style.position, "absolute");
+  assert.equal(controller.canvas.style.maxWidth, "100%");
+  assert.equal(controller.canvas.style.maxHeight, "100%");
+  assert.equal(controller.promptBar.style.minWidth, "0");
+  assert.equal(controller.promptBar.style.maxWidth, "100%");
+  assert.equal(controller.promptBar.style.overflow, "hidden");
+  assert.equal(controller.objectListGroup.style.minWidth, "0");
+  assert.equal(controller.objectListGroup.style.maxWidth, "100%");
+  assert.equal(controller.objectListGroup.style.overflow, "hidden");
+  assert.equal(controller.caption.style.overflowWrap, "anywhere");
 
   // Resize echo within <= 2px must not mutate manualNodeSize.
   controller.lastAppliedSize = [node.size[0], node.size[1]];
@@ -555,27 +571,27 @@ test("canvas spill containment aligns stageRow/sidePanel heights, bounds objectL
   node.onResize([node.size[0] + 2, node.size[1] - 1]);
   assert.deepEqual(controller.manualNodeSize, beforeManual);
 
-  // Real user resize stores full node size without subtracting layoutPanelWidth.
+  // Real user resize stores base width (subtracting layoutPanelWidth) so inlinePanelLayout stays idempotent.
   node.onResize([900, 500]);
-  assert.equal(controller.manualNodeSize[0], 900);
+  assert.equal(controller.manualNodeSize[0], 900 - 226);
   assert.equal(controller.manualNodeSize[1], 500);
   controller.dispose();
 
   // Reloading an already-expanded saved node size must not grow node.size[0] by +226px.
   const saved = await createController();
   saved.node.size = [860, 560];
-  saved.controller.manualNodeSize = [860, 560];
+  saved.controller.manualNodeSize = [860 - 226, 560];
   saved.controller.layoutSignature = "";
   saved.controller.updateLayout();
   assert.equal(saved.node.size[0], 860);
   saved.controller.dispose();
 
-  // Initial layoutMinHeight starts at 0 and wide images shrink below 360px after setSize re-measure.
+  // Initial layoutMinHeight starts at positive floor (240) and wide images shrink below 360px after setSize re-measure.
   const wide = await createController();
-  assert.equal(wide.controller.layoutMinHeight, 0);
-  assert.equal(wide.controller.editorWidget.config.getMinHeight(), 0);
+  assert.equal(wide.controller.layoutMinHeight, 240);
+  assert.equal(wide.controller.editorWidget.config.getMinHeight(), 240);
   wide.node.size = [400, 300];
-  wide.controller.manualNodeSize = [400, 300];
+  wide.controller.manualNodeSize = [400 - 226, 300];
   wide.controller.panelData = { session: "sw", image_key: "imgw", image_url: "/imgw", width: 2048, height: 512, objects: [] };
   wide.controller.objectListGroup.offsetHeight = 104;
   wide.node.setSize = (next) => {
