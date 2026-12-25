@@ -559,14 +559,76 @@ def _conform_value_to_schema(value: Any, schema: dict[str, Any]) -> Any:
     return value
 
 
+_SENTENCE_SPLIT_ABBREVS = frozenset({"mr", "mrs", "ms", "dr", "st", "prof", "sr", "jr", "vs", "etc", "no", "fig", "eq", "e.g", "i.e"})
+_SENTENCE_BOUNDARY_RE = re.compile(r'([.!?]["\')\]]*)\s+(?=[A-Z<"\'(\[])')
+
+
+def _split_packed_sentences(text: str) -> list[str]:
+    """Split a multi-sentence string into separate sentences without breaking ellipses, decimals, or common abbreviations."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    parts: list[str] = []
+    start = 0
+    for match in _SENTENCE_BOUNDARY_RE.finditer(cleaned):
+        punct = match.group(1)
+        end_idx = match.start(1)
+        if punct.startswith(".") and end_idx > 0 and cleaned[end_idx - 1] == ".":
+            continue
+        if punct.startswith("."):
+            word_match = re.search(r"([A-Za-z.]+)$", cleaned[start:end_idx])
+            if word_match and word_match.group(1).lower().rstrip(".") in _SENTENCE_SPLIT_ABBREVS:
+                continue
+        seg = cleaned[start:match.end(1)].strip()
+        if seg:
+            parts.append(seg)
+        start = match.end()
+    tail = cleaned[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _normalize_packed_sentence_arrays(value: Any, schema: dict[str, Any]) -> Any:
+    """Split packed multi-sentence entries inside sentence-array fields when entry count falls below minItems."""
+    if not isinstance(schema, dict):
+        return value
+    stype = schema.get("type")
+    types = stype if isinstance(stype, list) else ([stype] if isinstance(stype, str) else [])
+    if isinstance(value, dict) and ("object" in types or isinstance(schema.get("properties"), dict)):
+        props = schema.get("properties")
+        if isinstance(props, dict):
+            return {k: (_normalize_packed_sentence_arrays(v, props[k]) if k in props else v) for k, v in value.items()}
+        return value
+    if isinstance(value, list) and ("array" in types or isinstance(schema.get("items"), dict)):
+        item_schema = schema.get("items")
+        if not isinstance(item_schema, dict):
+            return value
+        item_type = item_schema.get("type")
+        min_items = schema.get("minItems")
+        desc = f"{schema.get('description', '')} {item_schema.get('description', '')}".lower()
+        if item_type == "string" and isinstance(min_items, int) and min_items >= 2 and "sentence" in desc and len(value) < min_items and all(isinstance(it, str) for it in value):
+            split_items: list[str] = []
+            for entry in value:
+                split_items.extend(_split_packed_sentences(entry))
+            if len(split_items) > len(value):
+                max_items = schema.get("maxItems")
+                if isinstance(max_items, int) and max_items >= min_items and len(split_items) > max_items:
+                    split_items = split_items[:max_items - 1] + [" ".join(split_items[max_items - 1:])]
+                return split_items
+        return [_normalize_packed_sentence_arrays(item, item_schema) for item in value]
+    return value
+
+
 def conform_and_validate_response_schema(text: str, response_schema: dict[str, Any] | None) -> tuple[str, bool]:
-    """Extract balanced JSON and validate the raw parsed instance against ``response_schema`` without pre-filling defaults."""
+    """Extract balanced JSON, split packed multi-sentence array entries when needed for sentence schemas, and validate against ``response_schema`` without pre-filling defaults."""
     if not isinstance(response_schema, dict) or not response_schema:
         return text, True
     expect_array = response_schema.get("type") == "array"
     extracted, parsed_ok = _try_extract_balanced_json(text, expect_array=expect_array)
     if not parsed_ok:
         return text, False
+    extracted = _normalize_packed_sentence_arrays(extracted, response_schema)
     valid = True
     if jsonschema is not None:
         try:
@@ -589,6 +651,7 @@ def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] |
         return [f"Output contained no valid JSON {'array' if expect_array else 'object'}."]
     if jsonschema is None:
         return []
+    extracted = _normalize_packed_sentence_arrays(extracted, response_schema)
     try:
         validator = jsonschema.validators.validator_for(response_schema)(response_schema)
         errors = sorted(validator.iter_errors(extracted), key=lambda e: ([str(p) for p in e.absolute_path], e.message))

@@ -751,6 +751,43 @@ def test_text_generate_response_schema_conformance_and_node_execution():
     assert any("$.items:" in err and "minItems=2" in err for err in strict_errors)
     assert any("'meta'" in err for err in strict_errors)
 
+    sentence_schema = {
+        "type": "object",
+        "properties": {
+            "timeline": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "visual": {
+                            "type": "array",
+                            "description": "Ordered list of chronological visual sentences.",
+                            "items": {
+                                "type": "string",
+                                "description": "One complete visual sentence."
+                            },
+                            "minItems": 2,
+                        }
+                    },
+                    "required": ["visual"],
+                },
+            }
+        },
+        "required": ["timeline"],
+    }
+    packed_payload = json.dumps({"timeline": [{"visual": ["<Subject 1> runs past Dr. Smith at 2.5 mph... His coat snaps in the wind. The camera tracks alongside him."]}]})
+    packed_str, packed_valid = textgen_nodes.conform_and_validate_response_schema(packed_payload, sentence_schema)
+    assert packed_valid is True
+    assert json.loads(packed_str)["timeline"][0]["visual"] == [
+        "<Subject 1> runs past Dr. Smith at 2.5 mph... His coat snaps in the wind.",
+        "The camera tracks alongside him.",
+    ]
+    assert textgen_helpers.diagnose_response_schema_errors(packed_payload, sentence_schema) == []
+    too_short_payload = json.dumps({"timeline": [{"visual": ["Dr. Smith stands still."]}]})
+    _, too_short_valid = textgen_nodes.conform_and_validate_response_schema(too_short_payload, sentence_schema)
+    assert too_short_valid is False
+    assert any("minItems=2" in err for err in textgen_helpers.diagnose_response_schema_errors(too_short_payload, sentence_schema))
+
     class FakeClip:
         tokenizer = types.SimpleNamespace(clip_name="qwen35_9b")
 
