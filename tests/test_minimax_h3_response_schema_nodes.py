@@ -786,6 +786,65 @@ def test_minimax_h3_json_to_prompt_contract():
     _, _, alt_bad_rep = compiler.execute(json.dumps(alt_bad), alt_cfg, "raise_error", 2, 2.5).args
     assert any("ONLY in retention_analysis" in e for e in json.loads(alt_bad_rep)["errors"])
 
+    # Echoed retention_analysis prefixes are stripped deterministically across dict and string entries (and backfilled <Video 1>/<Audio 1> defs).
+    dedup_doc = json.loads(json.dumps(alt_doc))
+    dedup_doc["retention_analysis"] = [
+        {
+            "target_type": "Subject",
+            "target_id": 1,
+            "marker": "attribute_transfer",
+            "descriptor": "<Subject 1>: attribute_transfer - referenced visual identity of <Subject 1> replaces the dancing man in <Video 1>"
+        },
+        {
+            "target_type": "Video",
+            "target_id": 1,
+            "marker": "partially_preserved",
+            "descriptor": "Video 1: partially_preserved - retains full camera movement and choreography"
+        },
+        {
+            "target_type": "Audio",
+            "target_id": 1,
+            "marker": "fully_copy",
+            "descriptor": "<Audio 1>: fully_copy - <Audio 1>: fully_copy - source audio track is copied entirely"
+        },
+        {
+            "target_type": "Audio",
+            "target_id": 2,
+            "marker": "reference",
+            "descriptor": "reference - vocal timbre guide"
+        },
+        {
+            "target_type": "Subject",
+            "target_id": 2,
+            "marker": "attribute_transfer",
+            "descriptor": "<Subject 1>'s referenced identity"
+        },
+        {
+            "target_type": "Picture",
+            "target_id": 1,
+            "marker": "reference",
+            "descriptor": "reference visual style from <Picture 1>"
+        },
+        "<Subject 3>: attribute_transfer - <Subject 3>: attribute_transfer - duplicated raw string line",
+    ]
+    dedup_cfg = {"envelope": "reference_6", "retention_schema_mode": "require", "required_standalone_videos": 1, "required_standalone_audios": 1}
+    dedup_prompt, dedup_state_json, _ = h3_helpers.compile_h3_json_to_prompt_state(json.dumps(dedup_doc), coordinator_config=dedup_cfg, tag_validation_policy="ignore")
+    dedup_state = json.loads(dedup_state_json)
+    assert "<Subject 1>: attribute_transfer - referenced visual identity of <Subject 1> replaces the dancing man in <Video 1>" in dedup_prompt
+    assert "<Subject 1>: attribute_transfer - <Subject 1>:" not in dedup_prompt
+    assert "<Video 1>: partially_preserved - retains full camera movement and choreography" in dedup_prompt
+    assert "partially_preserved - Video 1:" not in dedup_prompt and "partially_preserved - <Video 1>:" not in dedup_prompt
+    assert "<Audio 1>: fully_copy - source audio track is copied entirely" in dedup_prompt
+    assert "fully_copy - <Audio 1>:" not in dedup_prompt
+    assert "<Audio 2>: reference - vocal timbre guide" in dedup_prompt
+    assert "<Subject 2>: attribute_transfer - <Subject 1>'s referenced identity" in dedup_prompt
+    assert "<Picture 1>: reference - reference visual style from <Picture 1>" in dedup_prompt
+    assert "<Subject 3>: attribute_transfer - duplicated raw string line" in dedup_prompt
+    assert "<Subject 3>: attribute_transfer - <Subject 3>:" not in dedup_prompt
+    dedup_defs = "\n".join(str(d.get("raw") or "") for d in dedup_state["definitions"])
+    assert "<Video 1>:" not in dedup_defs or "partially_preserved -" not in dedup_defs
+    assert "<Audio 1>:" not in dedup_defs or "fully_copy -" not in dedup_defs
+
     _, _, mix_cfg = coord.execute("video_timeline_minimax_h3_mixed_system_instruction", False, "", "", -1, -1, 1, "audio_reuse").args
     mix_doc = {
         "subjects": [{

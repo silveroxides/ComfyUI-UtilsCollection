@@ -1451,6 +1451,51 @@ def _strip_redundant_subject_label_prefix(desc: str, name: str = "") -> str:
     return desc
 
 
+_H3_RETENTION_MARKERS_RE_ALT = "fully_preserved|partially_preserved|attribute_transfer|weak_reference|fully_copy|partially_copy|reference"
+
+
+def _strip_redundant_retention_prefix(descriptor: str, target: str = "", marker: str = "") -> str:
+    """Strip echoed leading '<Target N>: <marker> -', '<Target N>:', or '<marker> -' prefixes."""
+    text = descriptor.strip()
+    if not text:
+        return ""
+    clean_target = target.strip()
+    clean_marker = marker.strip()
+    m_tag = re.match(r"^<?\s*(Subject|Picture|Video|Audio)\s+(\d+)\s*>?$", clean_target, re.IGNORECASE)
+    if m_tag:
+        t_kind, t_id = m_tag.group(1), m_tag.group(2)
+        target_pat = rf"(?:<\s*{re.escape(t_kind)}\s+{t_id}\s*>|\b{re.escape(t_kind)}\s+{t_id}\b)"
+    elif clean_target:
+        target_pat = re.escape(clean_target)
+    else:
+        target_pat = ""
+    marker_pat = rf"(?:{re.escape(clean_marker)}|{_H3_RETENTION_MARKERS_RE_ALT})" if clean_marker else _H3_RETENTION_MARKERS_RE_ALT
+
+    while text:
+        updated = text
+        if target_pat:
+            updated = re.sub(rf"^{target_pat}\s*:\s*{marker_pat}(?:\s*[-–—:]\s*|\s*$)", "", updated, count=1, flags=re.IGNORECASE).strip()
+            if updated == text:
+                updated = re.sub(rf"^{target_pat}\s*:\s*", "", updated, count=1, flags=re.IGNORECASE).strip()
+        if updated == text and clean_marker:
+            updated = re.sub(rf"^{re.escape(clean_marker)}\s*[-–—:]\s*", "", updated, count=1, flags=re.IGNORECASE).strip()
+        if updated == text:
+            break
+        text = updated
+    return text
+
+
+def _dedupe_retention_line(line: str) -> str:
+    m_head = re.match(r"^\s*(<[^>\n]+>|\b(?:Subject|Picture|Video|Audio)\s+\d+)\s*:\s*([a-z_]+)\s*-\s*(.+?)\s*$", line, re.IGNORECASE)
+    if not m_head:
+        return line.strip()
+    raw_target, marker, body = m_head.group(1).strip(), m_head.group(2).strip(), m_head.group(3).strip()
+    m_tag = re.match(r"^<?\s*(Subject|Picture|Video|Audio)\s+(\d+)\s*>?$", raw_target, re.IGNORECASE)
+    target = f"<{m_tag.group(1).capitalize()} {m_tag.group(2)}>" if m_tag else raw_target
+    cleaned_body = _strip_redundant_retention_prefix(body, target=target, marker=marker)
+    return f"{target}: {marker} - {cleaned_body}" if cleaned_body else f"{target}: {marker}"
+
+
 def _format_subject_line(subj_id: int, description: str, def_syntax: str, provenance_mode: str | None = None, provenance_pictures: list[int] | None = None, raw_provenance: str = "", provenance_videos: list[int] | None = None, name: str = "") -> str:
     tag = f"<Subject {subj_id}>"
     desc = re.sub(r"^<Subject\s+\d+>\s*:?\s*", "", description.strip(), flags=re.IGNORECASE).strip()
@@ -2193,7 +2238,7 @@ def compile_h3_json_to_prompt_state(
             if isinstance(raw_retention, list):
                 for entry in raw_retention:
                     if isinstance(entry, str) and entry.strip():
-                        retention_lines.append(entry.strip())
+                        retention_lines.append(_dedupe_retention_line(entry.strip()))
                     elif isinstance(entry, dict):
                         if "target_type" in entry and "target_id" in entry:
                             t_type = str(entry.get("target_type") or "").strip()
@@ -2205,6 +2250,7 @@ def compile_h3_json_to_prompt_state(
                             marker = str(entry.get("relationship_marker") or entry.get("marker") or "").strip()
                         raw_descriptor = str(entry.get("descriptor") or "").strip()
                         descriptor = raw_descriptor if policy == "ignore" else _normalize_bare_h3_media_tags(raw_descriptor, config)
+                        descriptor = _strip_redundant_retention_prefix(descriptor, target=target, marker=marker)
                         if target and marker:
                             retention_lines.append(f"{target}: {marker} - {descriptor}" if descriptor else f"{target}: {marker}")
 
