@@ -8,7 +8,7 @@ import torch
 from comfy_api.latest import InputImpl, Types, io, ui
 from tqdm import tqdm
 
-from ..helpers.helper_functions import get_allowed_io_roots, resolve_contained_path
+from ..helpers.helper_functions import get_allowed_io_roots, list_input_files_recursive, resolve_contained_path
 from ..helpers.model_helpers import concatenate_audio_list
 from ..helpers.sampling_helpers import H3_OVERLAP_SECONDS_OPTIONS, parse_h3_seconds_option
 from ..helpers.video_helpers import H3_SCENE_CUT_SNAP_OPTIONS, generate_video_preview, is_video_file, list_video_files, normalize_video_path, save_keyframe_optimized_video, split_h3_video_components_into_segments
@@ -18,9 +18,7 @@ class UC_LoadVideo(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        input_dir = folder_paths.get_input_directory()
-        files = [f for f in os.listdir(input_dir) if os.path.isfile(os.path.join(input_dir, f))] if os.path.isdir(input_dir) else []
-        files = folder_paths.filter_files_content_types(files, ["video"])
+        files = list_input_files_recursive(content_types=("video", ))
         return io.Schema(
             node_id="UC_LoadVideo",
             display_name="Load Video (UC)",
@@ -28,7 +26,7 @@ class UC_LoadVideo(io.ComfyNode):
             search_aliases=["import video", "open video", "video file", "upload video"],
             description="Load a video file with lighter preview modes to keep the screen smooth, and upload large videos directly from your browser without a size limit.",
             inputs=[
-                io.Combo.Input("file", options=sorted(files), tooltip="Select an existing video from ComfyUI's input folder or upload a new video file."),
+                io.Combo.Input("file", options=files, tooltip="Select an existing video from ComfyUI's input folder or its subfolders (newest first, up to the 5000 most recent files), or upload a new video file."),
                 io.Combo.Input(
                     "preview_mode",
                     options=["none", "thumbnail", "reduced_proxy", "full"],

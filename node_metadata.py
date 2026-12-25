@@ -9,7 +9,7 @@ DESCRIPTIONS = {
     "UC_ImageScaleAndResolutionPicker": "Resizes an image to a megapixel target and returns base and upscaled dimensions.",
     "UC_Image_Color_Noise": "Adds random color grain or noise to an image, with controls for strength and look.",
     "UC_LoadAudio": "Loads an audio file from ComfyUI's input folder (including subfolders), sorted newest first, with in-browser upload.",
-    "UC_LoadVideo": "Loads a video file from ComfyUI's input folder, with simple preview options and browser upload with no file-size cap.",
+    "UC_LoadVideo": "Loads a video file from ComfyUI's input folder (including subfolders), sorted newest first, with simple preview options and browser upload with no file-size cap.",
     "UC_LoadImagePath": "Loads an image and its mask directly from a full folder path on your computer.",
     "UC_LoadImageDirectory": "Loads all images from a folder so you can process them together or one at a time.",
     "UC_LoadImageWithAlpha": "Loads an image from the input folder (including subfolders) and keeps its see-through transparency.",
@@ -228,7 +228,7 @@ DESCRIPTIONS = {
 
 EXTRA_ALIASES = {
     "UC_LoadAudio": ["load audio uc", "uc load audio", "import audio", "open audio", "audio file", "subfolder audio"],
-    "UC_LoadVideo": ["load video uc", "uc load video", "upload video", "import video"],
+    "UC_LoadVideo": ["load video uc", "uc load video", "upload video", "import video", "subfolder videos"],
     "UC_TextConcatenateAutogrow": ["concatenate", "text concat", "join text", "merge text", "combine strings", "autogrow"],
     "UC_Newline": ["newline", "new line", "line break", r"\n"],
     "UC_StaticInt": ["primitive integer", "number", "shared integer", "constant int"],
