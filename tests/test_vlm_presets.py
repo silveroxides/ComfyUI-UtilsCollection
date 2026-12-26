@@ -1348,7 +1348,8 @@ def test_minimax_h3_ref2va_attribute_transfer_variants_contracts():
     assert "<Audio 1>:" not in no_audio
     assert "Do not create `<Audio N>` labels" in no_audio or "Do not create <Audio N> labels" in no_audio
     assert "[video editing + reference generation]" in no_audio
-    assert "non_diegetic_music:  \r\nN/A" in no_audio
+    assert "non_diegetic_music:  \r\nN/A" not in no_audio
+    assert "Use N/A strictly when the scene has no background music." in no_audio
 
 
 def test_minimax_h3_dedicated_presets_assembled_context():

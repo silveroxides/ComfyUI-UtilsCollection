@@ -108,7 +108,7 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     # Specialized attribute-transfer audio rules override conflicting user audio_mode cleanly.
     _, na_schema, na_cfg = node.execute("video_timeline_minimax_h3_ref2va_attr_transfer_no_audio", False, "", "", -1, -1, 2, "audio_reuse").args
     assert na_cfg["declared_downstream_audios"] == 0 and na_cfg["audio_mode"] == "none"
-    assert na_schema["properties"]["audio_channels"]["properties"]["non_diegetic_music"]["enum"] == ["N/A"]
+    assert "enum" not in na_schema["properties"]["audio_channels"]["properties"]["non_diegetic_music"]
 
     _, ac_schema, ac_cfg = node.execute("video_timeline_minimax_h3_ref2va_attr_transfer_audio_copy", False, "", "", -1, -1, -1, "preset_default").args
     assert ac_cfg["audio_mode"] == "audio_reuse" and ac_cfg["required_task_types"] == ["video editing", "reference generation", "audio reuse"]

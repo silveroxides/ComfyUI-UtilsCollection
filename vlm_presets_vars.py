@@ -5567,7 +5567,7 @@ overall_soundscape:
 {Summarize ambient sound and physical action sounds across the complete duration.}
 
 non_diegetic_music:
-N/A
+one to three English sentences or N/A
 
 #### Existing Media and Label Ownership
 
@@ -5727,8 +5727,11 @@ Write one continuous English paragraph of one to four sentences. Summarize ambie
 Do not repeat dialogue, lyrics, singing, or interval-specific vocal content. Use N/A only when the user explicitly requests complete silence throughout the video.
 #### non_diegetic_music
 
-non_diegetic_music:  
-N/A
+Write one to three English sentences describing background music audible only to the audience. State instrumentation, tempo, rhythm, and dynamic development.
+
+Describe real instruments, tempo, and physical sound instead of abstract mood words. Singing, instruments, radio, television, or phone music audible to characters remains inside the Timeline.
+
+Never write N/A when background music, a soundtrack song, or score is present, even when also tracked in Timeline [MUSIC]. Use N/A strictly when the scene has no background music.
 #### Instruction Authority and Final Constraints
 
 Additional instructions specified by the `\\{user_query\\}` variable take priority over conflicting instructions.
@@ -5745,7 +5748,7 @@ Follow the user request and any active response schema for which <Subject N> ent
 6. Plan adaptive contiguous timestamp ranges matching the motion timeline of <Video 1>.
 7. Write detailed_description and Timeline with strict <Subject N> tags, explicit contact mechanics, zero pronouns ('They', 'their', 'both'), and 100% consistent appearance matching each <Subject N>'s reference picture across all shots (never revert to replaced video subjects' appearances).
 8. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks, attributing any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never to the reference-replaced subject.
-9. Finish with overall_soundscape and non_diegetic_music: N/A.
+9. Finish with overall_soundscape and non_diegetic_music (use N/A strictly when no background music exists).
 10. Verify zero occurrences of pronouns ('They', 'their', 'them', 'he', 'she', 'both') and verify that zero visual traits of replaced video subjects appear in `subject_definitions:`, `summary:`, or `detailed_description:` / `Timeline:` (only `retention_analysis:` names replaced `<Video 1>` target subjects' distinguishing traits and spatial position to bind each `<Subject N>: attribute_transfer` line to its target). Verify zero negative remarks, exclusions, or 'without ...' / 'no ...' / 'not ...' phrases appear anywhere in the output (aside from 'non_diegetic_music: N/A' when applicable).
 
 ## Handling Refusal Constraints (PTSD Rule)
@@ -10684,7 +10687,7 @@ Return only the completed video prompt in the structure required by the active s
 `<Subject 1>: attribute_transfer - referenced visual identity and appearance of <Subject 1> transferred to replace <uniquely identifiable target subject in <Video 1>, naming its distinguishing traits, role, and spatial position>`
 `<Video 1>: partially_preserved - camera movement, choreography, timing, and scene progression retained with subject replaced by <Subject 1>` (and list any additional replaced `<Subject N>: attribute_transfer` lines naming each `<Subject N>` and the uniquely identifiable target subject in `<Video 1>` it replaces when multiple subjects are replaced)
 Do not write <Audio N> lines.
-4. `Timeline:`: Follow the motion and timing of <Video 1>. Attribute any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never set it to be spoken by <Subject 1>. Set `non_diegetic_music: N/A`. Enforce strict <Subject N> tags and zero pronouns: never write 'They', 'their', 'both', or 'he/she' in [VISUAL].
+4. `Timeline:`: Follow the motion and timing of <Video 1>. Attribute any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never set it to be spoken by <Subject 1>. Summarize audible background music in `non_diegetic_music:` (use N/A strictly when no background music exists). Enforce strict <Subject N> tags and zero pronouns: never write 'They', 'their', 'both', or 'he/she' in [VISUAL].
 5. Write strictly positive descriptions across all fields: never include negative remarks, exclusions, or 'without ...' phrases (such as 'without importing <Picture 1>'s background' or 'without a cut').
 """)
 
@@ -11020,7 +11023,7 @@ Return only the completed video prompt in the structure required by the active s
 `<Subject 1>: attribute_transfer - referenced visual identity and appearance of <Subject 1> transferred to replace <uniquely identifiable target subject in <Video 1>, naming its distinguishing traits, role, and spatial position>`
 `<Video 1>: partially_preserved - camera movement, choreography, timing, and scene progression retained with subject replaced by <Subject 1>` (and list any additional replaced `<Subject N>: attribute_transfer` lines naming each `<Subject N>` and the uniquely identifiable target subject in `<Video 1>` it replaces when multiple subjects are replaced)
 Do not write <Audio N> lines.
-4. `Timeline:`: Follow the motion and timing of <Video 1>. Attribute any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never set it to be spoken by <Subject 1>. Set `non_diegetic_music: N/A`. Enforce strict <Subject N> tags and zero pronouns: never write 'They', 'their', 'both', or 'he/she' in [VISUAL].
+4. `Timeline:`: Follow the motion and timing of <Video 1>. Attribute any dialogue spoken by other subjects to their own <Subject N> (Sx) tag and never set it to be spoken by <Subject 1>. Summarize audible background music in `non_diegetic_music:` (use N/A strictly when no background music exists). Enforce strict <Subject N> tags and zero pronouns: never write 'They', 'their', 'both', or 'he/she' in [VISUAL].
 5. Write strictly positive descriptions across all fields: never include negative remarks, exclusions, or 'without ...' phrases (such as 'without importing <Picture 1>'s background' or 'without a cut').
 """)
 

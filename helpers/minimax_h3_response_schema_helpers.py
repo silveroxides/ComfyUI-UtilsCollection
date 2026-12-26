@@ -72,7 +72,6 @@ def _spec(
     in_place_replacement: bool = False,
     allow_audio_ref_sx: bool = False,
     dual_role_pic1: bool = False,
-    music_na_required: bool = False,
     separate_audio1_override: bool = False,
     single_subject_per_speech: bool = False,
     suppress_sample_pictures: bool = False,
@@ -96,7 +95,6 @@ def _spec(
         "in_place_replacement": in_place_replacement,
         "allow_audio_ref_sx": allow_audio_ref_sx,
         "dual_role_pic1": dual_role_pic1,
-        "music_na_required": music_na_required,
         "separate_audio1_override": separate_audio1_override,
         "single_subject_per_speech": single_subject_per_speech,
         "suppress_sample_pictures": suppress_sample_pictures,
@@ -227,7 +225,6 @@ MINIMAX_H3_PRESET_SPECS: dict[str, dict[str, Any]] = {
         partition_mode="attr_transfer",
         video_scope="all",
         audio_policy="forbid",
-        music_na_required=True,
     ),
     "video_timeline_minimax_h3_ref2va_attr_transfer_audio_timbre": _spec(
         envelope="reference_6",
@@ -1010,7 +1007,7 @@ def build_minimax_h3_response_schema(
     else:
         visual_schema = {"type": "string", "description": "Full multi-sentence chronological visual prose following the active preset's density, aliasing, and framing-persistence rules (never compress into a terse summary). Explicitly describe subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting in EVERY segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor distinctive visual traits, hair, garment structure, materials, and colors of each <Subject N> from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', never attach possessive 's or suffixes directly to <Subject N>, and strictly positive phrasing)."}
 
-    seg_music_desc = ("Omit in no-audio transfer mode unless in-frame music is explicitly requested." if resolved["music_na_required"] else "Audible music cue in this interval (compiles to '[MUSIC]: ...' in the timeline). Populate on every segment where music, a song, or musical accompaniment is audible or requested. audio_channels.non_diegetic_music at the end of the prompt never replaces timeline[*].music, and speech_lines for singing never replaces it either. State the music directly without 'diegetic'/'non-diegetic' labels, and name '<Subject N>' only when physically playing. Omit when no music plays.")
+    seg_music_desc = "Audible music cue in this interval (compiles to '[MUSIC]: ...' in the timeline). Populate on every segment where music, a song, or musical accompaniment is audible or requested. audio_channels.non_diegetic_music at the end of the prompt never replaces timeline[*].music, and speech_lines for singing never replaces it either. State the music directly without 'diegetic'/'non-diegetic' labels, and name '<Subject N>' only when physically playing. Omit when no music plays."
     seg_props.update({
         "visual": visual_schema,
         "speech_lines": {
@@ -1052,9 +1049,6 @@ def build_minimax_h3_response_schema(
         soundscape_desc = "English summary of ambient/physical sound, OR exact literal 'Supplied by <Audio 1>.' when reference audio is supplied separately."
         music_desc = "English description of background score or 'N/A', OR exact literal 'No additional music requested.' when reference audio is supplied separately."
     music_schema: dict[str, Any] = {"type": "string", "description": music_desc}
-    if resolved["music_na_required"]:
-        music_schema["enum"] = ["N/A"]
-        music_schema["description"] = "Must be 'N/A' for no-audio transfer mode."
 
     root_props["audio_channels"] = {
         "type": "object",
@@ -1247,7 +1241,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     has_shot_fields = "shot_number" in seg_schema_props
     shot_mapping = "\"is_hard_cut\":bool(opt),\"shot_number\":int(opt)," if has_shot_fields else ""
     visual_mapping = "\"visual\":[str]" if visual_is_array else "\"visual\":str"
-    timeline_channels_note = (("  - Timeline `[SOUNDS]` & conditional `[SPEECH]`: honor preset, `system_query`, `user_query`, and user prompt cues for `timeline[*].sounds` on active segments, and populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (otherwise omit `speech_lines`)." if resolved_config.get("music_na_required") else "  - Timeline `[MUSIC]` / `[SOUNDS]` & conditional `[SPEECH]`: honor preset, `system_query`, `user_query`, and user prompt cues for `timeline[*].music` and `timeline[*].sounds` on active segments, and populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (otherwise omit `speech_lines`). Neither `audio_channels.non_diegetic_music` nor `speech_lines` replaces `timeline[*].music` when music or song accompaniment is active.") + animal_routing_note + speaker_order_note)
+    timeline_channels_note = "  - Timeline `[MUSIC]` / `[SOUNDS]` & conditional `[SPEECH]`: honor preset, `system_query`, `user_query`, and user prompt cues for `timeline[*].music` and `timeline[*].sounds` on active segments, and populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (otherwise omit `speech_lines`). Neither `audio_channels.non_diegetic_music` nor `speech_lines` replaces `timeline[*].music` when music or song accompaniment is active." + animal_routing_note + speaker_order_note
     mapping_lines.extend([
         f"  - `Timeline:` -> `timeline` items: `{{\"start_seconds\":num,\"end_seconds\":num,{shot_mapping}{visual_mapping},\"speech_lines\":[{{\"speaker_alias\":str,\"delivery_before\":str(opt),\"language\":str,\"spoken_content\":str,\"post_dialogue_note\":str(opt)}}](opt),\"sounds\":str(opt),\"music\":str(opt)}}` (omit `[VISUAL]:`/`[Shot N]`/`[SPEECH]:`/`<d>...</d>`/`[SOUNDS]:`/`[MUSIC]:` wrappers inside string values).",
         timeline_channels_note,
@@ -1802,7 +1796,6 @@ _VALIDATION_CONFIG_KEYS = (
     "separate_audio1_override",
     "required_standalone_videos",
     "required_standalone_audios",
-    "music_na_required",
     "single_subject_per_speech",
     "min_segments",
     "max_segments",
@@ -2012,8 +2005,6 @@ def validate_compiled_h3_prompt(prompt: str, config: dict[str, Any] | None = Non
         errors.append("Active preset/settings require '<Video 1>' to be declared in 'subject_definitions:'.")
     if int(cfg.get("required_standalone_audios") or 0) > 0 and not re.search(r"<Audio\s+1>", def_text):
         errors.append(f"Audio mode '{audio_mode}' requires '<Audio 1>' to be declared in 'subject_definitions:'.")
-    if cfg.get("music_na_required") and music_val.strip().upper() != "N/A":
-        errors.append("No-audio attribute-transfer preset requires 'non_diegetic_music: N/A'.")
 
     # Pronoun / bare-subject check strictly gated by preset alias_policy (NEVER flag sparse_allowed or relaxed presets!).
     alias_policy = cfg.get("alias_policy", "relaxed")
@@ -2378,8 +2369,6 @@ def compile_h3_json_to_prompt_state(
         raise ValueError("vlm_json.audio_channels must be an object.")
     overall_soundscape = str(audio_obj.get("overall_soundscape") or "").strip()
     non_diegetic_music = str(audio_obj.get("non_diegetic_music") or "N/A").strip() or "N/A"
-    if (config or {}).get("music_na_required"):
-        non_diegetic_music = "N/A"
 
     if "definitions" in locals():
         valid_subjects: set[str] = {f"<Subject {d['id']}>" for d in definitions if isinstance(d, dict) and d.get("kind") == "subject" and isinstance(d.get("id"), int) and d["id"] >= 1}
