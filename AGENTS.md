@@ -242,6 +242,10 @@ be committed with an intent to "clean up later."
      sensible default, or omit the arbitrary heuristic branch entirely.
 
 ### 4. Zero dead external paths and mandatory native ComfyUI lifecycle
+- Never modify and never propose patches to ComfyUI Core files outside this
+  repository (such as `execution.py`, `nodes.py`, or `comfy/`) unless explicitly
+  requested by the user; downstream users run unmodified ComfyUI, so every fix
+  must stay inside `ComfyUI-UtilsCollection`.
 - Never port optional imports, subprocess calls, temp-directory round-trips, or
   fallback paths for external wheels/binaries not installed in the active
   ComfyUI environment. Build solely on libraries already present in the ComfyUI
