@@ -500,6 +500,12 @@ class UC_LoadImage(io.ComfyNode):
 class UC_LoadImageWithAlpha(UC_LoadImage):
     """UC_LoadImage with an additional RGBA IMAGE output."""
 
+    # Core caches output metadata on the class; keep the third socket independent.
+    _RETURN_TYPES = None
+    _RETURN_NAMES = None
+    _OUTPUT_IS_LIST = None
+    _OUTPUT_TOOLTIPS = None
+
     @classmethod
     def define_schema(cls) -> io.Schema:
         image_files = list_input_files_recursive(content_types=("image", ))

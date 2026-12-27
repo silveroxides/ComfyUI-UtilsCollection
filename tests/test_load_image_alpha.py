@@ -100,3 +100,23 @@ def test_load_image_uc_contract(monkeypatch, tmp_path):
     assert mask.shape == (1, 2, 4)
     assert mask[0, 0, 0].item() == 1.0 and mask[0, 1, 1].item() == 0.0
     assert torch.allclose(image[0, 1, 1], torch.tensor([1.0, 0.0, 0.0], dtype=image.dtype))
+
+
+def test_load_image_with_alpha_output_cache_is_local_after_parent_initialization(monkeypatch):
+    parent = image_nodes.UC_LoadImage
+    child = image_nodes.UC_LoadImageWithAlpha
+    properties = ("RETURN_TYPES", "RETURN_NAMES", "OUTPUT_IS_LIST", "OUTPUT_TOOLTIPS")
+    for name in properties:
+        monkeypatch.setattr(parent, f"_{name}", None)
+        if f"_{name}" in child.__dict__:
+            monkeypatch.setattr(child, f"_{name}", None)
+
+    parent.GET_SCHEMA()
+    expected = child.FINALIZE_SCHEMA().outputs
+
+    assert [output.display_name for output in expected] == ["IMAGE", "MASK", "IMAGE_RGBA"]
+    assert child.RETURN_TYPES == ["IMAGE", "MASK", "IMAGE"]
+    assert child.RETURN_NAMES == ["IMAGE", "MASK", "IMAGE_RGBA"]
+    assert child.OUTPUT_IS_LIST == [output.is_output_list for output in expected]
+    assert child.OUTPUT_TOOLTIPS == [output.tooltip or None for output in expected]
+    assert parent.RETURN_TYPES == ["IMAGE", "MASK"]
