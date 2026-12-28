@@ -20,8 +20,10 @@ from ..helpers.textgen_helpers import (
     conform_and_validate_response_schema,
     diagnose_response_schema_errors,
     fingerprint_textgen_inputs,
+    fit_stateful_repair_max_length,
     generate_qwen3vl_video,
     is_mtp_cudagraph_pin_error,
+    is_saved_cache_capacity_error,
     prepare_qwen3vl_video_frames,
     qwen3vl_video_prompt,
     read_clip_attention_config,
@@ -710,6 +712,8 @@ class UC_TextGenerate(io.ComfyNode):
         repeat_stop = max(0, int(repetition_stop_tokens)) if repetition_stop_tokens is not None else 128
         dynprompt = cls.hidden.dynprompt if cls.hidden is not None else None
         state_output_wired = dynprompt is not None and any(value == [cls.hidden.unique_id, 3] for node_id in dynprompt.all_node_ids() for value in dynprompt.get_node(node_id)["inputs"].values())
+        repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
+        abort_initial_close = (not state_output_wired) and (not (schema_active and repair_retries > 0))
         clip_attn_backend, clip_attn_min_tokens = read_clip_attention_config(clip)
         final_state = None
         vlm_prune_config = read_vlm_token_prune_config(clip)
@@ -724,7 +728,7 @@ class UC_TextGenerate(io.ComfyNode):
                 early_stop_reason = None
                 for _mtp_try in range(2):
                     try:
-                        with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=(not state_output_wired)):
+                        with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close):
                             if video_frames is not None:
                                 generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
                             elif fusion_active:
@@ -775,7 +779,6 @@ class UC_TextGenerate(io.ComfyNode):
                     if not raw_answer and thinking_text:
                         logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
                     generated_text, schema_valid = conform_and_validate_response_schema(raw_answer, response_schema)
-                    repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
                     if not (schema_valid and generated_text.strip()) and repair_retries > 0 and early_stop_reason != "repetition_loop":
                         has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata
                         if not has_pending:
@@ -784,8 +787,8 @@ class UC_TextGenerate(io.ComfyNode):
                         expect_array = response_schema.get("type") == "array"
                         close_thinking = not raw_answer and bool(thinking_text)
 
-                        def _needs_assistant_close(ids, closed_think):
-                            return bool(not closed_think and ids and len(ids) >= max_length and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>"})
+                        def _needs_assistant_close(ids, closed_think, limit=max_length):
+                            return bool(not closed_think and ids and len(ids) >= limit and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>"})
 
                         close_assistant = _needs_assistant_close(generated_ids, close_thinking)
                         base_prompt = full_prompt
@@ -793,20 +796,24 @@ class UC_TextGenerate(io.ComfyNode):
                         accumulated_prompt = full_prompt
                         prior_prefill = prefill_open
                         prior_thinking_text = thinking_text
+                        last_output_tokens = min(len(generated_ids), max(512, len(raw_answer) // 2 + 256)) if (thinking_text and raw_answer) else len(generated_ids)
                         seen_invalid = {generated_text.strip()} if generated_text.strip() else set()
                         for repair_idx in range(repair_retries):
                             errors = diagnose_response_schema_errors(raw_answer, response_schema)
                             logging.warning("[UC_TextGenerate] Schema validation failed (repair %d/%d): %s", repair_idx + 1, repair_retries, " | ".join(errors[:5]) or "unknown schema error")
                             repair_prompt, repair_prefill = build_schema_repair_prompt(errors, repair_temp, expect_array=expect_array, close_thinking=close_thinking, close_assistant=close_assistant)
-                            if has_pending:
-                                repair_tokens = clip.tokenize(repair_prompt, skip_template=True, min_length=1, thinking=False)
-                                attempt_state = final_state.copy()
-                            else:
+                            repair_args = dict(generation_args)
+                            if do_sample and resolved_seed is not None:
+                                repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
+                            repair_tokens = None
+
+                            def _prepare_stateless_repair() -> bool:
+                                nonlocal gemma_base_prompt, accumulated_prompt, repair_tokens, repair_prompt, repair_prefill, final_state, attempt_state
                                 prior_body = raw_answer[len(prior_prefill):] if prior_prefill and raw_answer.startswith(prior_prefill) else raw_answer
                                 if template_name == "gemma4":
                                     if all_videos or all_audios:
                                         logging.info("[UC_TextGenerate] Skipping stateless schema repair for Gemma 4 video/audio turn without pending state.")
-                                        break
+                                        return False
                                     if gemma_base_prompt is None:
                                         think_tag = "<|think|>\n" if thinking else ""
                                         sys_turn = f"<|turn>system\n{think_tag}{effective_system_prompt}<turn|>\n" if (thinking or effective_system_prompt) else ""
@@ -854,10 +861,31 @@ class UC_TextGenerate(io.ComfyNode):
                                     final_state.release()
                                     final_state = None
                                 attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
-                            repair_args = dict(generation_args)
-                            if do_sample and resolved_seed is not None:
-                                repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
-                            for _mtp_try in range(2):
+                                return True
+
+                            if has_pending:
+                                repair_tokens = clip.tokenize(repair_prompt, skip_template=True, min_length=1, thinking=False)
+                                fitted_max_len, avail_cap, saved_cap = fit_stateful_repair_max_length(getattr(final_state, "metadata", None), repair_tokens, max_length, last_output_tokens)
+                                if fitted_max_len is None:
+                                    if template_name == "gemma4" and (all_videos or all_audios) and avail_cap is not None and avail_cap >= 1:
+                                        repair_args["max_length"] = avail_cap
+                                        logging.info("[UC_TextGenerate] Clamping stateful schema repair max_length from %d to %d to fit saved KV cache capacity (%d).", max_length, avail_cap, saved_cap)
+                                        attempt_state = final_state.copy()
+                                    else:
+                                        logging.info("[UC_TextGenerate] Saved KV cache has only %d tokens remaining (capacity %d); switching to stateless schema repair with fresh cache.", avail_cap or 0, saved_cap or 0)
+                                        has_pending = False
+                                else:
+                                    if fitted_max_len < max_length:
+                                        repair_args["max_length"] = fitted_max_len
+                                        logging.info("[UC_TextGenerate] Clamping stateful schema repair max_length from %d to %d to fit saved KV cache capacity (%d).", max_length, fitted_max_len, saved_cap)
+                                    attempt_state = final_state.copy()
+                            if not has_pending:
+                                if not _prepare_stateless_repair():
+                                    break
+                            retried_mtp = False
+                            retried_capacity = False
+                            skip_repair = False
+                            for _repair_try in range(3):
                                 try:
                                     # Keep abort_on_json_close off on non-final retries so Core saves pending KV state instead of re-prefilling.
                                     abort_repair_close = (not state_output_wired) and (repair_idx + 1 == repair_retries)
@@ -884,16 +912,33 @@ class UC_TextGenerate(io.ComfyNode):
                                         logging.info("[UC_TextGenerate] Stopped schema repair early after response_schema JSON closed (%d tokens kept).", len(repair_ids))
                                     break
                                 except RuntimeError as exc:
-                                    if _mtp_try == 0 and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                                    if not retried_mtp and mtp_val not in (False, None, "off", 0) and is_mtp_cudagraph_pin_error(exc):
+                                        retried_mtp = True
                                         logging.warning("[UC_TextGenerate] Core failed CUDA graph capture on an unpinned CPU tensor during MTP schema repair; retrying once with mtp=False.")
                                         attempt_state.release()
                                         attempt_state = None
-                                        attempt_state = final_state.copy() if has_pending else (comfy.model_state.ModelState() if model_state is None else model_state.copy())
+                                        attempt_state = final_state.copy() if (has_pending and final_state is not None) else (comfy.model_state.ModelState() if model_state is None else model_state.copy())
                                         mtp_val = False
                                         generation_args["mtp"] = False
                                         repair_args["mtp"] = False
                                         continue
                                     raise
+                                except ValueError as exc:
+                                    if has_pending and not retried_capacity and is_saved_cache_capacity_error(exc):
+                                        retried_capacity = True
+                                        logging.warning("[UC_TextGenerate] Saved KV cache capacity exceeded during stateful schema repair (%s); falling back to stateless repair with fresh cache.", exc)
+                                        if attempt_state is not None:
+                                            attempt_state.release()
+                                            attempt_state = None
+                                        has_pending = False
+                                        repair_args["max_length"] = max_length
+                                        if not _prepare_stateless_repair():
+                                            skip_repair = True
+                                            break
+                                        continue
+                                    raise
+                            if skip_repair:
+                                break
                             if final_state is not None:
                                 final_state.release()
                             final_state = attempt_state
@@ -915,9 +960,10 @@ class UC_TextGenerate(io.ComfyNode):
                             raw_answer = repair_answer
                             prior_prefill = repair_prefill
                             prior_thinking_text = ""
+                            last_output_tokens = len(repair_ids)
                             has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata
                             close_thinking = False
-                            close_assistant = _needs_assistant_close(repair_ids, False)
+                            close_assistant = _needs_assistant_close(repair_ids, False, repair_args.get("max_length", max_length))
                         if not schema_valid:
                             final_errors = diagnose_response_schema_errors(raw_answer, response_schema)
                             logging.warning("[UC_TextGenerate] Returning invalid response_schema output after repair loop: %s", " | ".join(final_errors[:5]) or "unknown schema error")

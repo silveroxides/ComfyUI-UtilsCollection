@@ -787,6 +787,31 @@ def test_text_generate_response_schema_conformance_and_node_execution():
     _, too_short_valid = textgen_nodes.conform_and_validate_response_schema(too_short_payload, sentence_schema)
     assert too_short_valid is False
     assert any("minItems=2" in err for err in textgen_helpers.diagnose_response_schema_errors(too_short_payload, sentence_schema))
+    bounded_sentence_schema = json.loads(json.dumps(sentence_schema))
+    bounded_sentence_schema["properties"]["timeline"]["items"]["properties"]["visual"]["maxItems"] = 2
+    packed_capped_payload = json.dumps({"timeline": [{"visual": ["Sentence one. Sentence two. Sentence three."]}]})
+    capped_str, capped_valid = textgen_nodes.conform_and_validate_response_schema(packed_capped_payload, bounded_sentence_schema)
+    assert capped_valid is True
+    assert json.loads(capped_str)["timeline"][0]["visual"] == ["Sentence one.", "Sentence two. Sentence three."]
+    folded_payload = json.dumps({"timeline": [{"visual": ["Sentence one.", "Sentence two.", "Sentence three."]}]})
+    folded_str, folded_valid = textgen_nodes.conform_and_validate_response_schema(folded_payload, bounded_sentence_schema)
+    assert folded_valid is True
+    assert json.loads(folded_str)["timeline"][0]["visual"] == ["Sentence one.", "Sentence two. Sentence three."]
+    blank_tail_payload = json.dumps({"timeline": [{"visual": ["Sentence one.", "Sentence two.", "   "]}]})
+    blank_str, blank_valid = textgen_nodes.conform_and_validate_response_schema(blank_tail_payload, bounded_sentence_schema)
+    assert blank_valid is True
+    assert json.loads(blank_str)["timeline"][0]["visual"] == ["Sentence one.", "Sentence two."]
+    blank_short_payload = json.dumps({"timeline": [{"visual": ["Only one.", "   ", ""]}]})
+    _, blank_short_valid = textgen_nodes.conform_and_validate_response_schema(blank_short_payload, bounded_sentence_schema)
+    assert blank_short_valid is False
+    long_entry = "A" * 400
+    generic_max_schema = {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "string"}, "maxItems": 2}}, "required": ["items"]}
+    generic_over_payload = json.dumps({"items": [long_entry, long_entry, long_entry, long_entry, long_entry]})
+    generic_errors = textgen_helpers.diagnose_response_schema_errors(generic_over_payload, generic_max_schema)
+    assert len(generic_errors) == 1
+    assert "got 5 items, maxItems=2" in generic_errors[0]
+    assert long_entry not in generic_errors[0]
+    assert len(generic_errors[0]) < 120
 
     class FakeClip:
         tokenizer = types.SimpleNamespace(clip_name="qwen35_9b")
@@ -1167,6 +1192,16 @@ def test_text_generate_schema_repair_retries():
     assert json_helpers.parse_llm_json('{"a": "cut\\', allow_truncated=True)[:2] == ({"a": "cut"}, True)
     assert json_helpers.parse_llm_json('Result: [{"a": 1}, {"b": 2}]')[0] == [{"a": 1}, {"b": 2}]
     assert json_helpers.parse_llm_json("[1,,2]")[1] is False
+    assert json_helpers.parse_llm_json('{"camera" "slow pan", "shot" 2, "items" ["a" "b"]}')[:2] == ({"camera": "slow pan", "shot": 2, "items": ["a", "b"]}, True)
+    assert json_helpers.parse_llm_json('{"camera", "slow pan", "shot", 2}')[:2] == ({"camera": "slow pan", "shot": 2}, True)
+    assert json_helpers.parse_llm_json('{"visual": ["A neon sign reading "OPEN" flickers."], "shot": 1}')[:2] == ({"visual": ['A neon sign reading "OPEN" flickers.'], "shot": 1}, True)
+    assert json_helpers.parse_llm_json('{"spoken": ""Wait," she whispered.", "note": "She said "wait", then left."}')[:2] == ({"spoken": '"Wait," she whispered.', "note": 'She said "wait", then left.'}, True)
+    assert json_helpers.parse_llm_json('{"end": "Sign says "EXIT"", "prose": "Use "key": value here"}')[:2] == ({"end": 'Sign says "EXIT"', "prose": 'Use "key": value here'}, True)
+    assert json_helpers.parse_llm_json('{"height": "She is 5\'6" tall.", "ok": true}', allow_truncated=True)[:2] == ({"height": "She is 5'6\" tall.", "ok": True}, True)
+    assert json_helpers.parse_llm_json('{"height": "She is 5\'6" tall.", "ok": true}', allow_truncated=False)[:2] == ({"height": "She is 5'6\" tall.", "ok": True}, True)
+    assert json_helpers.parse_llm_json('{"a": "v1", "b" "v2"}')[:2] == ({"a": "v1", "b": "v2"}, True)
+    assert json_helpers.parse_llm_json('{"a": "1" "b": "2"}')[:2] == ({"a": "1", "b": "2"}, True)
+    assert json_helpers.parse_llm_json('{"a": "", "b": "foo\\\\"}')[:2] == ({"a": "", "b": "foo\\"}, True)
     assert image_layout_schema_helpers.extract_image_layout_json('{"a": 1')[0] is None
     with pytest.raises(ValueError, match="invalid JSON"):
         minimax_h3_response_schema_helpers._extract_h3_json_object('{"a": 1')
@@ -1177,6 +1212,70 @@ def test_text_generate_schema_repair_retries():
     clip_disabled = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'])
     textgen_nodes.UC_TextGenerate.execute(clip_disabled, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=0)
     assert len(clip_disabled.generate_calls) == 1
+
+    class _CapacityClip(_RepairClip):
+
+        def __init__(self, outputs, *, capacity, length, raise_on_idx=None):
+            super().__init__(outputs, set_pending=True)
+            self._capacity = capacity
+            self._length = length
+            self._raise_on_idx = raise_on_idx
+            self.call_had_pending = []
+
+        def generate(self, tokens, **kwargs):
+            idx = len(self.generate_calls)
+            self.generate_calls.append((tokens, kwargs))
+            state = kwargs.get("state")
+            self.call_had_pending.append(state is not None and "pending" in state.metadata)
+            if self._raise_on_idx is not None and idx == self._raise_on_idx and state is not None and "pending" in state.metadata:
+                raise ValueError("The saved cache holds 40960 tokens but this generation needs 42618")
+            if state is not None:
+                state.metadata["pending"] = [151645]
+                state.metadata["capacity"] = self._capacity
+                state.metadata["length"] = self._length
+            return [idx]
+
+    # Clamp stateful repair max_length when saved cache headroom fits min_viable (40960 - 29500 - 1 - 1 - 32 = 11426 < 12888).
+    clip_clamp = _CapacityClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], capacity=40960, length=29500)
+    res_clamp = textgen_nodes.UC_TextGenerate.execute(clip_clamp, "pick", "", 0, 12888, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=2)
+    assert res_clamp.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert len(clip_clamp.generate_calls) == 2
+    assert clip_clamp.generate_calls[1][1]["max_length"] < 12888
+    assert clip_clamp.generate_calls[1][1]["max_length"] > 10000
+    assert clip_clamp.call_had_pending == [False, True]
+
+    # Switch to fresh stateless cache when saved cache headroom is below min_viable.
+    clip_tight = _CapacityClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], capacity=40960, length=40800)
+    res_tight = textgen_nodes.UC_TextGenerate.execute(clip_tight, "pick", "", 0, 12888, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=2)
+    assert res_tight.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert len(clip_tight.generate_calls) == 2
+    assert clip_tight.generate_calls[1][1]["max_length"] == 12888
+    assert clip_tight.call_had_pending == [False, False]
+
+    # Defensive fallback if Core still raises saved-cache capacity ValueError at runtime.
+    clip_exc = _CapacityClip(['"color":"green","label":"x"}', '"unused_raised"', '"color":"red","count":2,"label":"ok!"}'], capacity=65536, length=1000, raise_on_idx=1)
+    res_exc = textgen_nodes.UC_TextGenerate.execute(clip_exc, "pick", "", 0, 12888, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=2)
+    assert res_exc.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert len(clip_exc.generate_calls) == 3
+    assert clip_exc.call_had_pending == [False, True, False]
+    assert clip_exc.generate_calls[2][1]["max_length"] == 12888
+
+    # Initial pass disables abort_on_json_close when schema_repair_retries > 0 so Core preserves pending state.
+    abort_flags = []
+    orig_ctx = textgen_nodes.schema_guided_generation_context
+
+    def _spy_ctx(*args, **kwargs):
+        abort_flags.append(kwargs.get("abort_on_json_close"))
+        return orig_ctx(*args, **kwargs)
+
+    monkeypatch_orig = textgen_nodes.schema_guided_generation_context
+    textgen_nodes.schema_guided_generation_context = _spy_ctx
+    try:
+        textgen_nodes.UC_TextGenerate.execute(_RepairClip(['"color":"red","count":2,"label":"ok!"}']), "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=2)
+        textgen_nodes.UC_TextGenerate.execute(_RepairClip(['"color":"red","count":2,"label":"ok!"}']), "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=0)
+    finally:
+        textgen_nodes.schema_guided_generation_context = monkeypatch_orig
+    assert abort_flags == [False, True]
 
     fp_0 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=0)
     fp_1 = textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="p", schema_repair_retries=1)

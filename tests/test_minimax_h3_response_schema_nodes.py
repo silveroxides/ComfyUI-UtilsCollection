@@ -145,11 +145,15 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     min_vis = min_only_schema["properties"]["timeline"]["items"]["properties"]["visual"]
     assert min_vis["type"] == "array" and min_vis["minItems"] == 3 and "maxItems" not in min_vis and min_vis["items"]["type"] == "string"
     assert '"visual":["..."]' in min_only_instr and "at least 3" in min_only_instr
+    assert "across each segment `timeline[*].visual` list" in min_only_instr
+    assert "inside every `timeline[*].visual` entry" not in min_only_instr
+    assert "overriding any default preset sentence-count rule" in min_only_instr
 
-    _, max_only_schema, _ = node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 5, "", 0.5).args
+    max_only_instr, max_only_schema, _ = node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 0, 5, "", 0.5).args
     jsonschema.Draft7Validator.check_schema(max_only_schema)
     max_vis = max_only_schema["properties"]["timeline"]["items"]["properties"]["visual"]
     assert max_vis["type"] == "array" and "minItems" not in max_vis and max_vis["maxItems"] == 5
+    assert "Do not pack multi-sentence paragraphs into one element" in max_only_instr
 
     clamped_instr, clamped_schema, clamped_cfg = node.execute("video_timeline_minimax_h3_base_system_instruction", False, "", "", -1, -1, -1, "preset_default", 6, 4, "[]", 0.5).args
     jsonschema.Draft7Validator.check_schema(clamped_schema)

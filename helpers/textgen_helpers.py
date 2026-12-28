@@ -590,7 +590,7 @@ def _split_packed_sentences(text: str) -> list[str]:
 
 
 def _normalize_packed_sentence_arrays(value: Any, schema: dict[str, Any]) -> Any:
-    """Split packed multi-sentence entries inside sentence-array fields when entry count falls below minItems."""
+    """Normalize sentence-array fields by stripping blank entries, splitting packed entries below minItems, and folding excess trailing entries above maxItems."""
     if not isinstance(schema, dict):
         return value
     stype = schema.get("type")
@@ -606,16 +606,27 @@ def _normalize_packed_sentence_arrays(value: Any, schema: dict[str, Any]) -> Any
             return value
         item_type = item_schema.get("type")
         min_items = schema.get("minItems")
+        max_items = schema.get("maxItems")
         desc = f"{schema.get('description', '')} {item_schema.get('description', '')}".lower()
-        if item_type == "string" and isinstance(min_items, int) and min_items >= 2 and "sentence" in desc and len(value) < min_items and all(isinstance(it, str) for it in value):
-            split_items: list[str] = []
-            for entry in value:
-                split_items.extend(_split_packed_sentences(entry))
-            if len(split_items) > len(value):
-                max_items = schema.get("maxItems")
-                if isinstance(max_items, int) and max_items >= min_items and len(split_items) > max_items:
-                    split_items = split_items[:max_items - 1] + [" ".join(split_items[max_items - 1:])]
-                return split_items
+        if item_type == "string" and "sentence" in desc and all(isinstance(it, str) for it in value):
+            normalized = value
+            if any(not it.strip() for it in normalized):
+                non_empty = [it.strip() for it in normalized if it.strip()]
+                if non_empty:
+                    normalized = non_empty
+            valid_min = isinstance(min_items, int) and not isinstance(min_items, bool)
+            valid_max = isinstance(max_items, int) and not isinstance(max_items, bool)
+            if valid_min and min_items >= 2 and len(normalized) < min_items:
+                split_items: list[str] = []
+                for entry in normalized:
+                    split_items.extend(_split_packed_sentences(entry))
+                if len(split_items) > len(normalized):
+                    normalized = split_items
+            min_bound = min_items if valid_min else 1
+            if valid_max and max_items >= max(1, min_bound) and len(normalized) > max_items:
+                normalized = normalized[:max_items - 1] + [" ".join(normalized[max_items - 1:])]
+            if normalized is not value:
+                return normalized
         return [_normalize_packed_sentence_arrays(item, item_schema) for item in value]
     return value
 
@@ -640,7 +651,7 @@ def conform_and_validate_response_schema(text: str, response_schema: dict[str, A
 
 
 def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] | None, *, max_errors: int = 8) -> list[str]:
-    """Return formatted JSON schema validation errors directly from raw extracted JSON for repair prompts."""
+    """Return concise formatted JSON schema validation errors (after sentence-array normalization) for logs and repair prompts."""
     if not isinstance(response_schema, dict) or not response_schema:
         return []
     expect_array = response_schema.get("type") == "array"
@@ -662,11 +673,18 @@ def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] |
         path = "$"
         for part in err.absolute_path:
             path += f"[{part}]" if isinstance(part, int) else f".{part}"
-        detail = err.message
         if err.validator == "minItems" and isinstance(err.instance, list):
-            detail = f"{detail} (got {len(err.instance)} items, minItems={err.validator_value})"
+            detail = f"array is too short (got {len(err.instance)} items, minItems={err.validator_value})"
+        elif err.validator == "maxItems" and isinstance(err.instance, list):
+            detail = f"array is too long (got {len(err.instance)} items, maxItems={err.validator_value})"
         elif err.validator == "minLength" and isinstance(err.instance, str):
-            detail = f"{detail} (got length {len(err.instance)}, minLength={err.validator_value})"
+            detail = f"string is too short (got length {len(err.instance)}, minLength={err.validator_value})"
+        elif err.validator == "maxLength" and isinstance(err.instance, str):
+            detail = f"string is too long (got length {len(err.instance)}, maxLength={err.validator_value})"
+        else:
+            detail = err.message
+            if len(detail) > 240:
+                detail = detail[:237] + "..."
         formatted.append(f"{path}: {detail}")
         if len(formatted) >= max_errors:
             break
@@ -961,6 +979,51 @@ def is_mtp_cudagraph_pin_error(exc: Exception) -> bool:
     while an MTP norm weight is still on unpinned CPU memory.
     """
     return isinstance(exc, RuntimeError) and _MTP_CUDAGRAPH_PIN_ERROR in str(exc)
+
+
+_SAVED_CACHE_CAPACITY_PREFIX = "The saved cache holds "
+_SAVED_CACHE_CAPACITY_MID = " tokens but this generation needs "
+
+
+def is_saved_cache_capacity_error(exc: Exception) -> bool:
+    """Return True when Core rejects a stateful continuation because saved KV cache capacity is exceeded."""
+    msg = str(exc)
+    return isinstance(exc, ValueError) and _SAVED_CACHE_CAPACITY_PREFIX in msg and _SAVED_CACHE_CAPACITY_MID in msg
+
+
+def fit_stateful_repair_max_length(state_metadata: Any, repair_tokens: Any, requested_max_length: int, prior_output_tokens: int = 0, *, slack: int = 32) -> tuple[int | None, int | None, int | None]:
+    """Compute a safe ``max_length`` for stateful schema repair against a fixed-capacity saved KV cache.
+
+    Returns ``(fitted_max_length, available_tokens, saved_capacity)``:
+    - ``(requested_max_length, None, None)`` when ``state_metadata`` does not declare fixed ``capacity`` and ``length``.
+    - ``(requested_max_length, available, capacity)`` when full ``requested_max_length`` fits.
+    - ``(available, available, capacity)`` when clamping fits at least ``min_viable`` output tokens without truncation.
+    - ``(None, available, capacity)`` when remaining cache headroom is below ``min_viable`` and the caller should switch to a fresh stateless cache.
+    """
+    if not isinstance(state_metadata, dict):
+        return requested_max_length, None, None
+    capacity = state_metadata.get("capacity")
+    length = state_metadata.get("length")
+    if isinstance(capacity, bool) or isinstance(length, bool) or not isinstance(capacity, int) or not isinstance(length, int) or capacity <= 0 or length < 0:
+        return requested_max_length, None, None
+
+    prompt_tokens = 0
+    if isinstance(repair_tokens, dict):
+        first_val = next(iter(repair_tokens.values()), None)
+        if isinstance(first_val, (list, tuple)) and first_val:
+            prompt_tokens = len(first_val[0]) if isinstance(first_val[0], (list, tuple)) else len(first_val)
+    elif isinstance(repair_tokens, (list, tuple)):
+        prompt_tokens = len(repair_tokens)
+
+    pending = state_metadata.get("pending")
+    pending_tokens = len(pending) if isinstance(pending, (list, tuple)) else 1
+    available = capacity - length - prompt_tokens - pending_tokens - max(0, int(slack))
+    if available >= requested_max_length:
+        return requested_max_length, available, capacity
+    min_viable = min(requested_max_length, max(512, max(0, int(prior_output_tokens)) + 256))
+    if available >= min_viable:
+        return available, available, capacity
+    return None, available, capacity
 
 
 def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128) -> str:

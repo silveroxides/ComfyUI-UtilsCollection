@@ -994,10 +994,10 @@ def build_minimax_h3_response_schema(
     if resolved["visual_sentence_array_mode"]:
         visual_schema: dict[str, Any] = {
             "type": "array",
-            "description": "Ordered list of chronological visual sentences for this segment (one complete descriptive sentence per entry) following the active preset's density, aliasing, and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor distinctive visual traits, hair, garment structure, materials, and colors of each <Subject N> from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', never attach possessive 's or suffixes directly to <Subject N>, and strictly positive phrasing).",
+            "description": "Ordered list of chronological visual sentences for this segment (exactly one complete descriptive sentence per element, obeying this array's item count bounds and overriding any default preset sentence count) following the active preset's aliasing and framing-persistence rules. Explicitly cover subject actions, limb trajectories, active view movement (describe actual observed view movement whenever the view moves using only the matching allowed directional motion term without writing the words 'camera' or 'shot' in continuous non-cut segments. State only the active directional motion itself. Never state a destination angle, end framing, or reveal target, and never invent movement when the view is static), AND the surrounding environment, background terrain/architecture, atmosphere, and lighting across the segment, especially across hard cuts and continuation segments after an input <Video N> ends. Anchor distinctive visual traits, hair, garment structure, materials, and colors of each <Subject N> from its defining <Picture N> on first appearance and actively animate those exact traits across motion and after every [Shot N] cut (zero reversion to any replaced <Video N> subject, zero pronouns or 'both', never attach possessive 's or suffixes directly to <Subject N>, and strictly positive phrasing).",
             "items": {
                 "type": "string",
-                "description": "One complete chronological visual sentence for this segment ending with punctuation (no '[VISUAL]:' or '[Shot N]' wrappers)."
+                "description": "Exactly one complete chronological visual sentence for this segment ending with punctuation (never a multi-sentence paragraph, and no '[VISUAL]:' or '[Shot N]' wrappers)."
             },
         }
         if resolved["min_sentences_per_segment"] > 0:
@@ -1246,7 +1246,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
         f"  - `Timeline:` -> `timeline` items: `{{\"start_seconds\":num,\"end_seconds\":num,{shot_mapping}{visual_mapping},\"speech_lines\":[{{\"speaker_alias\":str,\"delivery_before\":str(opt),\"language\":str,\"spoken_content\":str,\"post_dialogue_note\":str(opt)}}](opt),\"sounds\":str(opt),\"music\":str(opt)}}` (omit `[VISUAL]:`/`[Shot N]`/`[SPEECH]:`/`<d>...</d>`/`[SOUNDS]:`/`[MUSIC]:` wrappers inside string values).",
         timeline_channels_note,
         "  - `overall_soundscape:` & `non_diegetic_music:` -> `audio_channels`: `{\"overall_soundscape\":str,\"non_diegetic_music\":str}`.",
-        "- Visual & environment continuity: keep full preset prose density inside every `timeline[*].visual` entry (do not compress into terse summaries), explicitly describing the surrounding setting, background elements, atmosphere, and lighting in EVERY segment, especially after an input `<Video N>` ends or across cuts, so a subject `<Picture N>` background never takes over the scene.",
+        f"- Visual & environment continuity: keep full descriptive detail {'across each segment `timeline[*].visual` list' if visual_is_array else 'inside every `timeline[*].visual` entry (do not compress into terse summaries)'}, explicitly describing the surrounding setting, background elements, atmosphere, and lighting in EVERY segment, especially after an input `<Video N>` ends or across cuts, so a subject `<Picture N>` background never takes over the scene.",
     ])
     if visual_is_array:
         min_s = int(resolved_config.get("min_sentences_per_segment") or 0)
@@ -1257,7 +1257,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
             bound_desc = f"at least {min_s}"
         else:
             bound_desc = f"at most {max_s}"
-        mapping_lines.append(f"- Visual sentence list: each `timeline[*].visual` array must contain {bound_desc} chronological visual sentence(s) (one complete sentence per element, with no `[VISUAL]:` or `[Shot N]` wrappers).")
+        mapping_lines.append(f"- Visual sentence list: each `timeline[*].visual` array must contain {bound_desc} chronological visual sentence(s), overriding any default preset sentence-count rule. Put exactly one complete sentence in each array element. Do not pack multi-sentence paragraphs into one element, and omit `[VISUAL]:` or `[Shot N]` wrappers.")
     if seg_count_note:
         mapping_lines.append(seg_count_note)
     detected_cuts = resolved_config.get("detected_scene_cuts")
