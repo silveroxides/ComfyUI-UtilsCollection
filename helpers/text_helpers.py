@@ -584,25 +584,32 @@ _IDEOGRAM_4_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "high_level_description": {
-            "type": "string"
+            "type": "string",
+            "description": "Concise 2-3 sentence summary of the overall scene, main subject, action, and setting."
         },
         "style_description": {
             "type": "object",
+            "description": "Visual style, lighting, photographic traits, medium, and overall color palette.",
             "properties": {
                 "aesthetics": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise description of visual mood, composition quality, and aesthetic finish."
                 },
                 "lighting": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise description of light sources, direction, contrast, and shadow quality."
                 },
                 "photo": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Camera framing, focal feel, depth of field, and photographic rendering traits."
                 },
                 "medium": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Visual medium or rendering format (e.g., photograph, digital illustration, oil painting)."
                 },
                 "color_palette": {
                     "type": "array",
+                    "description": "List of 2 to 5 dominant color names or #RRGGBB hex codes representing the overall image palette.",
                     "items": {
                         "type": "string"
                     }
@@ -612,33 +619,41 @@ _IDEOGRAM_4_RESPONSE_SCHEMA: dict[str, Any] = {
         },
         "compositional_deconstruction": {
             "type": "object",
+            "description": "Scene breakdown into background context and primary visual or text elements.",
             "properties": {
                 "background": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise 1-2 sentence description of the background environment, textures, and depth."
                 },
                 "elements": {
                     "type": "array",
+                    "description": "Primary foreground objects and legible text regions ordered by visual importance.",
                     "items": {
                         "type": "object",
                         "properties": {
                             "type": {
                                 "type": "string",
-                                "enum": ["obj", "text"]
+                                "enum": ["obj", "text"],
+                                "description": "Element category: 'obj' for a visual object or subject, or 'text' for rendered text."
                             },
                             "bbox": {
                                 "type": "array",
+                                "description": "Bounding box as 4 integer coordinates [x0, y0, x1, y1] framing the element.",
                                 "items": {
                                     "type": "integer"
                                 }
                             },
                             "desc": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Concise 1-2 sentence visual description of the element's appearance, pose, or typography."
                             },
                             "text": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Exact rendered text content when type is 'text'."
                             },
                             "color_palette": {
                                 "type": "array",
+                                "description": "List of 2 to 4 dominant color names or #RRGGBB hex codes for this element.",
                                 "items": {
                                     "type": "string"
                                 }
@@ -658,37 +673,46 @@ _IDEOGRAM_4_SHORT_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "aspect_ratio": {
-            "type": "string"
+            "type": "string",
+            "description": "Image aspect ratio string (e.g., '16:9', '1:1', '4:5')."
         },
         "high_level_description": {
-            "type": "string"
+            "type": "string",
+            "description": "Concise 1-2 sentence summary of the overall scene, main subject, and setting."
         },
         "compositional_deconstruction": {
             "type": "object",
+            "description": "Scene breakdown into background context and primary visual or text elements.",
             "properties": {
                 "background": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise 1-2 sentence description of the background environment and setting."
                 },
                 "elements": {
                     "type": "array",
+                    "description": "Primary foreground objects and legible text regions ordered by visual importance.",
                     "items": {
                         "type": "object",
                         "properties": {
                             "type": {
                                 "type": "string",
-                                "enum": ["obj", "text"]
+                                "enum": ["obj", "text"],
+                                "description": "Element category: 'obj' for a visual object or subject, or 'text' for rendered text."
                             },
                             "bbox": {
                                 "type": "array",
+                                "description": "Bounding box as 4 integer coordinates [x0, y0, x1, y1] framing the element.",
                                 "items": {
                                     "type": "integer"
                                 }
                             },
                             "text": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Exact rendered text content when type is 'text'."
                             },
                             "desc": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Concise 1-2 sentence visual description of the element's appearance or typography."
                             }
                         },
                         "required": ["type", "bbox", "desc"]
@@ -705,58 +729,73 @@ _IDEOGRAM_4_STYLE_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "aspect_ratio": {
-            "type": "string"
+            "type": "string",
+            "description": "Image aspect ratio string (e.g., '16:9', '1:1', '4:5')."
         },
         "high_level_description": {
-            "type": "string"
+            "type": "string",
+            "description": "Concise 1-2 sentence summary of the overall scene, main subject, and setting."
         },
         "style_description": {
             "type": "object",
+            "description": "Visual style, lighting, photographic traits, medium, and art style details.",
             "properties": {
                 "aesthetics": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise description of visual mood, composition quality, and aesthetic finish."
                 },
                 "lighting": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise description of light sources, direction, contrast, and shadow quality."
                 },
                 "photo": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Camera framing, focal feel, depth of field, and photographic rendering traits."
                 },
                 "medium": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Visual medium or rendering format (e.g., photograph, digital illustration, oil painting)."
                 },
                 "art_style": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Specific artistic movement, stylistic genre, or rendering treatment."
                 }
             },
             "required": ["aesthetics", "lighting", "medium"]
         },
         "compositional_deconstruction": {
             "type": "object",
+            "description": "Scene breakdown into background context and primary visual or text elements.",
             "properties": {
                 "background": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise 1-2 sentence description of the background environment and setting."
                 },
                 "elements": {
                     "type": "array",
+                    "description": "Primary foreground objects and legible text regions ordered by visual importance.",
                     "items": {
                         "type": "object",
                         "properties": {
                             "type": {
                                 "type": "string",
-                                "enum": ["obj", "text"]
+                                "enum": ["obj", "text"],
+                                "description": "Element category: 'obj' for a visual object or subject, or 'text' for rendered text."
                             },
                             "bbox": {
                                 "type": "array",
+                                "description": "Bounding box as 4 integer coordinates [x0, y0, x1, y1] framing the element.",
                                 "items": {
                                     "type": "integer"
                                 }
                             },
                             "text": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Exact rendered text content when type is 'text'."
                             },
                             "desc": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Concise 1-2 sentence visual description of the element's appearance or typography."
                             }
                         },
                         "required": ["type", "bbox", "desc"]
@@ -766,38 +805,47 @@ _IDEOGRAM_4_STYLE_RESPONSE_SCHEMA: dict[str, Any] = {
             "required": ["background", "elements"],
         },
     },
-    "required": ["aspect_ratio", "high_level_description", "compositional_deconstruction"],
+    "required": ["aspect_ratio", "high_level_description", "style_description", "compositional_deconstruction"],
 }
 
 _IDEOGRAM_4_COLOR_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "aspect_ratio": {
-            "type": "string"
+            "type": "string",
+            "description": "Image aspect ratio string (e.g., '16:9', '1:1', '4:5')."
         },
         "high_level_description": {
-            "type": "string"
+            "type": "string",
+            "description": "Concise 1-2 sentence summary of the overall scene, main subject, and setting."
         },
         "style_description": {
             "type": "object",
+            "description": "Visual style, lighting, photographic traits, medium, art style, and overall color palette.",
             "properties": {
                 "aesthetics": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise description of visual mood, composition quality, and aesthetic finish."
                 },
                 "lighting": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise description of light sources, direction, contrast, and shadow quality."
                 },
                 "photo": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Camera framing, focal feel, depth of field, and photographic rendering traits."
                 },
                 "medium": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Visual medium or rendering format (e.g., photograph, digital illustration, oil painting)."
                 },
                 "art_style": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Specific artistic movement, stylistic genre, or rendering treatment."
                 },
                 "color_palette": {
                     "type": "array",
+                    "description": "List of 2 to 5 dominant color names or #RRGGBB hex codes representing the overall image palette.",
                     "items": {
                         "type": "string"
                     }
@@ -807,33 +855,41 @@ _IDEOGRAM_4_COLOR_RESPONSE_SCHEMA: dict[str, Any] = {
         },
         "compositional_deconstruction": {
             "type": "object",
+            "description": "Scene breakdown into background context and primary visual or text elements.",
             "properties": {
                 "background": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Concise 1-2 sentence description of the background environment and setting."
                 },
                 "elements": {
                     "type": "array",
+                    "description": "Primary foreground objects and legible text regions ordered by visual importance.",
                     "items": {
                         "type": "object",
                         "properties": {
                             "type": {
                                 "type": "string",
-                                "enum": ["obj", "text"]
+                                "enum": ["obj", "text"],
+                                "description": "Element category: 'obj' for a visual object or subject, or 'text' for rendered text."
                             },
                             "bbox": {
                                 "type": "array",
+                                "description": "Bounding box as 4 integer coordinates [x0, y0, x1, y1] framing the element.",
                                 "items": {
                                     "type": "integer"
                                 }
                             },
                             "text": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Exact rendered text content when type is 'text'."
                             },
                             "desc": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Concise 1-2 sentence visual description of the element's appearance or typography."
                             },
                             "color_palette": {
                                 "type": "array",
+                                "description": "List of 2 to 4 dominant color names or #RRGGBB hex codes for this element.",
                                 "items": {
                                     "type": "string"
                                 }
@@ -846,7 +902,7 @@ _IDEOGRAM_4_COLOR_RESPONSE_SCHEMA: dict[str, Any] = {
             "required": ["background", "elements"],
         },
     },
-    "required": ["aspect_ratio", "high_level_description", "compositional_deconstruction"],
+    "required": ["aspect_ratio", "high_level_description", "style_description", "compositional_deconstruction"],
 }
 
 VLM_PRESET_RESPONSE_SCHEMAS: dict[str, dict[str, Any]] = {
