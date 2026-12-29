@@ -409,21 +409,21 @@ def build_moss_vlm_response_schema(
     meta_schema: dict[str, Any] = {
         "type": "array",
         "items": meta_item_schema,
-        "description": "Concise style, medium, camera, and lighting tags.",
+        "description": "1 to 3 short style, medium, camera, or lighting tags.",
     }
     if strict_local:
         meta_schema["minItems"] = 1
+        meta_schema["maxItems"] = 4
 
     canvas_schema: dict[str, Any] = {
         "type": "string",
-        "description": "Framing, orientation, or aspect-ratio description.",
+        "enum": ["single", "multi_panel", "collage"],
+        "description": "Canvas layout type: 'single', 'multi_panel', or 'collage'.",
     }
-    if strict_local:
-        canvas_schema["minLength"] = 1
 
     summary_caption_schema: dict[str, Any] = {
         "type": "string",
-        "description": "Cohesive full-scene description covering setting, lighting, composition, mood, and style.",
+        "description": "Direct visual summary of the complete target scene (setting, framing, lighting, style, and primary subjects).",
     }
     if strict_local:
         summary_caption_schema["minLength"] = 1
@@ -443,13 +443,16 @@ def build_moss_vlm_response_schema(
         }
         summary_required = ["meta", "canvas", "caption"]
     if include_summary_palette:
-        summary_props["palette"] = {
+        summary_palette_schema: dict[str, Any] = {
             "type": "array",
             "items": {
                 "type": "string"
             },
-            "description": "Dominant #RRGGBB hex colors across the overall scene.",
+            "description": "2 to 5 dominant uppercase #RRGGBB hex colors across the overall scene.",
         }
+        if strict_local:
+            summary_palette_schema["maxItems"] = 5
+        summary_props["palette"] = summary_palette_schema
         if include_palette == "required":
             summary_required.append("palette")
 
@@ -464,9 +467,10 @@ def build_moss_vlm_response_schema(
         bbox_schema["minItems"] = 4
         bbox_schema["maxItems"] = 4
 
+    item_caption_desc = "Concise visual description of this item's appearance, pose, material, and placement in the target image." if spec.detail_level == "short" else "Visual description of this item in the target image. Give primary, replaced, or edited subjects full concrete visual detail (identity, attire, materials, accessories, pose, lighting), and keep minor props and background regions brief."
     item_caption_schema: dict[str, Any] = {
         "type": "string",
-        "description": "Detailed visual appearance, pose, material, and placement for this item.",
+        "description": item_caption_desc,
     }
     if strict_local:
         item_caption_schema["minLength"] = 1
@@ -475,7 +479,7 @@ def build_moss_vlm_response_schema(
         "type": "integer",
         "minimum": 1,
         "maximum": max_img,
-        "description": "1-based index of the input image this item primarily comes from.",
+        "description": "1-based index of the input image supplying this item's primary visual appearance (for a replaced subject, use the identity-supplying image while bbox and pose follow the spatial anchor).",
     }
     role_schema = {
         "type": "string",
@@ -519,19 +523,22 @@ def build_moss_vlm_response_schema(
             item_props["role"] = role_schema
             item_required.extend(["source_image", "role"])
     else:
-        item_props = {
-            "id": {
+        include_item_id = eff_stage in ("stage1_boxes_only", "stage2_describe_boxes")
+        item_props = {}
+        item_required = []
+        if include_item_id:
+            item_props["id"] = {
                 "type": "integer",
                 "minimum": 1,
                 "description": "1-based unique identifier for this layout item.",
-            },
-            "label": {
-                "type": "string",
-                "enum": list(IMAGE_LAYOUT_ITEM_LABELS),
-                "description": "Item category: 'character', 'object', or 'text'.",
-            },
+            }
+            item_required.append("id")
+        item_props["label"] = {
+            "type": "string",
+            "enum": list(IMAGE_LAYOUT_ITEM_LABELS),
+            "description": "Item category: 'character', 'object', or 'text'.",
         }
-        item_required = ["id", "label"]
+        item_required.append("label")
         if multi_image:
             item_props["source_image"] = source_image_schema
             item_props["role"] = role_schema
@@ -542,13 +549,16 @@ def build_moss_vlm_response_schema(
             item_props["caption"] = item_caption_schema
             item_required.append("caption")
             if include_item_palette:
-                item_props["palette"] = {
+                item_palette_schema: dict[str, Any] = {
                     "type": "array",
                     "items": {
                         "type": "string"
                     },
-                    "description": "Key #RRGGBB hex colors belonging to this item.",
+                    "description": "2 to 4 uppercase #RRGGBB hex colors belonging to this item.",
                 }
+                if strict_local:
+                    item_palette_schema["maxItems"] = 4
+                item_props["palette"] = item_palette_schema
                 if require_item_palette:
                     item_required.append("palette")
             if include_text:
@@ -557,7 +567,7 @@ def build_moss_vlm_response_schema(
                     "description": "Exact visible text content when label is 'text'. Leave empty otherwise.",
                 }
 
-    items_desc = "Ordered list of localized visual elements, characters, objects, and visible text."
+    items_desc = "Ordered list of distinct primary characters, major objects, and visible text regions. Do not split minor clothing or body parts into separate items."
     if eff_stage == "stage1_boxes_only":
         items_desc = "Ordered list of localized spatial anchor items (id, label, and bbox only)."
     elif eff_stage == "stage2_describe_boxes" and stage1_anchors:
@@ -599,28 +609,34 @@ def build_moss_vlm_response_schema(
         root_required = ["bbox_coord_space", "bbox_format"]
 
     if multi_image:
+        source_image_item_props: dict[str, Any] = {
+            "image_index": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": max_img,
+                "description": "1-based input image index matching Image N / Picture N.",
+            },
+            "role": {
+                "type": "string",
+                "enum": list(IMAGE_LAYOUT_ROLES),
+                "description": "Assigned role for this input image.",
+            },
+            "description": {
+                "type": "string",
+                "description": "Concrete visual elements to take or preserve from this image.",
+            },
+        }
+        if not legacy_compat:
+            source_image_item_props["discard"] = {
+                "type": "string",
+                "description": "Optional elements from this image to exclude from the target scene when replacing or filtering content.",
+            }
         source_images_schema: dict[str, Any] = {
             "type": "array",
             "description": f"Manifest of all {expected_image_count} input reference image(s) and their assigned roles.",
             "items": {
                 "type": "object",
-                "properties": {
-                    "image_index": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": max_img,
-                        "description": "1-based input image index.",
-                    },
-                    "role": {
-                        "type": "string",
-                        "enum": list(IMAGE_LAYOUT_ROLES),
-                        "description": "Assigned role for this input image.",
-                    },
-                    "description": {
-                        "type": "string",
-                        "description": "Brief description of what to take from this image.",
-                    },
-                },
+                "properties": source_image_item_props,
                 "required": ["image_index", "role"],
             },
         }
@@ -675,10 +691,39 @@ def build_moss_vlm_response_schema(
     }
 
 
+_STRIPPED_SCHEMA_HEADINGS = frozenset({
+    "output format",
+    "json schema and structure reiteration",
+})
+_STRIPPED_NON_JAILBREAK_HEADINGS = frozenset({
+    "core identity and operational environment directives",
+})
+
+
 def _strip_legacy_template_markers(text: str) -> str:
     cleaned = _LEGACY_TEMPLATE_TOKEN_RE.sub("", str(text or ""))
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
+
+
+def _strip_legacy_moss_schema_sections(text: str, *, strip_identity_preamble: bool = True) -> str:
+    """Remove hardcoded legacy JSON skeleton/format sections that conflict with the active dynamic response_schema."""
+    normalized = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    blocks = re.split(r"(?m)(?=^## )", normalized)
+    kept: list[str] = []
+    for block in blocks:
+        stripped = block.strip()
+        if not stripped:
+            continue
+        first_line = stripped.splitlines()[0].strip()
+        if first_line.startswith("## "):
+            heading = first_line[3:].strip().lower()
+            if heading in _STRIPPED_SCHEMA_HEADINGS:
+                continue
+            if strip_identity_preamble and heading in _STRIPPED_NON_JAILBREAK_HEADINGS:
+                continue
+        kept.append(stripped)
+    return "\n\n".join(kept).strip()
 
 
 def _build_minified_moss_skeleton(
@@ -705,7 +750,7 @@ def _build_minified_moss_skeleton(
             src_entries: list[dict[str, Any]] = []
             for img_idx in range(1, target_count + 1):
                 info = role_map.get(img_idx)
-                role = info["role"] if info else ("spatial_anchor" if img_idx == anchor else "object_reference")
+                role = info["role"] if info else ("spatial_anchor" if img_idx == anchor else "subject_identity")
                 src_entries.append({
                     "image_index": img_idx,
                     "role": role,
@@ -758,11 +803,16 @@ def _build_image_inputs_manifest(input_images: int, spatial_anchor_image: int, p
     lines = ["## Image Inputs Manifest"]
     for idx in range(1, count + 1):
         info = role_map.get(idx)
-        role = info["role"] if info else ("spatial_anchor" if idx == anchor else "object_reference")
+        if info:
+            role_text = info["role"]
+        elif idx == anchor:
+            role_text = "spatial_anchor"
+        else:
+            role_text = "infer role from user request"
         anchor_tag = " [SPATIAL ANCHOR]" if idx == anchor else ""
         desc = f" - {info['description']}" if info and info.get("description") else ""
-        lines.append(f"- Image {idx}{anchor_tag}: {role}{desc}")
-    lines.append("Map every referenced image into `source_images` using exact 1-based `image_index` values.")
+        lines.append(f"- Image {idx} (Picture {idx}){anchor_tag}: {role_text}{desc}")
+    lines.append("Map every input image into `source_images` using exact 1-based `image_index` values (`Image N` = `Picture N`), assigning unspecified roles from the user request.")
     return "\n".join(lines)
 
 
@@ -794,7 +844,7 @@ def project_moss_instruction_for_json_schema(
     if jailbreak and str(jailbreak_prefix or "").strip():
         sections.append(str(jailbreak_prefix).strip())
 
-    cleaned_base = _strip_legacy_template_markers(base_instruction)
+    cleaned_base = _strip_legacy_moss_schema_sections(_strip_legacy_template_markers(base_instruction), strip_identity_preamble=not jailbreak)
     if cleaned_base:
         sections.append(cleaned_base)
 
@@ -803,7 +853,10 @@ def project_moss_instruction_for_json_schema(
     if manifest:
         sections.append(manifest)
 
-    fmt_enum = schema.get("properties", {}).get("bbox_format", {}).get("enum") or ["yxyx"]
+    props = schema.get("properties", {}) if isinstance(schema, dict) else {}
+    req_keys = list(schema.get("required", [])) if isinstance(schema, dict) else []
+    opt_keys = [k for k in props if k not in req_keys]
+    fmt_enum = props.get("bbox_format", {}).get("enum") or ["yxyx"]
     bbox_fmt = fmt_enum[0]
     coord_hint = "[ymin, xmin, ymax, xmax]" if bbox_fmt == "yxyx" else "[xmin, ymin, xmax, ymax]"
     expected_image_count = _compute_expected_image_count(input_images, parsed_roles)
@@ -814,9 +867,14 @@ def project_moss_instruction_for_json_schema(
         spatial_anchor_image=spatial_anchor_image,
     )
     contract_lines = [
-        "## Output JSON Contract",
-        f"Return exactly one JSON object matching the active response schema (`bbox_coord_space`: `\"normalized_0_to_1000\"`, `bbox_format`: `\"{bbox_fmt}\"` with {coord_hint} integer/float bounds in 0..1000).",
-        f"Skeleton: {skeleton}",
+        "## Structured JSON Output Contract (Highest Priority - Overrides Legacy Formatting Only)",
+        f"Emit exactly one valid minified JSON object matching the active response schema (`bbox_coord_space`: `\"normalized_0_to_1000\"`, `bbox_format`: `\"{bbox_fmt}\"` with 4 integer {coord_hint} bounds in 0..1000). Do not emit markdown fences or prose outside the JSON.",
+        f"Active JSON shape (required keys {json.dumps(req_keys)}, optional keys {json.dumps(opt_keys)}):",
+        skeleton,
+        "Detail scaling: match each item `caption` to its visual importance and complexity rather than a fixed sentence quota. Give primary, replaced, or edited subjects full concrete visual detail, keep minor props and background regions brief, and write `summary.caption` as a direct visual summary of the complete target scene.",
+        "Target synthesis: describe the target image requested by the user across all connected images (`Image N` = `Picture N`), following keep, replace, edit, and omit instructions instead of passively captioning one source image. Omit replaced elements and non-target reference framing unless requested in the target layout.",
+        "Downstream mode: default to self-contained text-to-image descriptions without source-image tags or replacement meta-language because connected images are VLM visual evidence only. Only when the user explicitly requests downstream `Picture N` or MOSS-Image Edit conditioning, ground unchanged anchor details to `Picture N` and concentrate visual detail on edited or added regions.",
+        "Item scoping: localize distinct main characters, key foreground or midground objects, and readable text regions. Do not fragment clothing, limbs, or minor background details into separate items unless requested.",
     ]
     sections.append("\n".join(contract_lines))
 
@@ -857,6 +915,13 @@ def project_moss_instruction_for_json_schema(
         query_lines.append(f"Item count target: return at most {eff_max} localized items.")
     if query_lines:
         sections.append("## Active Request\n" + "\n".join(query_lines))
+
+    footer_lines = [
+        "## Output Guardrails",
+        "Follow the Active JSON shape above as authoritative for all keys, coordinate order, palette inclusion, and stage rules.",
+        "Keep `summary.canvas` strictly one of `single`, `multi_panel`, or `collage`, and stop immediately after closing the root JSON object.",
+    ]
+    sections.append("\n".join(footer_lines))
 
     if jailbreak and str(jailbreak_suffix or "").strip():
         sections.append(str(jailbreak_suffix).strip())
@@ -1346,6 +1411,9 @@ def normalize_image_layout_payload(
             }
             if entry.get("description"):
                 norm_entry["description"] = str(entry["description"]).strip()
+            discard_text = str(entry.get("discard") or "").strip()
+            if discard_text:
+                norm_entry["discard"] = discard_text
             norm_source_images.append(norm_entry)
 
     raw_items = payload.get("items")

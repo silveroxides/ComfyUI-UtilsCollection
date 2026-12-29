@@ -15,6 +15,7 @@ import nodes
 
 from ..helpers.encoder_helpers import (
     MINIMAX_H3_MEDIA_STRUCTURE,
+    MOSS_IMAGE_EDIT_FORMATS,
     VISION_BLOCK,
     ImageInputMapping,
     blend_text_vectors,
@@ -58,6 +59,7 @@ from ..helpers.encoder_helpers import (
     prepare_vlm_image,
     qwen3vl_visual_encoder_path,
     resolve_embedding_output_path,
+    resolve_moss_edit_format,
     resolve_reference_latent_output,
     save_source_visual_embeddings,
     save_uel_embedding_safetensors,
@@ -71,12 +73,16 @@ from ..helpers.minimax_h3_cache_helpers import H3_CACHE_MODES
 from ..helpers.minimax_h3_reference_media_helpers import H3_REF_IMAGE_PRUNE_MODES, execute_advanced_minimax_h3_reference_media_image_to_video, execute_batch_minimax_h3_reference_media_image_to_video
 
 
-def apply_parallel_ref_latents(clip, conditioning, ref_latents, ref_latent_mode):
+def apply_parallel_ref_latents(clip, conditioning, ref_latents, ref_latent_mode, reference_latents_method=None):
     if not ref_latents:
         return conditioning
 
     if is_qwen_image21_text_encoder(clip):
         return node_helpers.conditioning_set_values(conditioning, {"reference_latents": list(ref_latents)}, append=True)
+
+    ref_values = {"reference_latents": list(ref_latents)}
+    if reference_latents_method:
+        ref_values["reference_latents_method"] = reference_latents_method
 
     stage = getattr(clip, "cond_stage_model", None)
     stage_names = " ".join(type(value).__name__ for value in (stage, getattr(stage, "clip_model", None), getattr(stage, "clip", None)) if value is not None).lower()
@@ -89,11 +95,13 @@ def apply_parallel_ref_latents(clip, conditioning, ref_latents, ref_latent_mode)
         for tensor, metadata in conditioning_neutral:
             neutral_meta = metadata.copy()
             neutral_meta["reference_latents"] = list(ref_latents)
+            if reference_latents_method:
+                neutral_meta["reference_latents_method"] = reference_latents_method
             out.append([tensor, neutral_meta])
         return out
     else:
         # Standard append mode
-        return node_helpers.conditioning_set_values(conditioning, {"reference_latents": ref_latents}, append=True)
+        return node_helpers.conditioning_set_values(conditioning, ref_values, append=True)
 
 
 def multiply_conditioning(conditioning, multiplier):
@@ -1603,35 +1611,45 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        autogrow_template = io.Autogrow.TemplatePrefix(io.Image.Input("image", optional=True), prefix="image", min=1, max=16)
+        autogrow_template = io.Autogrow.TemplatePrefix(
+            io.Image.Input("image", optional=True, tooltip="Optional reference image sent to the text encoder and optional VAE. Leave disconnected for text-only encoding; extra image slots appear automatically as you connect more images."),
+            prefix="image",
+            min=1,
+            max=16,
+        )
         return io.Schema(
             node_id="UC_AdvancedVisualConditioningEncode",
             display_name="Advanced Visual Conditioning Encode",
             category="advanced/conditioning",
+            description="Encodes your text prompt with one or more optional reference images into sampler conditioning and optional VAE reference latents, with controls for reference image emphasis, multi-image blending, and MOSS-Image edit LoRA layouts.",
             is_input_list=True,
             inputs=[
                 # --- Primary Inputs ---
-                io.Clip.Input("clip", tooltip="Text encoder model used to read the prompt and images."),
-                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main prompt. When fusion is off, write image_input_N to place image N directly in your text. When fusion is on, write image_input_fusion (or image_input_1) for the blended image."),
-                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction placed before your main prompt."),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target size (256 to 4096) for the vision model to read images. Larger keeps more detail but uses more memory. Values outside 256-4096 keep the original size."),
+                io.Clip.Input("clip", tooltip="Text encoder model that reads your prompt. Use a vision-capable encoder whenever you connect reference images."),
+                io.String.Input("prompt", multiline=True, dynamic_prompts=True, tooltip="Main text prompt describing the image or edit. When blending is off, write image_input_1, image_input_2, etc. to place images inline; if you omit tags, connected images are placed automatically (or combined using the blend formula). When blending is on, write image_input_fusion (or image_input_1) for the combined image."),
+                io.String.Input("system_prompt", multiline=True, dynamic_prompts=True, default="", tooltip="Optional background instruction placed ahead of your main prompt to steer editing style or model role. Leave empty (default) to use the model's normal prompt template."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Target pixel size used when the vision encoder reads connected images. Default 384 balances fine detail and memory; raising keeps sharper small details at higher VRAM cost, lowering runs faster with softer visual reading, and setting 0 (or below 256) keeps the original image size."),
                 # --- Modular Configurations ---
-                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional image-blending settings from Visual Component Fusion Configurator. Combines image pieces cleanly without smearing details."),
+                VisualFusionConfig.Input("visual_fusion_config", display_name="fusion_config", optional=True, tooltip="Optional blending settings from Visual Component Fusion Configurator. Leave disconnected (default) to encode reference images individually or with a blend formula; connect when combining multiple reference images into one unified visual guide."),
                 # --- Fallback Controls ---
-                io.String.Input("formula", default="", multiline=False, tooltip="Optional image blend rule used only when fusion is off and you did not place image tags in the prompt. Leave empty to use the first image."),
-                io.Combo.Input("padding_method", options=["zero-pad", "interpolate"], default="zero-pad", tooltip="How images of different shapes are matched in size. Used only when fusion_config is off or disconnected."),
-                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Size used when encoding reference images with the VAE (0 keeps original size), rounded to the chosen pixel step."),
-                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="How reference images are attached. 'single'/'multi' add them directly; 'parallel-*' keep them in a separate lane so they do not overpower the text prompt."),
-                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode reference images."),
-                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the encoded prompt (1.0 is normal; higher is stronger)."),
-                io.Float.Input("image_strength", default=1.0, min=0.0, max=100.0, step=0.05, advanced=True, tooltip="Scales attention allocated to visual tokens encoded for reference image(s) via context_attention_bias (e.g. MOSS-Image): 0 ignores them, 1 is unchanged, above 1 emphasizes them."),
-                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this number before VAE encoding."),
-                VisualFusionImages.Input("fusion_images", display_name="fusion_images", optional=True, tooltip="Optional extra images (from Visual Fusion Images) used only for blending while image_inputs stay as normal reference images."),
-                io.Boolean.Input("semantic_anchor", default=False, tooltip="When on, adds a numbered '<Picture N>:' label before each image so the model can tell them apart."),
-                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Reference images connected in order, named a, b, c, ... for use in formulas."),
-                io.Combo.Input("fusion_method", options=["conds_fusion", "token_fusion", "disabled", "off"], default=cls.DEFAULT_FUSION_METHOD, optional=True, tooltip="Choose when images are blended: conds_fusion blends after reading each image; token_fusion blends before reading them together (faster)."),
+                io.String.Input("formula", default="", multiline=False, tooltip="Optional weighted blend rule using letters a, b, c for connected images (for example, '0.6*a + 0.4*b'). Used only when visual blending is off and no inline image tags are written. Leave empty (default) to use automatic multi-image handling (or the first image on formula-only models)."),
+                io.Combo.Input("padding_method", options=["zero-pad", "interpolate"], default="zero-pad", tooltip="How images of different shapes are matched when combining them with a blend formula (ignored when visual blending is active). Default zero-pad preserves aspect ratio with blank padding; interpolate stretches images to match dimensions."),
+                io.Int.Input("vae_resolution", default=1024, min=0, max=16384, step=32, tooltip="Target pixel size for reference images encoded by the connected VAE (ignored if no VAE is connected). Default 1024 balances sharpness and VRAM; raising preserves finer reference detail at higher memory cost, lowering is faster and softer, and 0 keeps the incoming image size."),
+                io.Combo.Input("ref_latent_mode", options=["off", "single", "multi", "parallel-single", "parallel-multi"], default="off", tooltip="Controls whether and how VAE-encoded reference images are attached to conditioning (requires a connected VAE). Default off skips reference latents; single attaches only the first image, multi attaches every connected image, and parallel-single or parallel-multi place reference latents in a separate conditioning branch so they do not drown out your text prompt."),
+                io.Vae.Input("vae", optional=True, tooltip="Optional VAE used to encode connected reference images into latents. Connect this whenever you use reference latents, the latent output, or a MOSS-Image edit LoRA format; leave disconnected for text-encoder-only visual guidance."),
+                io.Float.Input("multiplier", default=1.0, min=-1000.0, max=1000.0, step=0.1, tooltip="Overall strength of the finished prompt and image conditioning. Default 1.0 leaves strength unchanged; raising increases guidance (very high values can cause artifacts), lowering toward 0 weakens influence, and negative values invert it."),
+                io.Float.Input("image_strength", default=1.0, min=0.0, max=100.0, step=0.05, advanced=True, tooltip="Controls how strongly the model pays attention to connected reference images read by the text encoder (such as MOSS-Image). Default 1.0 is balanced; lowering toward 0 gives text edits more control (0 ignores text-encoder images completely on MOSS-Image), and raising above 1 pushes the generation to copy the reference images more closely."),
+                io.Int.Input("vae_dimension_multiple", default=8, min=4, max=256, step=4, advanced=True, tooltip="Rounds reference image width and height to multiples of this pixel step before VAE encoding (only used when a VAE is connected). Default 8 fits standard VAEs; raise to 16, 32, or 64 if your model's VAE requires larger alignment."),
+                VisualFusionImages.Input("fusion_images", display_name="fusion_images", optional=True, tooltip="Optional separate image list from Visual Fusion Images used only for visual blending while your main connected reference images stay clean for VAE reference latents. Leave disconnected (default) to blend your main connected reference images directly."),
+                io.Boolean.Input("semantic_anchor", default=False, tooltip="When turned on, inserts a numbered Picture 1, Picture 2 label before each image so multi-image prompts can refer to specific inputs clearly (MOSS-Image uses plain 'Picture N:' markers matching ComfyUI Core). Leave off (default) for unlabelled single-image or automatic placement."),
+                io.Autogrow.Input("image_inputs", template=autogrow_template, tooltip="Optional reference images read in order (image 1, image 2, and so on; also mapped to a, b, c in blend formulas and image_input_1, image_input_2 in prompts). Leave disconnected for text-only encoding; extra slots grow automatically as you connect images."),
+                io.Combo.Input("fusion_method", options=["conds_fusion", "token_fusion", "disabled", "off"], default=cls.DEFAULT_FUSION_METHOD, optional=True, tooltip="Controls when multiple images are blended when visual blending is active. Default conds_fusion reads each image first then blends them; token_fusion merges them before reading (faster); disabled or off turns blending off."),
+                io.Combo.Input("moss_edit_format", options=list(MOSS_IMAGE_EDIT_FORMATS), default="auto", optional=True, advanced=True, tooltip="Selects the reference-image layout used by a MOSS-Image edit LoRA (ignored by non-MOSS models). Default auto leaves layout tags unset for standard workflows and the MOSS-Image Edit Patcher; choose ai-toolkit or ai-toolkit (kv_cache off) for ai-toolkit edit LoRAs (sends 384px Picture N images to the text encoder plus VAE reference latents), or Moss-Image-Edit for reference-latent-only edit LoRAs (skips text-encoder vision tokens whenever a VAE is connected). Selecting a non-auto format with a connected VAE automatically enables multi-image reference latents when ref_latent_mode is off."),
             ],
-            outputs=[io.Conditioning.Output(id="conditioning", display_name="conditioning", is_output_list=True, tooltip="Encoded prompt and image guidance ready for sampling."), io.Latent.Output(id="latent", display_name="latent", is_output_list=True, tooltip="Encoded reference image latent (empty if no VAE or images are connected).")],
+            outputs=[
+                io.Conditioning.Output(id="conditioning", display_name="conditioning", is_output_list=True, tooltip="Encoded prompt and optional reference-image guidance. Connect to your sampler's positive or negative conditioning input (outputs a list when batched inputs are connected)."),
+                io.Latent.Output(id="latent", display_name="latent", is_output_list=True, tooltip="VAE-encoded reference image latent for downstream sampler or patcher inputs. Empty unless both a VAE and at least one reference image are connected with reference latents enabled."),
+            ],
         )
 
     @classmethod
@@ -1654,6 +1672,7 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
         vae_dimension_multiple=8,
         semantic_anchor: bool = False,
         fusion_method=None,
+        moss_edit_format: str = "auto",
     ) -> io.NodeOutput:
         raw_args = dict(locals())
         raw_args.pop("cls", None)
@@ -1686,6 +1705,7 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
                 image_strength=item.get("image_strength", 1.0),
                 vae_dimension_multiple=item.get("vae_dimension_multiple", 8),
                 semantic_anchor=item.get("semantic_anchor", False),
+                moss_edit_format=item.get("moss_edit_format", "auto"),
             )
             cond = out.args[0] if hasattr(out, "args") else (out[0] if isinstance(out, (tuple, list)) else out)
             latent = out.args[1] if hasattr(out, "args") and len(out.args) > 1 else (out[1] if isinstance(out, (tuple, list)) and len(out) > 1 else None)
@@ -1715,6 +1735,7 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
         image_strength: float = 1.0,
         vae_dimension_multiple=8,
         semantic_anchor: bool = False,
+        moss_edit_format: str = "auto",
         **kwargs,
     ) -> io.NodeOutput:
         # Collect, extract, and parse all active (non-null) connected images sequentially (including batched images)
@@ -1725,6 +1746,9 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
         flux3 = is_flux3_text_encoder(clip)
         moss_image = is_moss_image_text_encoder(clip)
         qwen_image21 = is_qwen_image21_text_encoder(clip)
+        moss_ref_method, moss_vision_enabled = resolve_moss_edit_format(moss_edit_format) if moss_image else (None, True)
+        effective_ref_latent_mode = "multi" if (moss_image and moss_ref_method and vae is not None and ref_latent_mode == "off") else ref_latent_mode
+        skip_moss_vision = moss_image and ((not moss_vision_enabled and vae is not None) or image_strength <= 0.0)
         if minimax_h3 and ref_latent_mode != "off":
             raise ValueError("MiniMax H3 reference latents require Core's MiniMax H3 reference conditioning node. Set ref_latent_mode to off.")
 
@@ -1750,7 +1774,8 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
             anchored_prompt = [prompt_segments[0]]
             for index, segment in enumerate(prompt_segments[1:]):
                 if index < len(picture_numbers):
-                    anchored_prompt.append(f"<Picture {picture_numbers[index]}>: {VISION_BLOCK}")
+                    marker = f"Picture {picture_numbers[index]}: {VISION_BLOCK}" if moss_image else f"<Picture {picture_numbers[index]}>: {VISION_BLOCK}"
+                    anchored_prompt.append(marker)
                 else:
                     anchored_prompt.append(VISION_BLOCK)
                 anchored_prompt.append(segment)
@@ -1763,6 +1788,24 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
             full_prompt = format_krea_prompt(clean_prompt)
             conditioning = multiply_conditioning(encode_embedding_classical_scaled_bias(clip, full_prompt, skip_template=True), multiplier)
             return io.NodeOutput(conditioning, None)
+
+        if skip_moss_vision:
+            clean_prompt, _ = prepare_image_placeholder_prompt(prompt, image_count=0, fusion_active=False, context="AdvancedVisualConditioning")
+            full_prompt = format_krea_prompt(clean_prompt)
+            conditioning = multiply_conditioning(encode_embedding_classical_scaled_bias(clip, full_prompt, skip_template=True), multiplier)
+            ref_latents = []
+            if vae is not None and effective_ref_latent_mode != "off":
+                target_size = None if int(vae_resolution) <= 0 else int(vae_resolution)
+                for image in active_images or active_fusion:
+                    if "single" in effective_ref_latent_mode and len(ref_latents) > 0:
+                        break
+                    if image is not None:
+                        samples = image.movedim(-1, 1)
+                        s_vae = prepare_vae_reference_image(samples, target_size, vae_dimension_multiple)
+                        ref_latents.append(vae.encode(s_vae.movedim(1, -1)[:, :, :, :3]))
+            if ref_latents:
+                conditioning = apply_parallel_ref_latents(clip, conditioning, ref_latents, effective_ref_latent_mode, reference_latents_method=moss_ref_method)
+            return io.NodeOutput(conditioning, resolve_reference_latent_output(ref_latents))
 
         # Map active images sequentially to letter variables (a, b, c, ...) and encode each pass
         sequence_tensors = {}
@@ -1794,7 +1837,7 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
             prepared_prompt = prepared_prompt.replace(VISION_BLOCK, "")
 
         inline_mode = False
-        if visual_method == "off" and (inline_numbers or (qwen_image21 and not active_fusion and formula.strip() in ("", "a"))):
+        if visual_method == "off" and (inline_numbers or ((qwen_image21 or moss_image) and not active_fusion and formula.strip() in ("", "a"))):
             if inline_numbers:
                 inline_images = [processed_active_images[number - 1] for number in inline_numbers]
                 inline_vae_source = [qwen_vae_images[number - 1] for number in inline_numbers] if qwen_vae_images else None
@@ -1811,8 +1854,12 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
             else:
                 inline_images = processed_active_images
                 inline_vae_source = qwen_vae_images
-                refs = " ".join(f"<image{i + 1}>{VISION_BLOCK}" for i in range(len(processed_active_images)))
-                inline_prompt = format_krea_prompt(f"{refs} {prepared_prompt}".strip())
+                if moss_image:
+                    refs = "".join(f"Picture {i + 1}: {VISION_BLOCK}" for i in range(len(processed_active_images)))
+                    inline_prompt = format_krea_prompt(refs + prepared_prompt)
+                else:
+                    refs = " ".join(f"<image{i + 1}>{VISION_BLOCK}" for i in range(len(processed_active_images)))
+                    inline_prompt = format_krea_prompt(f"{refs} {prepared_prompt}".strip())
             if strip_contextual_weight_syntax(inline_prompt) != inline_prompt:
                 logging.warning("AdvancedVisualConditioning: custom contextual vector scaling is disabled for native multi-image inline encoding.")
             try:
@@ -1940,18 +1987,18 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
 
         conditioning = [[C_blended, final_cond_dict]]
 
-        if vae is not None and ref_latent_mode != "off" and not (inline_mode and qwen_image21):
+        if vae is not None and effective_ref_latent_mode != "off" and not (inline_mode and qwen_image21):
             ref_latents = []
             if qwen_image21 and qwen_vae_images:
                 for s_vae in qwen_vae_images:
-                    if "single" in ref_latent_mode and len(ref_latents) > 0:
+                    if "single" in effective_ref_latent_mode and len(ref_latents) > 0:
                         break
                     ref_latents.append(vae.encode(s_vae))
             else:
                 target_size = None if int(vae_resolution) <= 0 else int(vae_resolution)
                 # Process sequentially from active_images
                 for i, image in enumerate(active_images):
-                    if "single" in ref_latent_mode and len(ref_latents) > 0:
+                    if "single" in effective_ref_latent_mode and len(ref_latents) > 0:
                         break
                     if image is not None:
                         samples = image.movedim(-1, 1)
@@ -1959,13 +2006,16 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
                         ref_latents.append(vae.encode(s_vae.movedim(1, -1)[:, :, :, :3]))
 
         if ref_latents and not (inline_mode and qwen_image21):
-            conditioning = apply_parallel_ref_latents(clip, conditioning, ref_latents, ref_latent_mode)
+            conditioning = apply_parallel_ref_latents(clip, conditioning, ref_latents, effective_ref_latent_mode, reference_latents_method=moss_ref_method)
         return io.NodeOutput(conditioning, resolve_reference_latent_output(ref_latents))
 
     @classmethod
-    def _execute_token_fusion(cls, clip, prompt, vlm_resolution, image_inputs=None, fusion_images=None, visual_fusion_config=None, formula="", padding_method="zero-pad", vae_resolution=1024, ref_latent_mode="off", vae=None, multiplier=1.0, image_strength=1.0, vae_dimension_multiple=8, semantic_anchor=False, system_prompt="", **kwargs):
+    def _execute_token_fusion(cls, clip, prompt, vlm_resolution, image_inputs=None, fusion_images=None, visual_fusion_config=None, formula="", padding_method="zero-pad", vae_resolution=1024, ref_latent_mode="off", vae=None, multiplier=1.0, image_strength=1.0, vae_dimension_multiple=8, semantic_anchor=False, system_prompt="", moss_edit_format="auto", **kwargs):
         config = visual_fusion_config or {"visual_fusion_method": "off"}
-        if config.get("visual_fusion_method", "off") == "off":
+        moss_image = is_moss_image_text_encoder(clip)
+        moss_ref_method, moss_vision_enabled = resolve_moss_edit_format(moss_edit_format) if moss_image else (None, True)
+        skip_moss_vision = moss_image and ((not moss_vision_enabled and vae is not None) or image_strength <= 0.0)
+        if config.get("visual_fusion_method", "off") == "off" or skip_moss_vision:
             kwargs = dict(
                 clip=clip,
                 prompt=prompt,
@@ -1982,6 +2032,7 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
                 image_strength=image_strength,
                 vae_dimension_multiple=vae_dimension_multiple,
                 semantic_anchor=semantic_anchor,
+                moss_edit_format=moss_edit_format,
             )
             kwargs["system_prompt"] = system_prompt
             return cls._execute_conds_fusion(**kwargs)
@@ -2006,6 +2057,7 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
                 image_strength=image_strength,
                 vae_dimension_multiple=vae_dimension_multiple,
                 semantic_anchor=semantic_anchor,
+                moss_edit_format=moss_edit_format,
             )
             kwargs["system_prompt"] = system_prompt
             return cls._execute_conds_fusion(**kwargs)
@@ -2021,12 +2073,13 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
                 if ctx_bias is not None:
                     c_meta["context_attention_bias"] = ctx_bias
         ref_latents = []
-        if vae is not None and ref_latent_mode != "off":
+        effective_ref_latent_mode = "multi" if (moss_image and moss_ref_method and vae is not None and ref_latent_mode == "off") else ref_latent_mode
+        if vae is not None and effective_ref_latent_mode != "off":
             target_res = max(0, int(vae_resolution))
             target = None if target_res <= 0 else target_res
             ref_sources = active_images or active_fusion
             for image in ref_sources:
-                if "single" in ref_latent_mode and ref_latents:
+                if "single" in effective_ref_latent_mode and ref_latents:
                     break
                 if is_qwen_image21_text_encoder(clip):
                     _, s_vae = prepare_qwen_image21_image(image, target_res)
@@ -2035,7 +2088,7 @@ class UC_AdvancedVisualConditioningEncode(io.ComfyNode):
                     samples = image.movedim(-1, 1)
                     prepared = prepare_vae_reference_image(samples, target, vae_dimension_multiple)
                     ref_latents.append(vae.encode(prepared.movedim(1, -1)[:, :, :, :3]))
-        return io.NodeOutput(apply_parallel_ref_latents(clip, conditioning, ref_latents, ref_latent_mode), resolve_reference_latent_output(ref_latents))
+        return io.NodeOutput(apply_parallel_ref_latents(clip, conditioning, ref_latents, effective_ref_latent_mode, reference_latents_method=moss_ref_method), resolve_reference_latent_output(ref_latents))
 
 
 class TextEncodeEditScaledAdv(io.ComfyNode):

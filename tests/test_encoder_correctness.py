@@ -5016,13 +5016,14 @@ def test_visual_fusion_encoder_formula_defaults_are_blank():
         assert inspect.signature(node.execute).parameters["formula"].default == ""
 
     schema = encoder_nodes.UC_AdvancedVisualConditioningEncode.define_schema()
-    assert [value.id for value in schema.inputs][-3:] == [
+    assert [value.id for value in schema.inputs][-4:] == [
         "semantic_anchor",
         "image_inputs",
         "fusion_method",
+        "moss_edit_format",
     ]
     assert {value.id: value for value in schema.inputs}["semantic_anchor"].default is False
-    assert list(inspect.signature(encoder_nodes.UC_AdvancedVisualConditioningEncode.execute).parameters)[-1] == "fusion_method"
+    assert list(inspect.signature(encoder_nodes.UC_AdvancedVisualConditioningEncode.execute).parameters)[-2:] == ["fusion_method", "moss_edit_format"]
 
 
 def test_temporal_fusion_encodes_multiple_references_with_ref_image_size_none_and_media_config():
@@ -5423,3 +5424,161 @@ def test_h3_encoder_cache_multi_clip_identity_and_scheduled_hooks(tmp_path, monk
         direct_calls = []
         cache.encode_preprocessed(shared_model, torch.zeros(1, 2, 2), None, 2, [], "grid-deepstack", None, lambda: (direct_calls.append(1), (torch.zeros(1, 2, 2), {}))[1])
         assert direct_calls == [1]
+
+
+def test_advanced_visual_conditioning_moss_image_edit_formats_and_tooltips(monkeypatch):
+    schema = encoder_nodes.UC_AdvancedVisualConditioningEncode.define_schema()
+    assert isinstance(schema.description, str) and schema.description.strip()
+    inputs = {inp.id: inp for inp in schema.inputs}
+    assert "moss_edit_format" in inputs
+    assert schema.inputs[-1].id == "moss_edit_format"
+    assert inputs["moss_edit_format"].default == "auto"
+    for inp in schema.inputs:
+        assert isinstance(inp.tooltip, str) and inp.tooltip.strip(), f"missing tooltip on input {inp.id}"
+    autogrow_child = inputs["image_inputs"].template.input
+    assert isinstance(autogrow_child.tooltip, str) and autogrow_child.tooltip.strip()
+    for out in schema.outputs:
+        assert isinstance(out.tooltip, str) and out.tooltip.strip(), f"missing tooltip on output {out.id}"
+
+    monkeypatch.setattr(encoder_nodes, "find_visual_token_range", lambda *_args, **_kwargs: (1, 4))
+
+    MOSSImageTokenizer = type("MOSSImageTokenizer", (), {"__module__": "comfy.text_encoders.moss_image"})
+    MOSSImageTEModel = type("MOSSImageTEModel", (), {"__module__": "comfy.text_encoders.moss_image"})
+
+    class _MockMossClip:
+
+        def __init__(self):
+            self.tokenizer = MOSSImageTokenizer()
+            self.cond_stage_model = MOSSImageTEModel()
+            self.tokenize_calls = []
+
+        def tokenize(self, text, **kwargs):
+            self.tokenize_calls.append((text, kwargs.get("images")))
+            return {"moss_image": [[(1, None), (151655, None), (151655, None), (151655, None), (5, None)]]}
+
+        def encode_from_tokens_scheduled(self, tokens):
+            return [[torch.zeros(1, 5, 16), {}]]
+
+    class _MockVae:
+
+        def __init__(self):
+            self.encode_calls = 0
+
+        def encode(self, samples):
+            self.encode_calls += 1
+            return torch.full((samples.shape[0], 4, max(1, samples.shape[1] // 8), max(1, samples.shape[2] // 8)), float(self.encode_calls))
+
+    image1 = torch.ones(1, 64, 64, 3)
+    image2 = torch.full((1, 64, 64, 3), 0.5)
+    images = {"image1": image1, "image2": image2}
+    expected_prefix = "Picture 1: <|vision_start|><|image_pad|><|vision_end|>Picture 2: <|vision_start|><|image_pad|><|vision_end|>"
+
+    # 1. ai-toolkit with 2 images, vae, ref_latent_mode="off", image_strength=1.5
+    clip = _MockMossClip()
+    vae = _MockVae()
+    out_aitk = encoder_nodes.UC_AdvancedVisualConditioningEncode.execute(
+        clip=clip,
+        prompt="make the sky gold",
+        system_prompt="",
+        vlm_resolution=384,
+        ref_latent_mode="off",
+        vae=vae,
+        image_strength=1.5,
+        image_inputs=images,
+        moss_edit_format="ai-toolkit",
+    )
+    prompt_aitk, vision_imgs_aitk = clip.tokenize_calls[-1]
+    assert f"<|im_start|>user\n{expected_prefix}" in prompt_aitk
+    assert "<Picture 1>" not in prompt_aitk
+    assert vision_imgs_aitk is not None and len(vision_imgs_aitk) == 2
+    meta_aitk = out_aitk.args[0][0][1]
+    assert len(meta_aitk["reference_latents"]) == 2
+    assert meta_aitk["reference_latents_method"] == "index_timestep_zero_isolated"
+    assert "context_attention_bias" in meta_aitk and torch.is_tensor(meta_aitk["context_attention_bias"])
+    assert out_aitk.args[1] is not None
+
+    # 2. ai-toolkit (kv_cache off)
+    clip = _MockMossClip()
+    vae = _MockVae()
+    out_kv_off = encoder_nodes.UC_AdvancedVisualConditioningEncode.execute(
+        clip=clip,
+        prompt="make the sky gold",
+        system_prompt="",
+        vlm_resolution=384,
+        ref_latent_mode="off",
+        vae=vae,
+        image_strength=1.0,
+        image_inputs=images,
+        moss_edit_format="ai-toolkit (kv_cache off)",
+    )
+    prompt_kv_off, vision_imgs_kv_off = clip.tokenize_calls[-1]
+    assert f"<|im_start|>user\n{expected_prefix}" in prompt_kv_off
+    assert vision_imgs_kv_off is not None and len(vision_imgs_kv_off) == 2
+    meta_kv_off = out_kv_off.args[0][0][1]
+    assert len(meta_kv_off["reference_latents"]) == 2
+    assert meta_kv_off["reference_latents_method"] == "index_timestep_zero"
+
+    # 3a. Moss-Image-Edit with vae skips vision tokens and sets text_start method
+    clip = _MockMossClip()
+    vae = _MockVae()
+    out_moss_edit = encoder_nodes.UC_AdvancedVisualConditioningEncode.execute(
+        clip=clip,
+        prompt="make the sky gold",
+        system_prompt="",
+        vlm_resolution=384,
+        ref_latent_mode="off",
+        vae=vae,
+        image_strength=1.0,
+        image_inputs=images,
+        moss_edit_format="Moss-Image-Edit",
+    )
+    prompt_moss_edit, vision_imgs_moss_edit = clip.tokenize_calls[-1]
+    assert vision_imgs_moss_edit is None
+    assert "Picture 1:" not in prompt_moss_edit
+    assert "<|image_pad|>" not in prompt_moss_edit
+    meta_moss_edit = out_moss_edit.args[0][0][1]
+    assert len(meta_moss_edit["reference_latents"]) == 2
+    assert meta_moss_edit["reference_latents_method"] == "index_timestep_zero_text_start"
+    assert "context_attention_bias" not in meta_moss_edit
+
+    # 3b. Moss-Image-Edit with vae=None falls back to vision tokens
+    clip = _MockMossClip()
+    out_moss_no_vae = encoder_nodes.UC_AdvancedVisualConditioningEncode.execute(
+        clip=clip,
+        prompt="make the sky gold",
+        system_prompt="",
+        vlm_resolution=384,
+        ref_latent_mode="off",
+        vae=None,
+        image_strength=1.0,
+        image_inputs=images,
+        moss_edit_format="Moss-Image-Edit",
+    )
+    prompt_moss_no_vae, vision_imgs_moss_no_vae = clip.tokenize_calls[-1]
+    assert f"<|im_start|>user\n{expected_prefix}" in prompt_moss_no_vae
+    assert vision_imgs_moss_no_vae is not None and len(vision_imgs_moss_no_vae) == 2
+    meta_moss_no_vae = out_moss_no_vae.args[0][0][1]
+    assert "reference_latents" not in meta_moss_no_vae
+
+    # 4. image_strength == 0.0 on ai-toolkit with vae skips vision cleanly with no bias
+    clip = _MockMossClip()
+    vae = _MockVae()
+    out_zero = encoder_nodes.UC_AdvancedVisualConditioningEncode.execute(
+        clip=clip,
+        prompt="make the sky gold",
+        system_prompt="",
+        vlm_resolution=384,
+        ref_latent_mode="off",
+        vae=vae,
+        image_strength=0.0,
+        image_inputs=images,
+        moss_edit_format="ai-toolkit",
+    )
+    prompt_zero, vision_imgs_zero = clip.tokenize_calls[-1]
+    assert vision_imgs_zero is None
+    assert "Picture 1:" not in prompt_zero
+    assert "<|image_pad|>" not in prompt_zero
+    meta_zero = out_zero.args[0][0][1]
+    assert "context_attention_bias" not in meta_zero
+    assert len(meta_zero["reference_latents"]) == 2
+    assert meta_zero["reference_latents_method"] == "index_timestep_zero_isolated"

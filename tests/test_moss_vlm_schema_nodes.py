@@ -97,11 +97,15 @@ def test_moss_vlm_response_schema_presets_contract():
         assert "source_images" not in response_schema["properties"]
         item_schema = response_schema["properties"]["items"]["items"]
         item_props = item_schema["properties"]
+        assert "id" not in item_props
+        assert "id" not in item_schema["required"]
         assert "source_image" not in item_props
         assert "role" not in item_props
         item_keys = list(item_props.keys())
         assert item_keys.index("bbox") < item_keys.index("caption")
         assert item_schema["required"].index("bbox") < item_schema["required"].index("caption")
+        assert "## JSON Schema and Structure Reiteration" not in system_instruction
+        assert "## Structured JSON Output Contract" in system_instruction
 
     # Verify coord_format override works in both directions.
     _, overridden_xyxy, cfg_xyxy = node.execute(preset="moss_image", coord_format="xyxy")
@@ -121,6 +125,9 @@ def test_moss_vlm_response_schema_presets_contract():
     _assert_gemini_draft7_safe(multi_schema, forbid_bounds=True)
     assert list(multi_schema["properties"].keys()) == ["bbox_coord_space", "bbox_format", "source_images", "items", "summary"]
     assert "source_images" in multi_schema["required"]
+    multi_src_item = multi_schema["properties"]["source_images"]["items"]
+    assert "discard" in multi_src_item["properties"]
+    assert "discard" not in multi_src_item["required"]
     multi_item_schema = multi_schema["properties"]["items"]["items"]
     multi_item_props = multi_item_schema["properties"]
     assert "source_image" in multi_item_props
@@ -148,10 +155,12 @@ def test_moss_vlm_response_schema_presets_contract():
     assert strict_item_props["bbox"]["minItems"] == 4
     assert strict_item_props["bbox"]["maxItems"] == 4
     assert strict_item_props["caption"]["minLength"] == 1
+    assert strict_item_props["palette"]["maxItems"] == 4
     strict_summary_props = strict_schema["properties"]["summary"]["properties"]
     assert strict_summary_props["caption"]["minLength"] == 1
-    assert strict_summary_props["canvas"]["minLength"] == 1
+    assert strict_summary_props["canvas"]["enum"] == ["single", "multi_panel", "collage"]
     assert strict_summary_props["meta"]["minItems"] == 1
+    assert strict_summary_props["meta"]["maxItems"] == 4
     assert strict_summary_props["meta"]["items"]["minLength"] == 1
 
     _, strict_multi_schema, _ = node.execute(
@@ -178,8 +187,25 @@ def test_moss_vlm_response_schema_presets_contract():
     )
     assert sparse_cfg["expected_image_count"] == 2
     assert sparse_schema["properties"]["source_images"]["minItems"] == 2
-    assert "- Image 2: object_reference" in sparse_instr
+    assert "- Image 2 (Picture 2): object_reference" in sparse_instr
     assert '"image_index":2' in sparse_instr
+
+    _, default_auto_schema, _ = node.execute(preset="moss_image", input_images=-1, image_roles="")
+    assert "source_images" not in default_auto_schema["properties"]
+
+    legacy_multi_schema = moss_helpers.build_moss_vlm_response_schema("moss_image", input_images=2, legacy_compat=True)
+    assert "discard" not in legacy_multi_schema["properties"]["source_images"]["items"]["properties"]
+
+    _, short_schema, _ = node.execute(preset="moss_image_json_instruction_short", input_images=1)
+    assert "Concise visual description" in short_schema["properties"]["items"]["items"]["properties"]["caption"]["description"]
+
+    auto_2img_instr, _, _ = node.execute(preset="moss_image", input_images=2, image_roles="")
+    assert "(Picture 1)" in auto_2img_instr
+    assert "(Picture 2)" in auto_2img_instr
+    assert "Detail scaling:" in auto_2img_instr
+    assert "Target synthesis:" in auto_2img_instr
+    assert "Downstream mode:" in auto_2img_instr
+    assert "Image 2 (Picture 2): object_reference" not in auto_2img_instr
 
     # Two-stage generation: stage1_boxes_only omits captions/summary; stage2_describe_boxes locks item count under strict_local.
     _, s1_safe_schema, _ = node.execute(
@@ -190,6 +216,7 @@ def test_moss_vlm_response_schema_presets_contract():
     _assert_gemini_draft7_safe(s1_safe_schema, forbid_bounds=True)
     assert "summary" not in s1_safe_schema["properties"]
     assert "summary" not in s1_safe_schema["required"]
+    assert "id" in s1_safe_schema["properties"]["items"]["items"]["required"]
     assert "caption" not in s1_safe_schema["properties"]["items"]["items"]["properties"]
     assert "caption" not in s1_safe_schema["properties"]["items"]["items"]["required"]
 
@@ -217,6 +244,7 @@ def test_moss_vlm_response_schema_presets_contract():
     )
     _assert_gemini_draft7_safe(s2_safe_schema, forbid_bounds=True)
     assert "summary" in s2_safe_schema["properties"]
+    assert "id" in s2_safe_schema["properties"]["items"]["items"]["required"]
     assert "caption" in s2_safe_schema["properties"]["items"]["items"]["properties"]
     assert "Stage 1" in s2_instr
 
@@ -368,6 +396,50 @@ def test_image_layout_json_to_format_contract():
 
     # Out-of-range source_image index: sanitize_and_warn warns, raise_error raises ValueError.
     _, _, cfg_2img = vlm_nodes.UC_MOSSVLMSchemaPresets.execute(preset="moss_image", input_images=2)
+    multi_discard_payload = json.dumps({
+        "bbox_coord_space": "normalized_0_to_1000",
+        "bbox_format": "yxyx",
+        "source_images": [
+            {
+                "image_index": 1,
+                "role": "spatial_anchor",
+                "description": "street background and pose",
+                "discard": "original person",
+            },
+            {
+                "image_index": 2,
+                "role": "subject_identity",
+                "description": "replacement character appearance",
+                "discard": "studio backdrop",
+            },
+        ],
+        "items": [{
+            "id": 1,
+            "label": "character",
+            "source_image": 2,
+            "role": "subject_identity",
+            "bbox": [100, 200, 800, 600],
+            "caption": "Replacement character standing on the street.",
+        }],
+        "summary": {
+            "meta": ["street portrait"],
+            "canvas": "single",
+            "caption": "Replacement character standing in the street scene.",
+        },
+    })
+    formatted_moss_str, multi_canonical_str, _, _ = node.execute(
+        vlm_json=multi_discard_payload,
+        layout_config=cfg_2img,
+        validation_policy="sanitize_and_warn",
+    )
+    canonical_json = json.loads(multi_canonical_str)
+    formatted_moss = json.loads(formatted_moss_str)
+    assert canonical_json["source_images"][0]["discard"] == "original person"
+    assert canonical_json["source_images"][1]["discard"] == "studio backdrop"
+    assert "source_images" not in formatted_moss
+    assert "source_image" not in formatted_moss["items"][0]
+    assert "role" not in formatted_moss["items"][0]
+
     bad_src_json = json.dumps({
         "bbox_coord_space": "normalized_0_to_1000",
         "bbox_format": "yxyx",

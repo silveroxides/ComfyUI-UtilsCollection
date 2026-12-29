@@ -261,6 +261,20 @@ def format_moss_image_prompt(prompt, system_prompt=""):
     return f"<|im_start|>user\n{user_prompt}<|im_end|>\n<|im_start|>assistant\n<think>\n"
 
 
+MOSS_IMAGE_EDIT_FORMATS: dict[str, tuple[str | None, bool]] = {
+    "auto": (None, True),
+    "ai-toolkit": ("index_timestep_zero_isolated", True),
+    "ai-toolkit (kv_cache off)": ("index_timestep_zero", True),
+    "Moss-Image-Edit": ("index_timestep_zero_text_start", False),
+}
+
+
+def resolve_moss_edit_format(edit_format: str | None) -> tuple[str | None, bool]:
+    """Return (reference_latents_method, use_vision_tokens) matching ComfyUI Core TextEncodeMOSSImageEdit."""
+    key = str(edit_format or "auto").strip()
+    return MOSS_IMAGE_EDIT_FORMATS.get(key, (None, True))
+
+
 def is_qwen_image21_text_encoder(clip) -> bool:
     return any(cls.__module__ == "comfy.text_encoders.qwen_image21" and cls.__name__ == "QwenImage21Tokenizer" for cls in type(getattr(clip, "tokenizer", None)).__mro__)
 
@@ -4849,7 +4863,8 @@ def execute_advanced_visual_consensus(clip, prompt, system_prompt, vlm_resolutio
         segments = prepared_prompt.split(VISION_BLOCK)
         anchored_prompt = [segments[0]]
         for index, segment in enumerate(segments[1:], start=1):
-            anchored_prompt.extend((f"<Picture {index}>: {VISION_BLOCK}", segment))
+            marker = f"Picture {index}: {VISION_BLOCK}" if moss_image else f"<Picture {index}>: {VISION_BLOCK}"
+            anchored_prompt.extend((marker, segment))
         prepared_prompt = "".join(anchored_prompt)
     full_prompt = format_minimax_h3_prompt(prepared_prompt, system_prompt) if minimax_h3 else _format_advanced_visual_consensus_prompt(prepared_prompt, system_prompt, qwen_image21, flux3, moss_image)
 
