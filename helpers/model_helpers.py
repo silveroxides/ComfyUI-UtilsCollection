@@ -54,7 +54,7 @@ from .encoder_helpers import _encode_minimax_h3_audio_reference, encode_minimax_
 from .helper_functions import atomic_uel_writer
 from .minimax_h3_guide_helpers import splice_conditioning
 from .video_helpers import VideoCompareType, audio_overlap_similarity, compute_video_signatures, cross_correlate_video_signatures, rank_video_overlap_candidates
-from .whisper_timing_helpers import add_word_timestamps, alignment_heads
+from .whisper_timing_helpers import add_word_timestamps, alignment_heads, detect_whisper_speech_regions, is_segment_anomaly, next_words_segment, prune_silent_tail_words
 
 MINIMAX_H3_CONTINUATION_CANDIDATE_COMPARE_TYPE = VideoCompareType.DHASH
 
@@ -3976,101 +3976,185 @@ def load_whisper_safetensors(path, model_name):
     return comfy.model_patcher.CoreModelPatcher(model, load_device=load_device, offload_device=offload_device)
 
 
-def whisper_decode_with_fallback(model, mel, language, task, prompt):
+def _is_prompted_silent_tail(result, prompt, logprob_threshold=-1.0):
+    if not prompt:
+        return False
+    compression_ratio = getattr(result, "compression_ratio", 1.0)
+    if result.no_speech_prob > 0.35 and result.avg_logprob <= logprob_threshold:
+        return True
+    return result.no_speech_prob > 0.25 and compression_ratio > 2.4
+
+
+def whisper_decode_with_fallback(model, mel, language, task, prompt, *, no_speech_threshold=0.6, logprob_threshold=-1.0, compression_ratio_threshold=2.4):
     for temperature in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0):
         comfy.model_management.throw_exception_if_processing_interrupted()
         result = decode_whisper(model, mel, WhisperDecodingOptions(language=language, task=task, prompt=prompt, temperature=temperature))
-        needs_fallback = result.compression_ratio > 2.4 or result.avg_logprob < -1.0
-        if result.no_speech_prob > 0.6 and result.avg_logprob < -1.0:
+        needs_fallback = result.compression_ratio > compression_ratio_threshold or result.avg_logprob < logprob_threshold
+        if no_speech_threshold is not None and result.no_speech_prob > no_speech_threshold and result.avg_logprob <= logprob_threshold:
+            needs_fallback = False
+        elif _is_prompted_silent_tail(result, prompt, logprob_threshold=logprob_threshold):
             needs_fallback = False
         if not needs_fallback:
             break
     return result
 
 
-def transcribe_whisper(model, waveform, task, language, word_timestamps=False):
-    mel = whisper_log_mel_spectrogram(waveform, model.dims.n_mels, padding=WHISPER_N_SAMPLES)
-    content_frames = mel.shape[-1] - WHISPER_N_FRAMES
-    duration = waveform.shape[-1] / WHISPER_SAMPLE_RATE
+def transcribe_whisper(model, waveform, task, language, word_timestamps=False, *, silence_filter=True, no_speech_threshold=0.6, hallucination_silence_threshold=2.0, condition_on_previous_text=False):
+    total_duration = waveform.shape[-1] / WHISPER_SAMPLE_RATE
+    if silence_filter:
+        regions, speech_mask = detect_whisper_speech_regions(waveform, sample_rate=WHISPER_SAMPLE_RATE)
+    else:
+        regions = [(0, waveform.shape[-1])] if waveform.shape[-1] > 0 else []
+        speech_mask = torch.zeros(0, dtype=torch.bool)
+    if not regions:
+        return {"text": "", "segments": [], "language": language}
+
+    region_mels = []
+    for region_start, region_end in regions:
+        region_mel = whisper_log_mel_spectrogram(waveform[..., region_start:region_end], model.dims.n_mels, padding=WHISPER_N_SAMPLES)
+        region_mels.append((region_start, region_end, region_mel))
+
     if language == "auto":
-        first_window = whisper_pad_or_trim(mel, WHISPER_N_FRAMES).to(device=model.device, dtype=model.compute_dtype)
+        first_window = whisper_pad_or_trim(region_mels[0][2], WHISPER_N_FRAMES).to(device=model.device, dtype=model.compute_dtype)
         _, probabilities = detect_whisper_language(model, first_window)
         language = max(probabilities, key=probabilities.get)
     tokenizer = whisper_get_tokenizer(model.is_multilingual, num_languages=model.num_languages, language=language, task=task)
     input_stride = WHISPER_N_FRAMES // model.dims.n_audio_ctx
     time_precision = input_stride * WHISPER_HOP_LENGTH / WHISPER_SAMPLE_RATE
-    seek, prompt_reset_since = 0, 0
+    logprob_threshold = -1.0
+    hal_threshold = hallucination_silence_threshold if (word_timestamps and hallucination_silence_threshold is not None and hallucination_silence_threshold > 0.0) else None
     all_tokens, segments = [], []
-    last_speech_timestamp = 0.0
-    progress = comfy.utils.ProgressBar(content_frames)
-    while seek < content_frames:
-        comfy.model_management.throw_exception_if_processing_interrupted()
-        previous_seek = seek
-        time_offset = seek * WHISPER_HOP_LENGTH / WHISPER_SAMPLE_RATE
-        segment_size = min(WHISPER_N_FRAMES, content_frames - seek)
-        window = whisper_pad_or_trim(mel[:, seek:seek + segment_size], WHISPER_N_FRAMES).to(device=model.device, dtype=model.compute_dtype)
-        result = whisper_decode_with_fallback(model, window, language, task, all_tokens[prompt_reset_since:])
-        if result.no_speech_prob > 0.6 and result.avg_logprob <= -1.0:
-            seek += segment_size
-            progress.update_absolute(seek)
+    total_frames = sum(max(0, m.shape[-1] - WHISPER_N_FRAMES) for _, _, m in region_mels)
+    progress = comfy.utils.ProgressBar(max(1, total_frames))
+    completed_frames = 0
+
+    for region_start, region_end, mel in region_mels:
+        content_frames = mel.shape[-1] - WHISPER_N_FRAMES
+        if content_frames <= 0:
             continue
-
-        tokens = result.tokens
-        timestamps = [token >= tokenizer.timestamp_begin for token in tokens]
-        single_timestamp_ending = timestamps[-2:] == [False, True]
-        consecutive = [i + 1 for i in range(len(tokens) - 1) if timestamps[i] and timestamps[i + 1]]
-        current_segments = []
-
-        def add_segment(start, end, selected_tokens):
-            text = tokenizer.decode([token for token in selected_tokens if token < tokenizer.eot])
-            # Timestamp tokens may extend into the padded final window.
-            start, end = min(start, duration), min(end, duration)
-            if end <= start or not text.strip():
-                return
-            current_segments.append({"start": start, "end": end, "text": text, "tokens": selected_tokens})
-
-        if consecutive:
-            if single_timestamp_ending:
-                consecutive.append(len(tokens))
-            last_slice = 0
-            for current_slice in consecutive:
-                selected = tokens[last_slice:current_slice]
-                add_segment(time_offset + (selected[0] - tokenizer.timestamp_begin) * time_precision, time_offset + (selected[-1] - tokenizer.timestamp_begin) * time_precision, selected)
-                last_slice = current_slice
-            if single_timestamp_ending:
-                seek += segment_size
+        region_offset = region_start / WHISPER_SAMPLE_RATE
+        region_duration = (region_end - region_start) / WHISPER_SAMPLE_RATE
+        seek = 0
+        prompt_reset_since = len(all_tokens)
+        last_speech_timestamp = 0.0
+        while seek < content_frames:
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            previous_seek = seek
+            time_offset = seek * WHISPER_HOP_LENGTH / WHISPER_SAMPLE_RATE
+            segment_size = min(WHISPER_N_FRAMES, content_frames - seek)
+            window_duration = segment_size * WHISPER_HOP_LENGTH / WHISPER_SAMPLE_RATE
+            window_end_time = time_offset + window_duration
+            window = whisper_pad_or_trim(mel[:, seek:seek + segment_size], WHISPER_N_FRAMES).to(device=model.device, dtype=model.compute_dtype)
+            prompt = all_tokens[prompt_reset_since:] if condition_on_previous_text else []
+            if no_speech_threshold == 0.6:
+                result = whisper_decode_with_fallback(model, window, language, task, prompt)
             else:
-                seek += (tokens[last_slice - 1] - tokenizer.timestamp_begin) * input_stride
-        else:
-            segment_duration = segment_size * WHISPER_HOP_LENGTH / WHISPER_SAMPLE_RATE
-            timestamp_values = [token for token in tokens if token >= tokenizer.timestamp_begin]
-            if timestamp_values and timestamp_values[-1] != tokenizer.timestamp_begin:
-                segment_duration = (timestamp_values[-1] - tokenizer.timestamp_begin) * time_precision
-            add_segment(time_offset, time_offset + segment_duration, tokens)
-            seek += segment_size
+                result = whisper_decode_with_fallback(model, window, language, task, prompt, no_speech_threshold=no_speech_threshold)
+            is_silent = (no_speech_threshold is not None and result.no_speech_prob > no_speech_threshold and result.avg_logprob <= logprob_threshold) or _is_prompted_silent_tail(result, prompt, logprob_threshold=logprob_threshold)
+            if is_silent:
+                prompt_reset_since = len(all_tokens)
+                seek += segment_size
+                progress.update_absolute(min(total_frames, completed_frames + min(content_frames, seek)))
+                continue
 
-        if word_timestamps and current_segments:
-            add_word_timestamps(segments=current_segments, model=model, tokenizer=tokenizer, mel=window, num_frames=segment_size, last_speech_timestamp=last_speech_timestamp, time_offset=time_offset)
+            tokens = result.tokens
+            timestamps = [token >= tokenizer.timestamp_begin for token in tokens]
+            single_timestamp_ending = timestamps[-2:] == [False, True]
+            consecutive = [i + 1 for i in range(len(tokens) - 1) if timestamps[i] and timestamps[i + 1]]
+            current_segments = []
+
+            def add_segment(start, end, selected_tokens):
+                text = tokenizer.decode([token for token in selected_tokens if token < tokenizer.eot])
+                # Timestamp tokens may extend into the padded final window.
+                start, end = min(start, region_duration), min(end, region_duration)
+                if end <= start or not text.strip():
+                    return
+                current_segments.append({"start": start, "end": end, "text": text, "tokens": selected_tokens})
+
+            if consecutive:
+                if single_timestamp_ending:
+                    consecutive.append(len(tokens))
+                last_slice = 0
+                for current_slice in consecutive:
+                    selected = tokens[last_slice:current_slice]
+                    add_segment(time_offset + (selected[0] - tokenizer.timestamp_begin) * time_precision, time_offset + (selected[-1] - tokenizer.timestamp_begin) * time_precision, selected)
+                    last_slice = current_slice
+                if single_timestamp_ending:
+                    seek += segment_size
+                else:
+                    seek += (tokens[last_slice - 1] - tokenizer.timestamp_begin) * input_stride
+            else:
+                segment_duration = window_duration
+                timestamp_values = [token for token in tokens if token >= tokenizer.timestamp_begin]
+                if timestamp_values and timestamp_values[-1] != tokenizer.timestamp_begin:
+                    segment_duration = (timestamp_values[-1] - tokenizer.timestamp_begin) * time_precision
+                add_segment(time_offset, time_offset + segment_duration, tokens)
+                seek += segment_size
+
+            if word_timestamps and current_segments:
+                add_word_timestamps(segments=current_segments, model=model, tokenizer=tokenizer, mel=window, num_frames=segment_size, last_speech_timestamp=last_speech_timestamp, time_offset=time_offset)
+                for segment in current_segments:
+                    for word in segment["words"]:
+                        word["start"] = min(max(0.0, word["start"]), region_duration)
+                        word["end"] = min(max(word["start"], word["end"]), region_duration)
+                    segment["start"] = min(max(0.0, segment["start"]), region_duration)
+                    segment["end"] = min(max(segment["start"], segment["end"]), region_duration)
+                ends = [word["end"] for segment in current_segments for word in segment["words"]]
+                if not single_timestamp_ending and ends and ends[-1] > time_offset:
+                    seek = round(ends[-1] * WHISPER_SAMPLE_RATE / WHISPER_HOP_LENGTH)
+
+                if hal_threshold is not None:
+                    first_segment = next_words_segment(current_segments)
+                    if first_segment is not None and is_segment_anomaly(first_segment):
+                        gap = first_segment["start"] - time_offset
+                        if gap > hal_threshold:
+                            seek = max(previous_seek + 1, previous_seek + round(gap * WHISPER_SAMPLE_RATE / WHISPER_HOP_LENGTH))
+                            progress.update_absolute(min(total_frames, completed_frames + min(content_frames, seek)))
+                            continue
+
+                    hal_last_end = last_speech_timestamp
+                    for si, segment in enumerate(current_segments):
+                        if not segment.get("words"):
+                            continue
+                        if is_segment_anomaly(segment):
+                            next_segment = next_words_segment(current_segments[si + 1:])
+                            hal_next_start = next_segment["words"][0]["start"] if next_segment is not None else window_end_time
+                            silence_before = (segment["start"] - hal_last_end > hal_threshold or segment["start"] < hal_threshold or segment["start"] - time_offset < 2.0)
+                            silence_after = (hal_next_start - segment["end"] > hal_threshold or is_segment_anomaly(next_segment) or window_end_time - segment["end"] < 2.0)
+                            if silence_before and silence_after:
+                                seek = max(
+                                    previous_seek + 1,
+                                    round(max(time_offset + 1.0, segment["start"]) * WHISPER_SAMPLE_RATE / WHISPER_HOP_LENGTH),
+                                )
+                                if region_duration - segment["end"] < hal_threshold:
+                                    seek = content_frames
+                                current_segments[si:] = []
+                                break
+                        hal_last_end = segment["end"]
+
+                surviving_ends = [word["end"] for segment in current_segments for word in segment["words"]]
+                if surviving_ends:
+                    last_speech_timestamp = surviving_ends[-1]
+            if seek <= previous_seek:
+                raise RuntimeError("Whisper produced non-advancing timestamps; transcription cannot continue.")
             for segment in current_segments:
-                for word in segment["words"]:
-                    word["start"] = min(max(0.0, word["start"]), duration)
-                    word["end"] = min(max(word["start"], word["end"]), duration)
-                segment["start"] = min(max(0.0, segment["start"]), duration)
-                segment["end"] = min(max(segment["start"], segment["end"]), duration)
-            ends = [word["end"] for segment in current_segments for word in segment["words"]]
-            if ends:
-                last_speech_timestamp = ends[-1]
-                if not single_timestamp_ending and last_speech_timestamp > time_offset:
-                    seek = round(last_speech_timestamp * WHISPER_SAMPLE_RATE / WHISPER_HOP_LENGTH)
-        if seek <= previous_seek:
-            raise RuntimeError("Whisper produced non-advancing timestamps; transcription cannot continue.")
-        for segment in current_segments:
-            all_tokens.extend(segment.pop("tokens"))
-            segments.append(segment)
-        if result.temperature > 0.5:
-            prompt_reset_since = len(all_tokens)
-        progress.update_absolute(min(content_frames, seek))
-    return {"text": tokenizer.decode(all_tokens), "segments": segments, "language": language}
+                segment["start"] = min(max(0.0, segment["start"] + region_offset), total_duration)
+                segment["end"] = min(max(segment["start"], segment["end"] + region_offset), total_duration)
+                if "words" in segment:
+                    for word in segment["words"]:
+                        word["start"] = min(max(0.0, word["start"] + region_offset), total_duration)
+                        word["end"] = min(max(word["start"], word["end"] + region_offset), total_duration)
+                all_tokens.extend(segment.pop("tokens"))
+                segments.append(segment)
+            if not condition_on_previous_text or result.temperature > 0.5:
+                prompt_reset_since = len(all_tokens)
+            progress.update_absolute(min(total_frames, completed_frames + min(content_frames, seek)))
+        completed_frames += content_frames
+
+    if silence_filter and word_timestamps and segments and speech_mask.numel() > 0:
+        segments = prune_silent_tail_words(segments, speech_mask)
+    text = "".join(segment["text"] for segment in segments) if segments else ""
+    return {"text": text, "segments": segments, "language": language}
 
 
 def reference_syllable_key(text):
@@ -4192,7 +4276,7 @@ def transcribe_reference_audio(whisper_model, source_audio, prepared_audio, time
     return format_reference_transcript_phrases(segments, languages[0], timestamp_format=timestamp_format, duration=duration)
 
 
-def run_whisper(patcher, audio, task, language, word_timestamps=False):
+def run_whisper(patcher, audio, task, language, word_timestamps=False, *, silence_filter=True, no_speech_threshold=0.6, hallucination_silence_threshold=2.0, condition_on_previous_text=False):
     if tiktoken is None:
         raise RuntimeError("Whisper requires tiktoken. Install tiktoken in ComfyUI's Python environment and restart ComfyUI.")
     if task not in ("transcribe", "translate"):
@@ -4201,12 +4285,24 @@ def run_whisper(patcher, audio, task, language, word_timestamps=False):
         raise ValueError(f"Unknown Whisper language: {language}")
     if language != "auto" and WHISPER_LANGUAGE_TOKENS.index(f"<|{language}|>") >= patcher.model.num_languages:
         raise ValueError(f"Whisper checkpoint does not support language: {language}")
+    extra_kwargs = {}
+    if not silence_filter:
+        extra_kwargs["silence_filter"] = silence_filter
+    if no_speech_threshold != 0.6:
+        extra_kwargs["no_speech_threshold"] = no_speech_threshold
+    if hallucination_silence_threshold != 2.0:
+        extra_kwargs["hallucination_silence_threshold"] = hallucination_silence_threshold
+    if condition_on_previous_text:
+        extra_kwargs["condition_on_previous_text"] = condition_on_previous_text
     recordings = prepare_whisper_audio(audio)
     comfy.model_management.load_models_gpu([patcher])
     transcripts, segments, languages = [], [], []
     for waveform in recordings:
         comfy.model_management.throw_exception_if_processing_interrupted()
-        result = transcribe_whisper(patcher.model, waveform, task, language, word_timestamps=True) if word_timestamps else transcribe_whisper(patcher.model, waveform, task, language)
+        if word_timestamps:
+            result = transcribe_whisper(patcher.model, waveform, task, language, word_timestamps=True, **extra_kwargs)
+        else:
+            result = transcribe_whisper(patcher.model, waveform, task, language, **extra_kwargs)
         transcripts.append(result["text"])
         segments.append(json.dumps(result["segments"], ensure_ascii=False))
         languages.append(result["language"])

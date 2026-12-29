@@ -82,6 +82,10 @@ class UC_WhisperTranscribe(io.ComfyNode):
                 io.Combo.Input("language", options=["auto", *WHISPER_LANGUAGES], default="auto", tooltip="Spoken language code, or automatic detection. Translation outputs English."),
                 io.Boolean.Input("word_timestamps", default=True, optional=True, tooltip="Find the exact start and end time of every word. Turn on if you want timed word lists or formatted phrase lines."),
                 io.Combo.Input("timestamp_format", options=list(VIDEO_FRAME_TIMESTAMP_FORMATS), default="00.000s", optional=True, tooltip="Choose how time labels look in the formatted phrase output (for example: 00.000s)."),
+                io.Boolean.Input("silence_filter", default=True, optional=True, advanced=True, tooltip="Trim leading and trailing silence and skip silent gaps before transcribing so Whisper does not invent filler text at the end of clips. Turn off to pass the raw unedited clip directly."),
+                io.Float.Input("no_speech_threshold", default=0.6, min=0.0, max=1.0, step=0.05, optional=True, advanced=True, tooltip="How strongly Whisper treats a low-confidence window as silence and skips it. Lower values drop more borderline quiet sections; higher values keep more faint speech."),
+                io.Float.Input("hallucination_silence_threshold", default=2.0, min=0.0, max=10.0, step=0.5, optional=True, advanced=True, tooltip="Minimum silence length in seconds around suspicious low-confidence words before dropping them as hallucinations (requires word_timestamps). Set to 0 to disable."),
+                io.Boolean.Input("condition_on_previous_text", default=False, optional=True, advanced=True, tooltip="Reuse previous window text as context for the next 30-second window. Off by default to stop repetition loops and silent-tail hallucinations; turn on if long continuous speech needs stronger phrasing continuity."),
             ],
             outputs=[
                 io.String.Output("text", is_output_list=True, tooltip="Full written text from each audio clip."),
@@ -92,8 +96,17 @@ class UC_WhisperTranscribe(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, whisper_model, audio, task="transcribe", language="auto", word_timestamps=True, timestamp_format="00.000s"):
-        transcripts, segments, languages = run_whisper(whisper_model, audio, task, language, word_timestamps=word_timestamps)
+    def execute(cls, whisper_model, audio, task="transcribe", language="auto", word_timestamps=True, timestamp_format="00.000s", silence_filter=True, no_speech_threshold=0.6, hallucination_silence_threshold=2.0, condition_on_previous_text=False):
+        extra_kwargs = {}
+        if not silence_filter:
+            extra_kwargs["silence_filter"] = silence_filter
+        if no_speech_threshold != 0.6:
+            extra_kwargs["no_speech_threshold"] = no_speech_threshold
+        if hallucination_silence_threshold != 2.0:
+            extra_kwargs["hallucination_silence_threshold"] = hallucination_silence_threshold
+        if condition_on_previous_text:
+            extra_kwargs["condition_on_previous_text"] = condition_on_previous_text
+        transcripts, segments, languages = run_whisper(whisper_model, audio, task, language, word_timestamps=word_timestamps, **extra_kwargs)
         formatted = [format_reference_transcript_phrases(json.loads(seg), lang, timestamp_format=timestamp_format) for seg, lang in zip(segments, languages)]
         return io.NodeOutput(transcripts, segments, languages, formatted)
 
