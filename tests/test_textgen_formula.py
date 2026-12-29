@@ -150,7 +150,7 @@ def test_text_generate_schema_accepts_video_components_outputs():
     assert {"videos", "audios"} <= set(inputs)
     signature = inspect.signature(textgen_nodes.UC_TextGenerate.execute).parameters
     assert {"video", "video_fps", "sample_fps", "videos", "audios"} <= set(signature)
-    assert [v.id for v in schema_inputs[-3:]] == ["videos", "audios", "image_inputs"]
+    assert [v.id for v in schema_inputs[-4:]] == ["videos", "audios", "image_inputs", "max_thinking_tokens"]
     for group_id, prefix in (("videos", "video"), ("audios", "audio"), ("image_inputs", "image")):
         group = inputs[group_id]
         assert group.optional is True
@@ -813,6 +813,65 @@ def test_text_generate_response_schema_conformance_and_node_execution():
     assert long_entry not in generic_errors[0]
     assert len(generic_errors[0]) < 120
 
+    lossless_schema = {
+        "type": "object",
+        "properties": {
+            "bbox_format": {
+                "type": "string",
+                "enum": ["xyxy"]
+            },
+            "tags": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                }
+            },
+            "elements": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "integer"
+                        },
+                        "bbox": {
+                            "type": "array",
+                            "items": {
+                                "type": "integer"
+                            }
+                        },
+                    },
+                    "required": ["id", "bbox"],
+                },
+            },
+        },
+        "required": ["bbox_format", "tags", "elements"],
+    }
+    lossless_payload = json.dumps({
+        "tags": [" poster ", "   ", "", "neon"],
+        "elements": [{
+            "bbox": [10.4, 20.6, 300.2, 400.8]
+        }, {
+            "bbox": [5.0, 6.7, 70.1, 80.9]
+        }],
+    })
+    lossless_str, lossless_valid = textgen_nodes.conform_and_validate_response_schema(lossless_payload, lossless_schema)
+    assert lossless_valid is True
+    lossless_obj = json.loads(lossless_str)
+    assert lossless_obj["bbox_format"] == "xyxy"
+    assert lossless_obj["tags"] == ["poster", "neon"]
+    assert lossless_obj["elements"] == [
+        {
+            "id": 1,
+            "bbox": [10, 21, 300, 401]
+        },
+        {
+            "id": 2,
+            "bbox": [5, 7, 70, 81]
+        },
+    ]
+    assert textgen_helpers.diagnose_response_schema_errors(lossless_payload, lossless_schema) == []
+
     class FakeClip:
         tokenizer = types.SimpleNamespace(clip_name="qwen35_9b")
 
@@ -919,6 +978,117 @@ def test_text_generate_supports_gemma4_media_thinking_and_tree_mtp():
     assert len(tok_kwargs["audios"]) == 1
     assert tok_kwargs["fps"] == 24.0
     assert clip.generate_calls[0][1]["mtp"] == "tree4s1m8"
+
+
+def test_text_generate_multi_image_picture_separators_gemma4_and_generic_labels():
+    img1 = torch.zeros((1, 16, 16, 3))
+    img2 = torch.ones((1, 16, 16, 3))
+
+    qwen_v_token = textgen_nodes.MODEL_TEMPLATES["qwen35"]["visual_token"]
+    qwen_clip = _GenerateClip("qwen35_9b")
+    textgen_nodes.UC_TextGenerate.execute(qwen_clip, "Replace subject.", "", 0, 32, {"sampling_mode": "off"}, image_inputs={"image1": img1, "image2": img2})
+    qwen_prompt, qwen_tok_kwargs = qwen_clip.tokenize_calls[0]
+    assert f"Picture 1: {qwen_v_token}Picture 2: {qwen_v_token}Replace subject." in qwen_prompt
+    assert len(qwen_tok_kwargs["images"]) == 2
+
+    g4_kw_clip = _GenerateClip("gemma4")
+    textgen_nodes.UC_TextGenerate.execute(g4_kw_clip, "Replace subject in image_input_1 using image_input_2.", "", 0, 32, {"sampling_mode": "off"}, image_inputs={"image1": img1, "image2": img2})
+    g4_prompt, g4_tok_kwargs = g4_kw_clip.tokenize_calls[0]
+    assert g4_prompt == "Replace subject in Image 1 using Image 2."
+    assert len(g4_tok_kwargs["images"]) == 2
+    assert "image" not in g4_tok_kwargs
+    assert "max_soft_tokens" not in g4_tok_kwargs
+
+    for height, width, expected_budget in [(480, 1344, None), (480, 1345, 560), (960, 1344, 560), (960, 1345, 1120)]:
+        clip_res = _GenerateClip("gemma4")
+        textgen_nodes.UC_TextGenerate.execute(clip_res, "Inspect.", "", 0, 32, {"sampling_mode": "off"}, image_inputs={"image1": torch.zeros((1, height, width, 3))})
+        tok_kwargs = clip_res.tokenize_calls[0][1]
+        assert tok_kwargs.get("max_soft_tokens") == expected_budget
+        assert "image" not in tok_kwargs
+
+    clip_vid = _GenerateClip("gemma4")
+    textgen_nodes.UC_TextGenerate.execute(clip_vid, "Inspect.", "", 0, 32, {"sampling_mode": "off"}, video=torch.zeros((2, 16, 16, 3)), image_inputs={"image1": torch.zeros((1, 960, 1345, 3))})
+    assert "max_soft_tokens" not in clip_vid.tokenize_calls[0][1]
+
+    gemma_v_token = textgen_nodes.MODEL_TEMPLATES["gemma"]["visual_token"]
+    g3_multi = _GenerateClip("gemma3_12b")
+    textgen_nodes.UC_TextGenerate.execute(g3_multi, "Compare.", "", 0, 32, {"sampling_mode": "off"}, image_inputs={"image1": img1, "image2": img2})
+    assert f"Image 1: {gemma_v_token}\nImage 2: {gemma_v_token}\nCompare." in g3_multi.tokenize_calls[0][0]
+
+    g3_single = _GenerateClip("gemma3_12b")
+    textgen_nodes.UC_TextGenerate.execute(g3_single, "Describe.", "", 0, 32, {"sampling_mode": "off"}, image_inputs={"image1": img1})
+    assert f"{gemma_v_token}Describe." in g3_single.tokenize_calls[0][0]
+    assert "Image 1:" not in g3_single.tokenize_calls[0][0]
+
+
+def test_text_generate_max_thinking_tokens_cutoff_and_continuation():
+    import json
+
+    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+
+    class _StatefulThinkingClip(_GenerateClip):
+
+        def __init__(self, phases, vocab):
+            super().__init__("qwen35_9b")
+            self._phases = phases
+            self._vocab = vocab
+            self.phase_capacities = []
+            self.phase_had_pending = []
+
+        def tokenize(self, prompt, **kwargs):
+            return super().tokenize(prompt, **kwargs)
+
+        def generate(self, tokens, **kwargs):
+            idx = len(self.generate_calls)
+            self.generate_calls.append((tokens, kwargs))
+            state = kwargs.get("state")
+            self.phase_capacities.append(state.metadata.get("capacity") if state is not None else None)
+            self.phase_had_pending.append(state is not None and "pending" in state.metadata)
+            out_ids = self._phases[idx]
+            if state is not None:
+                state.metadata["pending"] = [151645]
+                state.metadata["length"] = state.metadata.get("length", 0) + len(out_ids)
+            return list(out_ids)
+
+        def decode(self, ids, skip_special_tokens=True):
+            return "".join(self._vocab.get(i, "") for i in ids)
+
+    clip = _StatefulThinkingClip(
+        phases=[[10, 11, 12, 13], [20, 21]],
+        vocab={
+            10: "first ",
+            11: "draft ",
+            12: "plan ",
+            13: "still",
+            20: '"ok": ',
+            21: "true}"
+        },
+    )
+    out = textgen_nodes.UC_TextGenerate.execute(clip, "check", "", 0, 64, {"sampling_mode": "off"}, thinking=True, max_thinking_tokens=4, response_schema=schema).args
+    assert len(clip.generate_calls) == 2
+    assert clip.generate_calls[0][1]["max_length"] == 4
+    assert clip.phase_capacities[0] is not None and clip.phase_capacities[0] >= 4096
+    assert clip.tokenize_calls[1][0] == "\n</think>\n{"
+    assert clip.generate_calls[1][1]["max_length"] == 60
+    assert clip.generate_calls[1][1]["state"] is clip.generate_calls[0][1]["state"]
+    assert clip.phase_had_pending == [False, True]
+    assert json.loads(out[0]) == {"ok": True}
+    assert out[2] == "first draft plan still"
+
+    early_clip = _StatefulThinkingClip(
+        phases=[[30, 31, 32]],
+        vocab={
+            30: "quick check",
+            31: "</think>\n",
+            32: '{"ok": true}'
+        },
+    )
+    early_out = textgen_nodes.UC_TextGenerate.execute(early_clip, "check", "", 0, 64, {"sampling_mode": "off"}, thinking=True, max_thinking_tokens=10, response_schema=schema).args
+    assert len(early_clip.generate_calls) == 1
+    assert json.loads(early_out[0]) == {"ok": True}
+    assert early_out[2] == "quick check"
+
+    assert textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="hi", thinking=True, max_thinking_tokens=0) != textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="hi", thinking=True, max_thinking_tokens=512)
 
 
 def test_qwen3vl_video_caps_frames_supports_multi_video_and_rejects_audio(monkeypatch):
@@ -1321,8 +1491,18 @@ def test_text_generate_early_stop_guards(monkeypatch):
 
     clip_json = _StreamClip({10: '"ok":true', 11: "}", 12: " trailing"}, [10, 11, 12])
     json_schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
-    res_json = textgen_nodes.UC_TextGenerate.execute(clip_json, "p", "", 0, 16, {"sampling_mode": "off"}, mtp="on", response_schema=json_schema)
+    res_json = textgen_nodes.UC_TextGenerate.execute(clip_json, "p", "", 0, 16, {"sampling_mode": "off"}, mtp="on", response_schema=json_schema, schema_repair_retries=0)
     assert res_json.args[0] == '{"ok":true}'
+
+    grace_vocab = {10: '{"ok":true', 11: "}", **{20 + i: " x" for i in range(16)}}
+    grace_clip = _StreamClip(grace_vocab, [])
+    grace_base = [10, 11]
+    with textgen_helpers.schema_guided_generation_context(grace_clip, json_schema, abort_on_json_close=False):
+        report_generated_tokens(grace_base + [20 + i for i in range(15)])
+        with pytest.raises(textgen_helpers.GenerationEarlyStop) as grace_exc:
+            report_generated_tokens(grace_base + [20 + i for i in range(16)])
+    assert list(grace_exc.value.token_ids) == [10, 11]
+    assert grace_exc.value.reason == "json_closed"
 
     clip_rep = _StreamClip({1: "a", 2: "b", 3: "c"}, [1, 2, 3, 2, 3, 2, 3])
     req_schema = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}

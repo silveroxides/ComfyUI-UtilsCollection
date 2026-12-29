@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import re
 from enum import Enum
 
@@ -19,6 +20,7 @@ from ..helpers.textgen_helpers import (
     build_schema_repair_prompt,
     conform_and_validate_response_schema,
     diagnose_response_schema_errors,
+    estimate_thinking_cutoff_capacity,
     fingerprint_textgen_inputs,
     fit_stateful_repair_max_length,
     generate_qwen3vl_video,
@@ -27,6 +29,7 @@ from ..helpers.textgen_helpers import (
     prepare_qwen3vl_video_frames,
     qwen3vl_video_prompt,
     read_clip_attention_config,
+    resolve_thinking_cutoff_plan,
     schema_guided_generation_context,
     scoped_textgen_attention_backend,
 )
@@ -374,7 +377,7 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Clip.Input("clip", tooltip="Text or vision language model that writes the reply."),
                 io.String.Input("prompt", multiline=True, dynamic_prompts=False, default="", tooltip="Main instruction for the generated text. Braces can be used normally."),
                 io.String.Input("system_prompt", multiline=True, dynamic_prompts=False, default="", tooltip="Optional background rules telling the model what role to play or how to format its reply."),
-                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Image analysis size. Larger values retain more detail but use more memory."),
+                io.Int.Input("vlm_resolution", default=384, min=0, max=4096, step=32, tooltip="Image analysis size. Higher values preserve fine detail on dense or multi-panel images and raise Gemma 4's vision token budget automatically, at the cost of extra memory."),
                 io.Int.Input("vlm_video_resolution", default=384, min=0, max=4096, step=32, tooltip="Size used when reading video frames. Higher values keep more detail but run slower and use more memory."),
                 io.Int.Input("max_length", default=512, min=1, max=32768, tooltip="Maximum response length."),
                 io.String.Input("formula", default="", multiline=False, tooltip="Optional image blend. Leave empty to keep images separate."),
@@ -393,7 +396,8 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Int.Input("repetition_stop_tokens", default=128, min=0, max=2048, optional=True, advanced=True, tooltip="Stops writing early if the exact same chunk of text repeats 3 or more times in a row across at least this many word pieces. Set to 0 to turn off."),
                 io.Autogrow.Input("videos", template=video_template, optional=True, tooltip="Extra video clip frames growing from video_1 through video_100 in order after the main video."),
                 io.Autogrow.Input("audios", template=audio_template, optional=True, tooltip="Optional audio clips growing from audio_1 through audio_100 for Gemma 4 models."),
-                io.Autogrow.Input("image_inputs", template=image_template, optional=True, tooltip="Ordered images growing from image_1 through image_100. Each image in a batch is added in order."),
+                io.Autogrow.Input("image_inputs", template=image_template, optional=True, tooltip="Images passed in socket order from image_1, image_2, ... through image_100. Each image in a connected batch is added in order."),
+                io.Int.Input("max_thinking_tokens", default=0, min=0, max=32768, optional=True, advanced=True, tooltip="Hard token limit for thinking when thinking is enabled. Leave at 0 (default) for no limit. Set above 0 (smaller than max_length) to cut off thinking at that count, inject the close-thinking tag, and continue writing the final answer."),
             ],
             outputs=[
                 io.String.Output("generated_text", display_name="generated_text", tooltip="Final generated response text with thinking stripped when separated."),
@@ -405,7 +409,7 @@ class UC_TextGenerate(io.ComfyNode):
         )
 
     @classmethod
-    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, **kwargs):
+    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, max_thinking_tokens=0, **kwargs):
         return fingerprint_textgen_inputs(
             prompt=prompt,
             system_prompt=system_prompt,
@@ -425,6 +429,7 @@ class UC_TextGenerate(io.ComfyNode):
             model_state=model_state,
             schema_repair_retries=schema_repair_retries,
             repetition_stop_tokens=repetition_stop_tokens,
+            max_thinking_tokens=max_thinking_tokens,
         )
 
     @classmethod
@@ -453,6 +458,7 @@ class UC_TextGenerate(io.ComfyNode):
         model_state=None,
         schema_repair_retries=1,
         repetition_stop_tokens=128,
+        max_thinking_tokens=0,
         **extra_kwargs,
     ) -> io.NodeOutput:
         if clip is None:
@@ -566,8 +572,29 @@ class UC_TextGenerate(io.ComfyNode):
         schema_active = isinstance(response_schema, dict) and bool(response_schema)
         if template_name == "gemma4":
             if has_keywords:
-                modified_prompt = visual_marker_pattern.sub(lambda m: (images_vl.extend(resolved_visuals[int(m.group(1))][i:i + 1] for i in range(resolved_visuals[int(m.group(1))].shape[0])), "")[1], modified_prompt)
-            else:
+
+                def _replace_gemma4_visual(match):
+                    if match.group(1) is not None:
+                        image = resolved_visuals[int(match.group(1))]
+                        images_vl.extend(image[i:i + 1] for i in range(image.shape[0]))
+                        return ""
+                    num = int(match.group(2))
+                    dict_key = ImageInputMapping.get_dict_key(num, is_zero_indexed)
+                    if dict_key not in raw_images:
+                        return ""
+                    img = raw_images[dict_key]
+                    display_name = ImageInputMapping.get_display_name(dict_key, is_zero_indexed)
+                    processed_img = processed_images.get(display_name)
+                    if processed_img is None:
+                        processed_img = prepare_vlm_image(img, vlm_resolution)
+                    start_idx = len(images_vl) + 1
+                    images_vl.extend(processed_img[i:i + 1] for i in range(processed_img.shape[0]))
+                    count = processed_img.shape[0]
+                    return f"Image {start_idx}" if count == 1 else ", ".join(f"Image {start_idx + i}" for i in range(count))
+
+                gemma4_visual_pattern = re.compile(r"__UC_TEXTGEN_VISUAL_(\d+)__|image_input_(\d+)", re.IGNORECASE)
+                modified_prompt = gemma4_visual_pattern.sub(_replace_gemma4_visual, modified_prompt)
+            if not images_vl:
                 for num in sorted(raw_images.keys()):
                     processed_img = processed_images[ImageInputMapping.get_display_name(num, is_zero_indexed)]
                     images_vl.extend(processed_img[i:i + 1] for i in range(processed_img.shape[0]))
@@ -575,8 +602,11 @@ class UC_TextGenerate(io.ComfyNode):
             prefill_open = ""
             full_prompt = modified_prompt
             tok_kwargs = {"images": images_vl, "videos": all_videos, "audios": all_audios, "fps": video_fps, "system_prompt": effective_system_prompt}
-            if len(images_vl) == 1:
-                tok_kwargs["image"] = images_vl[0]
+            if images_vl and not all_videos:
+                max_area = max(int(img.shape[1]) * int(img.shape[2]) for img in images_vl)
+                needed_soft_tokens = math.ceil(max_area / (48 * 48))
+                if needed_soft_tokens > 280:
+                    tok_kwargs["max_soft_tokens"] = 560 if needed_soft_tokens <= 560 else 1120
             tokens = clip.tokenize(modified_prompt, skip_template=False, min_length=1, thinking=thinking, **tok_kwargs)
         else:
             if all_audios:
@@ -606,13 +636,15 @@ class UC_TextGenerate(io.ComfyNode):
                 modified_prompt = visual_marker_pattern.sub(resolve_visual, modified_prompt)
             else:
                 # Fallback behavior: prepend all connected images in index-sorted order
-                image_prompt_prefix = ""
                 for num in sorted(raw_images.keys()):
                     display_name = ImageInputMapping.get_display_name(num, is_zero_indexed)
                     processed_img = processed_images[display_name]
                     for index in range(processed_img.shape[0]):
                         images_vl.append(processed_img[index:index + 1])
-                        image_prompt_prefix += v_token
+                if template_name not in {"qwen3vl", "qwen35"} and len(images_vl) >= 2 and not visual_fusion_config:
+                    image_prompt_prefix = "".join(f"Image {idx + 1}: {v_token}\n" for idx in range(len(images_vl)))
+                else:
+                    image_prompt_prefix = v_token * len(images_vl)
                 modified_prompt = image_prompt_prefix + modified_prompt
 
             video_frames = None
@@ -710,6 +742,8 @@ class UC_TextGenerate(io.ComfyNode):
         generated_text = ""
         thinking_text = ""
         repeat_stop = max(0, int(repetition_stop_tokens)) if repetition_stop_tokens is not None else 128
+        thinking_cap = max(0, int(max_thinking_tokens)) if max_thinking_tokens is not None else 0
+        thinking_cap_active = bool(thinking and thinking_cap > 0 and thinking_cap < int(max_length))
         dynprompt = cls.hidden.dynprompt if cls.hidden is not None else None
         state_output_wired = dynprompt is not None and any(value == [cls.hidden.unique_id, 3] for node_id in dynprompt.all_node_ids() for value in dynprompt.get_node(node_id)["inputs"].values())
         repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
@@ -727,23 +761,26 @@ class UC_TextGenerate(io.ComfyNode):
 
                 early_stop_reason = None
                 for _mtp_try in range(2):
+                    phase1_args = {**generation_args, "max_length": thinking_cap} if thinking_cap_active else generation_args
+                    if thinking_cap_active and isinstance(attempt_state.metadata, dict) and "capacity" not in attempt_state.metadata and not fusion_active and video_frames is None:
+                        attempt_state.metadata["capacity"] = estimate_thinking_cutoff_capacity(tokens, images_vl, max_length)
                     try:
                         with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close):
                             if video_frames is not None:
-                                generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, generation_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                                generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, phase1_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
                             elif fusion_active:
                                 if template_name == "qwen3vl":
-                                    generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking)
+                                    generated_ids = generate_fused_qwen3vl(clip, full_prompt, images_vl, visual_fusion_config, phase1_args, thinking)
                                 else:
-                                    generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, generation_args, thinking, model_state=attempt_state)
+                                    generated_ids = generate_fused_qwen35(clip, full_prompt, images_vl, visual_fusion_config, phase1_args, thinking, model_state=attempt_state)
                             elif vlm_prune_config.get("mode", "off") != "off" and images_vl:
                                 if template_name in {"qwen3vl", "qwen35"}:
-                                    generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, None, None, generation_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
+                                    generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, None, None, phase1_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
                                 else:
                                     logging.info("[UC_VlmTokenPruner] Skipping pruning for template %r (no grid metadata).", template_name)
-                                    generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
+                                    generated_ids = clip.generate(tokens, **phase1_args, state=attempt_state)
                             else:
-                                generated_ids = clip.generate(tokens, **generation_args, state=attempt_state)
+                                generated_ids = clip.generate(tokens, **phase1_args, state=attempt_state)
                         break
                     except GenerationEarlyStop as exc:
                         generated_ids = exc.token_ids
@@ -764,8 +801,75 @@ class UC_TextGenerate(io.ComfyNode):
                             continue
                         raise
 
-                raw_decoded = prefill_open + clip.decode(generated_ids, skip_special_tokens=True)
-                reasoning, sep, answer = raw_decoded.partition("</think>")
+                phase1_decoded = clip.decode(generated_ids, skip_special_tokens=True)
+                cutoff_injected = ""
+                phase2_decoded = ""
+                if thinking_cap_active and early_stop_reason is None and len(generated_ids) >= thinking_cap:
+                    phase1_raw = clip.decode(generated_ids, skip_special_tokens=False)
+                    cutoff_prefill = ("[" if response_schema.get("type") == "array" else "{") if (schema_active and template_name != "gemma4") else prefill_open
+                    thinking_closed, cutoff_injected = resolve_thinking_cutoff_plan(template_name, phase1_raw, phase1_decoded, schema_active, cutoff_prefill)
+                    remaining_max_length = max(1, int(max_length) - len(generated_ids))
+                    phase2_args = {**generation_args, "max_length": remaining_max_length}
+                    phase2_prefill = cutoff_prefill if (schema_active and not thinking_closed) else ""
+                    if not thinking_closed:
+                        logging.info("[UC_TextGenerate] Reached max_thinking_tokens (%d); injecting close-thinking tag and continuing for up to %d tokens.", thinking_cap, remaining_max_length)
+                    cont_ids = None
+                    if isinstance(getattr(attempt_state, "metadata", None), dict) and "pending" in attempt_state.metadata:
+                        if cutoff_injected:
+                            cont_tokens = clip.tokenize(cutoff_injected, skip_template=True, min_length=1, thinking=False)
+                        elif isinstance(tokens, dict) and tokens:
+                            cont_tokens = {next(iter(tokens.keys())): [[]]}
+                        else:
+                            cont_tokens = clip.tokenize("", skip_template=True, min_length=0, thinking=False)
+                        fitted_len, avail_cap, saved_cap = fit_stateful_repair_max_length(attempt_state.metadata, cont_tokens, remaining_max_length, 0)
+                        if fitted_len is not None:
+                            if fitted_len < remaining_max_length:
+                                phase2_args["max_length"] = fitted_len
+                                logging.info("[UC_TextGenerate] Clamping thinking cutoff continuation max_length from %d to %d to fit saved KV cache capacity (%d).", remaining_max_length, fitted_len, saved_cap)
+                            try:
+                                with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=phase2_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close):
+                                    cont_ids = clip.generate(cont_tokens, **phase2_args, state=attempt_state)
+                            except GenerationEarlyStop as exc:
+                                cont_ids = exc.token_ids
+                                early_stop_reason = exc.reason
+                                if early_stop_reason == "repetition_loop":
+                                    logging.warning("[UC_TextGenerate] Stopped thinking cutoff continuation early after detecting a trailing repetition loop (%d tokens kept).", len(cont_ids))
+                                elif early_stop_reason == "json_closed":
+                                    logging.info("[UC_TextGenerate] Stopped thinking cutoff continuation early after response_schema JSON closed (%d tokens kept).", len(cont_ids))
+                        else:
+                            logging.info("[UC_TextGenerate] Saved KV cache has only %d tokens remaining (capacity %d); switching to stateless thinking cutoff continuation.", avail_cap or 0, saved_cap or 0)
+                    if cont_ids is None:
+                        stateless_tokens = None
+                        if template_name == "gemma4":
+                            if not all_videos and not all_audios:
+                                media = ("\n\n" + "\n\n\n\n".join("<|image><|image|><image|>" for _ in images_vl) + "\n\n") if images_vl else ""
+                                stateless_prompt = f"<|turn>system\n<|think|>\n{effective_system_prompt}<turn|>\n<|turn>user\n{full_prompt}{media}<turn|>\n<|turn>model\n<|channel>thought\n{phase1_decoded}{cutoff_injected}"
+                                gemma_cont_kwargs = {"images": images_vl}
+                                if "max_soft_tokens" in tok_kwargs:
+                                    gemma_cont_kwargs["max_soft_tokens"] = tok_kwargs["max_soft_tokens"]
+                                stateless_tokens = clip.tokenize(stateless_prompt, skip_template=True, min_length=1, thinking=False, **gemma_cont_kwargs)
+                        elif video_frames is None and not fusion_active:
+                            stateless_prompt = full_prompt + phase1_decoded + cutoff_injected
+                            stateless_tokens = clip.tokenize(stateless_prompt, skip_template=True, min_length=1, thinking=False, **kwargs)
+                        if stateless_tokens is not None:
+                            attempt_state.release()
+                            attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
+                            try:
+                                with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=phase2_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close):
+                                    cont_ids = clip.generate(stateless_tokens, **phase2_args, state=attempt_state)
+                            except GenerationEarlyStop as exc:
+                                cont_ids = exc.token_ids
+                                early_stop_reason = exc.reason
+                                if early_stop_reason == "repetition_loop":
+                                    logging.warning("[UC_TextGenerate] Stopped thinking cutoff continuation early after detecting a trailing repetition loop (%d tokens kept).", len(cont_ids))
+                                elif early_stop_reason == "json_closed":
+                                    logging.info("[UC_TextGenerate] Stopped thinking cutoff continuation early after response_schema JSON closed (%d tokens kept).", len(cont_ids))
+                    if cont_ids:
+                        phase2_decoded = clip.decode(cont_ids, skip_special_tokens=True)
+                        generated_ids = list(generated_ids) + list(cont_ids)
+                raw_decoded = prefill_open + phase1_decoded + cutoff_injected + phase2_decoded
+                split_tag = "<channel|>" if "<channel|>" in cutoff_injected else "</think>"
+                reasoning, sep, answer = raw_decoded.partition(split_tag)
                 if not sep and not reasoning.lstrip().startswith("<think>") and not full_prompt.rstrip().endswith("<think>"):
                     reasoning, answer = "", raw_decoded
                 thinking_text = reasoning.replace("<think>", "", 1).strip()

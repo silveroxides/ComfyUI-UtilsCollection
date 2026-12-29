@@ -631,6 +631,47 @@ def _normalize_packed_sentence_arrays(value: Any, schema: dict[str, Any]) -> Any
     return value
 
 
+def _normalize_lossless_schema_values(value: Any, schema: dict[str, Any] | None, *, item_index: int | None = None) -> Any:
+    """Apply strictly lossless schema-driven coercions before jsonschema validation to avoid full repair retries."""
+    if not isinstance(schema, dict):
+        return value
+    schema_type = schema.get("type")
+    if isinstance(value, dict):
+        props = schema.get("properties")
+        if isinstance(props, dict):
+            out = dict(value)
+            required = schema.get("required") if isinstance(schema.get("required"), list) else []
+            for req_key in required:
+                if req_key in out or req_key not in props:
+                    continue
+                prop_schema = props[req_key]
+                if not isinstance(prop_schema, dict):
+                    continue
+                enum_vals = prop_schema.get("enum")
+                if isinstance(enum_vals, list) and len(enum_vals) == 1:
+                    out[req_key] = enum_vals[0]
+                elif req_key == "id" and item_index is not None and prop_schema.get("type") == "integer":
+                    out[req_key] = item_index
+            for key, prop_schema in props.items():
+                if key in out and isinstance(prop_schema, dict):
+                    out[key] = _normalize_lossless_schema_values(out[key], prop_schema)
+            return out
+        return value
+    if isinstance(value, list):
+        item_schema = schema.get("items")
+        if not isinstance(item_schema, dict):
+            return value
+        out_list = [_normalize_lossless_schema_values(entry, item_schema, item_index=idx) for idx, entry in enumerate(value, start=1)]
+        if item_schema.get("type") == "string" and all(isinstance(entry, str) for entry in out_list):
+            non_empty = [entry.strip() for entry in out_list if entry.strip()]
+            if non_empty and len(non_empty) < len(out_list):
+                return non_empty
+        return out_list
+    if schema_type == "integer" and isinstance(value, float) and not isinstance(value, bool) and math.isfinite(value):
+        return int(round(value))
+    return value
+
+
 def conform_and_validate_response_schema(text: str, response_schema: dict[str, Any] | None) -> tuple[str, bool]:
     """Extract balanced JSON, split packed multi-sentence array entries when needed for sentence schemas, and validate against ``response_schema`` without pre-filling defaults."""
     if not isinstance(response_schema, dict) or not response_schema:
@@ -639,6 +680,7 @@ def conform_and_validate_response_schema(text: str, response_schema: dict[str, A
     extracted, parsed_ok = _try_extract_balanced_json(text, expect_array=expect_array)
     if not parsed_ok:
         return text, False
+    extracted = _normalize_lossless_schema_values(extracted, response_schema)
     extracted = _normalize_packed_sentence_arrays(extracted, response_schema)
     valid = True
     if jsonschema is not None:
@@ -662,6 +704,7 @@ def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] |
         return [f"Output contained no valid JSON {'array' if expect_array else 'object'}."]
     if jsonschema is None:
         return []
+    extracted = _normalize_lossless_schema_values(extracted, response_schema)
     extracted = _normalize_packed_sentence_arrays(extracted, response_schema)
     try:
         validator = jsonschema.validators.validator_for(response_schema)(response_schema)
@@ -804,6 +847,8 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
     in_thinking = bool(thinking_prefilled)
     tag_tail = ""
     finished = False
+    json_close_idx: int | None = None
+    post_close_grace_tokens = 16
     stream_consumed = 0
     saw_token_stream = False
 
@@ -930,15 +975,20 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
         _feed_piece(piece)
 
     def _on_committed_tokens(ids: list[int]) -> None:
-        nonlocal stream_consumed, saw_token_stream
+        nonlocal stream_consumed, saw_token_stream, json_close_idx
         model_management.throw_exception_if_processing_interrupted()
         saw_token_stream = True
         total = len(ids)
         while stream_consumed < total:
+            was_finished = finished
             _consume_token_id(int(ids[stream_consumed]))
             stream_consumed += 1
+            if finished and not was_finished and json_close_idx is None:
+                json_close_idx = stream_consumed
             if finished and abort_on_json_close and not patch_sample_token:
                 raise GenerationEarlyStop(ids[:stream_consumed], "json_closed")
+            if finished and not patch_sample_token and json_close_idx is not None and (stream_consumed - json_close_idx) >= post_close_grace_tokens:
+                raise GenerationEarlyStop(ids[:json_close_idx], "json_closed")
         if repeat_min_run > 0:
             trimmed = detect_trailing_repetition_loop(ids, repeat_min_run)
             if trimmed is not None:
@@ -1026,7 +1076,32 @@ def fit_stateful_repair_max_length(state_metadata: Any, repair_tokens: Any, requ
     return None, available, capacity
 
 
-def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128) -> str:
+def estimate_thinking_cutoff_capacity(tokens: Any, images_vl: list[Any] | None, max_length: int, past_length: int = 0) -> int:
+    """Compute a 4096-aligned KV cache capacity upper bound covering Phase 1 thinking plus Phase 2 continuation."""
+    text_tokens = 0
+    if isinstance(tokens, dict) and tokens:
+        first_batch = next(iter(tokens.values()))
+        if isinstance(first_batch, (list, tuple)) and first_batch:
+            text_tokens = len(first_batch[0])
+    visual_tokens = sum(max(1, math.ceil(int(img.shape[1]) / 28) * math.ceil(int(img.shape[2]) / 28)) for img in (images_vl or []))
+    needed = max(0, int(past_length)) + text_tokens + visual_tokens + max(1, int(max_length)) + 256
+    return ((needed + 4095) // 4096) * 4096
+
+
+def resolve_thinking_cutoff_plan(template_name: str, phase1_raw: str, phase1_decoded: str, schema_active: bool, prefill_open: str) -> tuple[bool, str]:
+    """Return (thinking_closed, inject_text) after Phase 1 reaches max_thinking_tokens."""
+    if template_name == "gemma4":
+        closed = ("<channel|>" in phase1_raw) or ("</think>" in phase1_decoded)
+        close_tag = "<channel|>\n"
+    else:
+        closed = ("</think>" in phase1_decoded) or ("</think>" in phase1_raw)
+        close_tag = "\n</think>\n"
+    if closed:
+        return True, ""
+    return False, close_tag + (prefill_open if schema_active else "")
+
+
+def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, max_thinking_tokens=0) -> str:
     sampling = sampling_mode if isinstance(sampling_mode, dict) else {}
     mode = sampling.get("sampling_mode", "off")
     if mode == "on":
@@ -1063,6 +1138,7 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
         "model_state": _model_state_fingerprint(model_state),
         "schema_repair_retries": int(schema_repair_retries) if schema_repair_retries is not None else 1,
         "repetition_stop_tokens": int(repetition_stop_tokens) if repetition_stop_tokens is not None else 128,
+        "max_thinking_tokens": max(0, int(max_thinking_tokens)) if max_thinking_tokens is not None else 0,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=repr).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
