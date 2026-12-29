@@ -226,6 +226,7 @@ class SamplingUtils(ComfyExtension):
             UC_EncoderNodesGuide,
             UC_CompositeNodesGuide,
             UC_HighResolutionTilingGuide,
+            UC_MiniMaxH3ANY2VAGuide,
             UC_MarkdownPreview,
             UC_MermaidNote,
             UC_MermaidPreview,

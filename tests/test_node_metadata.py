@@ -12,6 +12,7 @@ TARGETED_DESCRIPTION_IDS = {
     "UC_MiniMaxH3VLMSysInstrPresetsExperimental",
     "UC_MiniMaxH3VLMSysInstrAdvPresetsExperimental",
     "UC_HighResolutionTilingGuide",
+    "UC_MiniMaxH3ANY2VAGuide",
     "UC_ExtractMask",
     "UC_Ideogram4BoundingBoxCrop",
     "UC_TextConcatenateListsAutogrow",
@@ -124,7 +125,7 @@ def test_executable_guides_reference_registered_node_ids():
     schemas = {node_class.define_schema().node_id: node_class for node_class in node_classes}
     references = set()
 
-    for guide_id in {"UC_EncoderNodesGuide", "UC_CompositeNodesGuide", "UC_HighResolutionTilingGuide"}:
+    for guide_id in {"UC_EncoderNodesGuide", "UC_CompositeNodesGuide", "UC_HighResolutionTilingGuide", "UC_MiniMaxH3ANY2VAGuide"}:
         guide = schemas[guide_id]
         topic = next(value for value in guide.define_schema().inputs if value.id == "topic")
         for option in topic.options:

@@ -1726,6 +1726,196 @@ class UC_HighResolutionTilingGuide(io.ComfyNode):
         return io.NodeOutput(topics.get(topic, "Unknown topic selected."))
 
 
+class UC_MiniMaxH3ANY2VAGuide(io.ComfyNode):
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="UC_MiniMaxH3ANY2VAGuide",
+            display_name="MiniMax H3 ANY2VA Guide",
+            category="utils/documentation",
+            description="Explains all MiniMax H3 ANY2VA multipurpose preset variants, their paired prefix/suffix/raw templates, downstream media routing, and when to pick a dedicated H3 preset instead.",
+            inputs=[io.Combo.Input("topic", options=["overview", "scene_image_any2va", "storyboard_any2va", "paired_presets_and_nodes", "media_roles_and_routing", "in_place_replacement_and_tags", "specialist_h3_presets", "motion_and_troubleshooting"], default="overview", tooltip="Choose which MiniMax H3 ANY2VA guide section to display.")],
+            outputs=[io.String.Output(display_name="markdown", tooltip="Markdown preset guide ready to connect to Preview as Markdown.")],
+        )
+
+    @classmethod
+    def execute(cls, topic: str) -> io.NodeOutput:
+        topics = {
+            "overview": """## MiniMax H3 ANY2VA Presets Overview
+
+ANY2VA is this pack's multipurpose upstream vision-language preset structure for MiniMax H3. Instead of switching system instructions every time you change how many reference pictures, videos, or audio clips you connect downstream, one ANY2VA preset dynamically adapts its output sections and task tags to match your active inputs.
+
+### The Two ANY2VA Variants
+| Variant | Standard Preset Key | Motion Preset Key | Best For |
+| --- | --- | --- | --- |
+| **Scene Image ANY2VA** | `video_timeline_minimax_h3_scene_image_any2va_system_instruction` | `video_timeline_minimax_h3_scene_image_any2va_system_instruction [motion]` | Starting from a single scene photo/frame, or locking `<Picture 1>` as both first frame and subject reference alongside turnaround images (`<Picture 2..K>`), video, or audio. |
+| **Storyboard ANY2VA** | `video_timeline_minimax_h3_storyboard_any2va_system_instruction` | `video_timeline_minimax_h3_storyboard_any2va_system_instruction [motion]` | Translating comic strips, multi-panel grids, sequential storyboards, or story/guide videos into continuous live-action shots while stripping comic/panel wording. |
+
+### Quick Selection Rule
+- Pick **Scene Image ANY2VA** when your visual seed is a single shot or when `<Picture 1>` must double as the locked opening frame plus a character/scene reference.
+- Pick **Storyboard ANY2VA** when your input has panels, sequential frames, or multi-beat story pacing and you want comic/storyboard wording actively blocked.
+- Add the `[motion]` variant whenever you want stronger camera and physical motion detail using the exact same media rules.
+- Turn on the optional `local_llm` toggle on `UC_MiniMaxH3VLMResponseSchemaPresets` when running a local vision-language model (off by default for full Gemini presets; on uses compact local-LLM instruction text with the exact same preset names and JSON schema).
+- Connect `markdown` to `UC_MarkdownPreview` (`Preview as Markdown`) to read every topic cleanly inside your workflow.
+""",
+            "scene_image_any2va": """## Scene Image ANY2VA (`scene_image_any2va`)
+
+### What Belongs to This Variant
+- **Schema node (`UC_MiniMaxH3VLMResponseSchemaPresets`)**:
+  - `video_timeline_minimax_h3_scene_image_any2va_system_instruction`
+  - `video_timeline_minimax_h3_scene_image_any2va_system_instruction [motion]`
+- **Free-form system preset nodes**: `UC_VLMSysInstrPresets` / `UC_VLMSysInstrAdvPresets` (standard) and `UC_VLMSysInstrMotionPresets` / `UC_VLMSysInstrAdvMotionPresets` (motion).
+- **Paired query prefix & suffix (`UC_VLMSysQueryAddPresets`)**:
+  - `h3_scene_image_any2va_prefix`
+  - `h3_scene_image_any2va_suffix`
+- **Paired standalone query (`UC_VLMSysQueryRawPresets`)**:
+  - `h3_scene_image_any2va`
+
+### How It Routes Your Inputs
+1. **Single unannotated scene image (default VLM-only seed)**:
+   - Treats the image as an opening scene seed at `00.00s` for look, wardrobe, lighting, and framing without passing the image downstream to MiniMax H3.
+   - Emits 5 sections (omits `retention_analysis:`) and emits zero `<Picture N>`, `<Video N>`, or `<Audio N>` tags.
+   - In `UC_MiniMaxH3VLMResponseSchemaPresets`, set `downstream_pictures=0`, `downstream_videos=0`, and `downstream_audios=0` to enforce this cleanly.
+2. **Dual-role `<Picture 1>` + turnaround images (`<Picture 2..K>`)**:
+   - Unique to **Scene Image ANY2VA**: `<Picture 1>` can lock the opening frame AND define a subject at the same time while `<Picture 2..K>` supply extra character/prop angles.
+   - Switches automatically to 6 sections with `retention_analysis:` (marking `<Picture 1>` as preserved) and combines `keyframe completion` with `reference generation`.
+3. **Free references, video editing, and audio**:
+   - Activates `<Picture N>`, `<Video N>`, or `<Audio N>` and `retention_analysis:` only when you explicitly name those downstream tags or set nonzero `downstream_*` counts.
+   - Uses in-place character replacement whenever no `<Video N>` tag is active.
+""",
+            "storyboard_any2va": """## Storyboard ANY2VA (`storyboard_any2va`)
+
+### What Belongs to This Variant
+- **Schema node (`UC_MiniMaxH3VLMResponseSchemaPresets`)**:
+  - `video_timeline_minimax_h3_storyboard_any2va_system_instruction`
+  - `video_timeline_minimax_h3_storyboard_any2va_system_instruction [motion]`
+- **Free-form system preset nodes**: `UC_VLMSysInstrPresets` / `UC_VLMSysInstrAdvPresets` (standard) and `UC_VLMSysInstrMotionPresets` / `UC_VLMSysInstrAdvMotionPresets` (motion).
+- **Paired query prefix & suffix (`UC_VLMSysQueryAddPresets`)**:
+  - `h3_storyboard_any2va_prefix`
+  - `h3_storyboard_any2va_suffix`
+- **Paired standalone query (`UC_VLMSysQueryRawPresets`)**:
+  - `h3_storyboard_any2va`
+
+### What Inputs Belong Here
+- Comic strips, manga pages, stitched image rows, multi-panel storyboard grids, sequential concept art, or story/guide videos that define beat-by-beat pacing.
+- Works both VLM-only (visual guide never passed downstream) and with downstream `<Picture N>`, `<Video N>`, or `<Audio N>` references.
+
+### How It Differs From Scene Image ANY2VA
+- **Panel-to-footage translation**: aligns timeline segments to panel transitions or movement/cut/speech beats rather than anchoring Shot 1 to one static opening photo.
+- **Active storyboard/comic word blocking**: strips and validates against panel, comic, manga, border, gutter, and speech-bubble phrasing so MiniMax H3 generates continuous live footage.
+- **No dual-role `<Picture 1>` lock**: does not automatically bind `<Picture 1>` as both frame 0 and subject turnaround. Switch to **Scene Image ANY2VA** if `<Picture 1>` must lock frame 0.
+""",
+            "paired_presets_and_nodes": """## Paired Presets and Node Map
+
+Use this table to wire matching presets across nodes without mixing Scene Image and Storyboard templates.
+
+| Role | Node | Scene Image ANY2VA | Storyboard ANY2VA |
+| --- | --- | --- | --- |
+| **Structured JSON System + Schema** | `UC_MiniMaxH3VLMResponseSchemaPresets` | `video_timeline_minimax_h3_scene_image_any2va_system_instruction` (+ `[motion]`) | `video_timeline_minimax_h3_storyboard_any2va_system_instruction` (+ `[motion]`) |
+| **JSON to Final H3 Prompt** | `UC_MiniMaxH3JSONToPrompt` | Wire `coordinator_config` from `UC_MiniMaxH3VLMResponseSchemaPresets` | Wire `coordinator_config` from `UC_MiniMaxH3VLMResponseSchemaPresets` |
+| **Optional Tag/Alias Repair** | `UC_MiniMaxH3PromptRepair` | Repairs flagged tag/pronoun ambiguities from `UC_MiniMaxH3JSONToPrompt` | Repairs flagged tag/pronoun ambiguities from `UC_MiniMaxH3JSONToPrompt` |
+| **Free-Form System Preset** | `UC_VLMSysInstrPresets` / `UC_VLMSysInstrAdvPresets` | `video_timeline_minimax_h3_scene_image_any2va_system_instruction` | `video_timeline_minimax_h3_storyboard_any2va_system_instruction` |
+| **Free-Form Motion Preset** | `UC_VLMSysInstrMotionPresets` / `UC_VLMSysInstrAdvMotionPresets` | `video_timeline_minimax_h3_scene_image_any2va_system_instruction` | `video_timeline_minimax_h3_storyboard_any2va_system_instruction` |
+| **Query Prefix + Suffix** | `UC_VLMSysQueryAddPresets` | `h3_scene_image_any2va_prefix` / `h3_scene_image_any2va_suffix` | `h3_storyboard_any2va_prefix` / `h3_storyboard_any2va_suffix` |
+| **Standalone Raw Query** | `UC_VLMSysQueryRawPresets` | `h3_scene_image_any2va` | `h3_storyboard_any2va` |
+
+### Recommended Structured Pipeline
+1. Pick your ANY2VA preset on `UC_MiniMaxH3VLMResponseSchemaPresets` and set exact `downstream_pictures`, `downstream_videos`, `downstream_audios`, and `audio_mode`.
+2. Leave `local_llm` off for Gemini (full preset instructions) or turn `local_llm` on for local vision-language models (compact local preset instructions). Both modes use the exact same preset keys, `response_schema`, and `UC_MiniMaxH3JSONToPrompt` wiring.
+3. Pass the system instruction and `response_schema` to your vision-language model.
+4. Connect the assistant reply and `coordinator_config` to `UC_MiniMaxH3JSONToPrompt` (and optionally `UC_MiniMaxH3PromptRepair`).
+""",
+            "media_roles_and_routing": """## Downstream Media Roles and Routing
+
+Both ANY2VA variants switch automatically between 5-section output (no `retention_analysis:`) and 6-section output (with `retention_analysis:`) based on the downstream media you declare.
+
+| Downstream Job | `UC_MiniMaxH3VLMResponseSchemaPresets` Settings | Active Tags & Sections | Downstream Encoder Note |
+| --- | --- | --- | --- |
+| **VLM-only scene/storyboard seed** | `downstream_pictures=0`, `downstream_videos=0`, `downstream_audios=0` | 5 sections, no `retention_analysis:`, zero media tags | Images/videos stay in VLM only; nothing attached downstream. |
+| **Free subject/prop/scene references** | `downstream_pictures=N`, `downstream_videos=0` | 6 sections, `<Picture 1..N>`, `reference generation` | Attach references via `UC_MiniMaxH3ReferenceMedia`. |
+| **Locked first frame + turnarounds** | `scene_image_any2va`, `downstream_pictures=N` | 6 sections, `<Picture 1>` preserved + `<Picture 2..N>`, `keyframe completion` + `reference generation` | Name `<Picture 1>` as opening frame anchor in your request. |
+| **Motion/camera guide video (no pixel edit)** | `downstream_videos=1` (mention `<Video 1>` as motion/camera ref only) | 6 sections, `reference generation` (not `video editing`) | Set `UC_MiniMaxH3MediaConfig` video latent mode to pooled/refined/off, never full video. |
+| **Direct video edit or character swap on `<Video 1>`** | `downstream_videos=1` (+ optional `downstream_pictures=N`) | 6 sections, `video editing` first, opens summary as edited `<Video 1>` | Requires full video latent on downstream video reference. |
+| **Soundtrack reuse vs. voice timbre** | `downstream_audios=N`, `audio_mode=audio_reuse` or `audio_reference` | 6 sections, declares `<Audio 1..N>` in definitions & retention | `audio_reuse` copies the clip; `audio_reference` transfers voice/style. |
+| **Clip continuation / extension** | `downstream_videos=1` with `UC_MiniMaxH3ClipContinuationEncoder` + `UC_MiniMaxH3TimelineWindowSplitter` | Appends `video continuation` | Never manually reference the auto-injected continuation tail picture. |
+
+Leaving any `downstream_*` input at `-1` keeps that media slot optional/open according to what your user prompt names.
+""",
+            "in_place_replacement_and_tags": """## In-Place Character Replacement and Tag Rules
+
+Both ANY2VA variants share strict rules designed to stop MiniMax H3 from hallucinating source media or copying the wrong person.
+
+### In-Place Character Replacement (When No `<Video N>` Is Passed Downstream)
+- Applies whenever no `<Video N>` tag is active downstream: VLM-only scene images, comic strips, storyboards, unreferenced guide videos, or `<Picture N>` / `<Audio N>` references without `<Video N>`.
+- Describe the new character directly as `<Subject N>` across `subject_definitions:`, `summary:`, optional `retention_analysis:`, and `Timeline:`.
+- Do **not** write swap or replacement language ("replace the person", "swap character"). Keep only the pose, action, camera framing, and setting from the visual guide while taking identity and wardrobe from your request or `<Picture N>` reference.
+- Do not copy a portrait reference photo's static studio pose or framing into the action timeline.
+
+### Forbidden Source-Media Leaks
+- Never write `source video`, `guide video`, `original video`, `reference video`, `input video`, `story guide`, `the guide`, `in the guide`, `shown in the guide`, or `mimicking` in the prompt.
+- Only emit `<Picture N>`, `<Video N>`, or `<Audio N>` when that exact asset is actually connected downstream to MiniMax H3.
+
+### Subject Tag Discipline
+- Define every recurring character in `subject_definitions:` (`<Subject 1>`, `<Subject 2>`, ...) and cite unparenthesized `<Subject N>` directly in `summary:` and visual shots.
+- Avoid pronouns (`he`, `she`, `him`, `her`, `his`, `they`, `them`, `their`, `both`) in `summary:` and `[VISUAL]` so MiniMax H3 never confuses who performs which action.
+""",
+            "specialist_h3_presets": """## When to Use ANY2VA vs. Dedicated H3 Presets
+
+`UC_MiniMaxH3VLMResponseSchemaPresets` exposes **19 base presets** (each paired with a `[motion]` variant). Use **ANY2VA** when you want one flexible preset that adapts to your inputs, or pick a specialist preset below when you want a fixed contract.
+
+### 1. Multipurpose ANY2VA (2 Base Presets)
+- `video_timeline_minimax_h3_scene_image_any2va_system_instruction` — Flexible 5-or-6-section router for scene photos and dual-role `<Picture 1>` + turnarounds.
+- `video_timeline_minimax_h3_storyboard_any2va_system_instruction` — Flexible 5-or-6-section router for storyboards, comic panels, and beat-driven visual guides.
+
+### 2. Text-Only / VLM-Only Visual Seeds (4 Base Presets — Zero Downstream Media Tags)
+- `video_timeline_minimax_h3_base_system_instruction` — Simple 4-section text-to-video-audio timeline without subject definitions.
+- `video_timeline_minimax_h3_t2va_system_instruction` — Detailed 5-section text-to-video-audio timeline with `<Subject N>` definitions.
+- `video_timeline_minimax_h3_scene_image_t2va_system_instruction` — Strictly VLM-only single scene seed (forbids `<Picture N>` and `<Video N>`, allows optional audio).
+- `video_timeline_minimax_h3_storyboard_t2va_system_instruction` — Strictly VLM-only storyboard/comic translator (strips panel words, forbids downstream media tags, allows optional audio).
+
+### 3. Dedicated First / Last Frame Lock (1 Base Preset)
+- `video_timeline_minimax_h3_fl2va_system_instruction` — Fixed 6-section `keyframe completion` for 1 or 2 boundary images (`<Picture 1>`, optional `<Picture 2>`), optional audio.
+
+### 4. Dedicated Reference & Video Attribute Transfer (5 Base Presets)
+- `video_timeline_minimax_h3_ref2va_general` — General 6-section reference/editing preset with strict tags and colon subject syntax.
+- `video_timeline_minimax_h3_ref2va_attribute_transfer` — Flexible 6-section attribute/subject transfer across pictures, videos, and audio.
+- `video_timeline_minimax_h3_ref2va_attr_transfer_no_audio` — Locked `<Video 1>` + `<Picture N>` subject/attribute swap with audio disabled.
+- `video_timeline_minimax_h3_ref2va_attr_transfer_audio_timbre` — Locked `<Video 1>` + `<Picture N>` swap with forced `<Audio 1>` voice timbre reference.
+- `video_timeline_minimax_h3_ref2va_attr_transfer_audio_copy` — Locked `<Video 1>` + `<Picture N>` swap with forced `<Audio 1>` soundtrack reuse.
+
+### 5. Legacy / Alternate Reference & Mixed Variants (7 Base Presets)
+- `video_timeline_minimax_h3_reference_system_instruction_debug` & `video_timeline_minimax_h3_reference_system_instruction_newdebug` — Flat ComfyUI reference variants allowing sparse subject aliases (`_newdebug` anchors edit openers to `<Video 1>`).
+- `video_timeline_minimax_h3_reference_system_instruction_new` — Positional continuous media numbering, actual videos only, compact aliases.
+- `video_timeline_minimax_h3_reference_alt_system_instruction` & `video_timeline_minimax_h3_reference_alt_system_instruction_new` — Authoritative timestamp starts; base suppresses sample pictures and keeps videos in retention only, while `_new` restores positional pictures/videos with `<Video N>` edit openers.
+- `video_timeline_minimax_h3_mixed_system_instruction` & `video_timeline_minimax_h3_mixed_system_instruction_new` — Mixed multi-modal references with separate `<Audio 1>` override; base renumbers `<Video 1>` without timeline video tags, while `_new` uses positional continuous numbering with retention-only videos and audio-reference speaker tags.
+
+### Non-Schema Direct Prompt Nodes
+- `UC_MiniMaxH3VLMSysInstrPresets`, `UC_MiniMaxH3VLMSysInstrAdvPresets`, `UC_MiniMaxH3VLMSysInstrPresetsExperimental`, and `UC_MiniMaxH3VLMSysInstrAdvPresetsExperimental` supply separate non-schema direct or experimental H3 instructions and do not use the ANY2VA JSON schema compiler.
+""",
+            "motion_and_troubleshooting": """## Motion Variants and Troubleshooting
+
+### Standard vs. `[motion]` Variants
+- Every ANY2VA and specialist timeline preset has a matching `[motion]` twin in `UC_MiniMaxH3VLMResponseSchemaPresets` (and in `UC_VLMSysInstrMotionPresets` / `UC_VLMSysInstrAdvMotionPresets`).
+- Both variants share the exact same media-tag rules, 5-or-6-section switch, and JSON schema. Pick `[motion]` when you want denser camera movement and physical motion detail.
+
+### Gemini vs. Local LLM (`local_llm` Toggle)
+- `local_llm=False` (default): loads the full Gemini preset instructions across all 19 standard and 19 `[motion]` presets on `UC_MiniMaxH3VLMResponseSchemaPresets`.
+- `local_llm=True`: loads the dedicated compact local-LLM preset instructions across all 19 standard and 19 `[motion]` presets (including both `scene_image_any2va` and `storyboard_any2va`) to cut prompt token overhead for local vision-language models.
+- What stays identical: dropdown preset keys, JSON `response_schema`, media-tag rules, 5-or-6-section switching, `coordinator_config` wiring, and `UC_MiniMaxH3JSONToPrompt` output format.
+- Note: the `local_llm` toggle lives on `UC_MiniMaxH3VLMResponseSchemaPresets`; the free-form `UC_VLMSysInstrPresets`, `UC_VLMSysInstrAdvPresets`, `UC_VLMSysInstrMotionPresets`, and `UC_VLMSysInstrAdvMotionPresets` nodes always use the full standard/motion presets.
+
+### Common Issues and Fixes
+- **Comic panels, borders, or split-screen wording leaks into the video**: switch from `scene_image_any2va` to `storyboard_any2va` (which actively bans storyboard/comic terms).
+- **Need `<Picture 1>` to lock frame 0 while `<Picture 2..K>` provide character turnarounds**: switch from `storyboard_any2va` to `scene_image_any2va`, set `downstream_pictures` to your exact image count, and name `<Picture 1>` as the opening frame in `user_query`.
+- **Stray `<Picture 1>` tag or unwanted `retention_analysis:` on a VLM-only image**: set `downstream_pictures=0`, `downstream_videos=0`, and `downstream_audios=0` instead of leaving them at `-1`.
+- **Guide video pixels bleed through when you only wanted camera/motion**: use `UC_MiniMaxH3MediaConfig` with a non-full video latent mode (pooled/refined/off) and do not request `video editing`.
+- **Subject swap on `<Video 1>` keeps old audio or wrong voice**: switch to one of the three locked attribute-transfer presets (`ref2va_attr_transfer_no_audio`, `ref2va_attr_transfer_audio_timbre`, or `ref2va_attr_transfer_audio_copy`) or set `audio_mode` explicitly on ANY2VA.
+""",
+        }
+        return io.NodeOutput(topics.get(topic, "Unknown topic selected."))
+
+
 class UC_MarkdownPreview(io.ComfyNode):
 
     @classmethod
