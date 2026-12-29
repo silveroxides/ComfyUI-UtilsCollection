@@ -7,6 +7,8 @@ from ..helpers.minimax_h3_timeline_helpers import H3_STRADDLING_SPEECH_MODES, H3
 from ..helpers.patcher_helpers import build_minimax_h3_context_config
 from ..minimax_h3_vlm_experimental_presets import minimax_h3_system_instructions_vlm_experimental
 from ..minimax_h3_vlm_presets import minimax_h3_system_instructions_vlm, minimax_h3_vlm_jailbreak_prefix, minimax_h3_vlm_jailbreak_suffix
+from ..vlm_local_presets import local_system_instructions_vlm
+from ..vlm_motion_local_presets import motion_local_system_instructions_vlm
 from ..vlm_motion_presets import motion_system_instructions_vlm
 from ..vlm_presets import additional_instructions_vlm, system_instructions_vlm
 from .vlm_nodes import ResponseSchema
@@ -125,6 +127,10 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
         return collect_minimax_h3_vlm_presets(system_instructions_vlm, motion_system_instructions_vlm)
 
     @classmethod
+    def get_local_presets(cls):
+        return collect_minimax_h3_vlm_presets(local_system_instructions_vlm, motion_local_system_instructions_vlm)
+
+    @classmethod
     def get_additional_instructions(cls):
         return additional_instructions_vlm
 
@@ -153,6 +159,7 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
                 io.Float.Input("scene_cut_tolerance", default=0.5, min=0.0, max=2.0, step=0.05, optional=True, tooltip="How close (in seconds) a model's cut time must be to a detected cut to snap together. Default 0.50s works for 2-4 fps sampling. Raise for slower sampling, or lower toward 0.0 for stricter matching."),
                 io.Int.Input("min_segments", default=0, min=0, max=200, step=1, optional=True, tooltip="Minimum number of timeline segments requested in the prompt contract and validated by H3 JSON to Prompt. Leave at 0 (default) for no segment minimum."),
                 io.Int.Input("max_segments", default=0, min=0, max=200, step=1, optional=True, tooltip="Maximum number of timeline segments requested in the prompt contract and validated by H3 JSON to Prompt. Leave at 0 (default) for no upper segment limit; if set below min_segments, it is raised to match the minimum."),
+                io.Boolean.Input("local_llm", default=False, optional=True, advanced=True, tooltip="Leave off (default) for the full Gemini preset instructions. Turn on to load the dedicated compact local-LLM instruction authority for the selected preset without altering the response schema."),
             ],
             outputs=[
                 io.String.Output("system_instruction", display_name="system_instruction", tooltip="Ready-to-use instruction text with the JSON format rules and media counts included. Connect to your text/vision model's system prompt input."),
@@ -178,8 +185,9 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
         scene_cut_tolerance: float = 0.5,
         min_segments: int = 0,
         max_segments: int = 0,
+        local_llm: bool = False,
     ) -> io.NodeOutput:
-        presets_dict = cls.get_presets()
+        presets_dict = cls.get_local_presets() if local_llm else cls.get_presets()
         additional = cls.get_additional_instructions()
         preset_text = presets_dict.get(preset, "")
         query_block = ""
@@ -208,6 +216,7 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
             scene_cut_tolerance=scene_cut_tolerance,
             min_segments=min_segments,
             max_segments=max_segments,
+            local_llm=local_llm,
         )
         pruned_schema = build_minimax_h3_response_schema(
             preset=preset,
@@ -230,9 +239,10 @@ class UC_MiniMaxH3VLMResponseSchemaPresets(io.ComfyNode):
         det_cuts = coordinator_config["detected_scene_cuts"]
         cuts_desc = "vlm_auto" if det_cuts is None else ("locked_single_shot" if not det_cuts else f"{det_cuts} (tol=±{coordinator_config['scene_cut_tolerance']:.2f}s)")
         logging.info(
-            "[UC_MiniMaxH3VLMResponseSchemaPresets] preset=%s (%s) | media=P:%s/V:%s/A:%s audio=%s | visual=%s | segments=%s | scene_cuts=%s",
+            "[UC_MiniMaxH3VLMResponseSchemaPresets] preset=%s (%s) | local_llm=%s | media=P:%s/V:%s/A:%s audio=%s | visual=%s | segments=%s | scene_cuts=%s",
             coordinator_config["preset"],
             coordinator_config["envelope"],
+            coordinator_config["local_llm"],
             "flex" if coordinator_config["declared_downstream_pictures"] is None else coordinator_config["declared_downstream_pictures"],
             "flex" if coordinator_config["declared_downstream_videos"] is None else coordinator_config["declared_downstream_videos"],
             "flex" if coordinator_config["declared_downstream_audios"] is None else coordinator_config["declared_downstream_audios"],

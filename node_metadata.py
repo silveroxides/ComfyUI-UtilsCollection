@@ -82,7 +82,7 @@ DESCRIPTIONS = {
     "UC_MiniMaxH3VLMSysInstrPresetsExperimental": "Provides experimental system instruction presets for MiniMax H3 video workflows.",
     "UC_MiniMaxH3VLMSysInstrAdvPresets": "Gives ready-made MiniMax H3 prompt-writing instructions and lets you replace the system or user text.",
     "UC_MiniMaxH3VLMSysInstrAdvPresetsExperimental": "Gives experimental MiniMax H3 prompt-writing instructions where you can replace the built-in system and user text with your own.",
-    "UC_MiniMaxH3VLMResponseSchemaPresets": "Picks a ready-made MiniMax H3 video-prompting preset with matching structured reply rules, limits on how many media items and timeline sections it can use, optional sentence-length limits, and optional snapping to detected scene cuts.",
+    "UC_MiniMaxH3VLMResponseSchemaPresets": "Picks a ready-made MiniMax H3 video-prompting preset with matching structured reply rules, limits on how many media items and timeline sections it can use, optional sentence-length limits, optional snapping to detected scene cuts, and an optional compact local-LLM preset toggle.",
     "UC_MiniMaxH3JSONToPrompt": "Turns structured MiniMax H3 assistant output into formatted prompt sections, checks media tags, cleans up timestamps, automatically fixes common subject-tag and single-subject pronoun mistakes, and flags any remaining ambiguities for optional repair.",
     "UC_AttentionBiasTextEncode": "Turns your prompt into model guidance while letting you boost or lower how strongly specific words affect the image or video.",
     "UC_EmbeddingDetokenizerAnalysis": "Finds the closest matching words for a saved text embedding using each compatible text encoder you connect.",

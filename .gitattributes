@@ -10,3 +10,7 @@ vlm_motion_presets.py text eol=crlf
 vlm_motion_presets_vars.py text eol=crlf
 moss_vlm_presets.py text eol=crlf
 moss_vlm_presets_vars.py text eol=crlf
+vlm_local_presets.py text eol=crlf
+vlm_local_presets_vars.py text eol=crlf
+vlm_motion_local_presets.py text eol=crlf
+vlm_motion_local_presets_vars.py text eol=crlf

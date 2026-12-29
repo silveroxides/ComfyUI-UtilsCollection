@@ -52,6 +52,18 @@ CONFIG = (
             "moss_vlm_jailbreak_suffix",
         ),
     ),
+    (
+        "vlm_local_presets.py",
+        "vlm_local_presets_vars.py",
+        ("local_system_instructions_vlm", ),
+        (),
+    ),
+    (
+        "vlm_motion_local_presets.py",
+        "vlm_motion_local_presets_vars.py",
+        ("motion_local_system_instructions_vlm", ),
+        (),
+    ),
 )
 
 

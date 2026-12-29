@@ -561,6 +561,7 @@ def resolve_minimax_h3_preset_settings(
     scene_cut_tolerance: float = 0.5,
     min_segments: int = 0,
     max_segments: int = 0,
+    local_llm: bool = False,
 ) -> dict[str, Any]:
     """Resolve effective media bounds, envelope, retention mode, and audio rules strictly from preset authority + explicit overrides.
 
@@ -670,6 +671,7 @@ def resolve_minimax_h3_preset_settings(
         "max_segments": max_seg,
         "detected_scene_cuts": parsed_cuts,
         "scene_cut_tolerance": cut_tol,
+        "local_llm": bool(local_llm),
     })
     return resolved
 

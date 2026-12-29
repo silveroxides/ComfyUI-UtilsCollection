@@ -13,7 +13,7 @@ package = types.ModuleType(PACKAGE_NAME)
 package.__path__ = [str(CUSTOM_NODE_ROOT)]
 sys.modules.setdefault(PACKAGE_NAME, package)
 
-from utils_collection_h3_schema_test import vlm_motion_presets, vlm_presets  # noqa: E402
+from utils_collection_h3_schema_test import vlm_local_presets, vlm_motion_local_presets, vlm_motion_presets, vlm_presets  # noqa: E402
 from utils_collection_h3_schema_test.helpers import minimax_h3_autocorrect_helpers as h3_autocorrect  # noqa: E402
 from utils_collection_h3_schema_test.helpers import minimax_h3_response_schema_helpers as h3_helpers  # noqa: E402
 from utils_collection_h3_schema_test.helpers import text_helpers, textgen_helpers  # noqa: E402
@@ -41,6 +41,7 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
         "scene_cut_tolerance",
         "min_segments",
         "max_segments",
+        "local_llm",
     ]
     assert all(getattr(inp, "tooltip", None) for inp in schema.inputs)
     assert all(getattr(out, "tooltip", None) for out in schema.outputs)
@@ -232,6 +233,21 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     _, sb_state_c_schema, sb_state_c_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 0, 0, 0, "none").args
     assert sb_state_c_cfg["retention_schema_mode"] == "omit"
     assert sb_state_c_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"] == ["reference generation"]
+
+    local_presets = node.get_local_presets()
+    assert list(local_presets.keys()) == options
+    for preset_name in options:
+        assert local_presets[preset_name] and len(local_presets[preset_name]) <= len(node.get_presets()[preset_name])
+        assert "\u2014" not in local_presets[preset_name] and "\u2013" not in local_presets[preset_name]
+    assert sum(len(local_presets[p]) for p in options) < sum(len(node.get_presets()[p]) for p in options)
+    gem_instr, gem_schema, gem_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default", local_llm=False).args
+    def_instr, def_schema, def_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
+    assert gem_instr == def_instr and gem_schema == def_schema and gem_cfg == def_cfg and gem_cfg["local_llm"] is False
+    loc_instr, loc_schema, loc_cfg = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default", local_llm=True).args
+    assert loc_cfg["local_llm"] is True and loc_schema == gem_schema
+    assert vlm_local_presets.local_system_instructions_vlm["video_timeline_minimax_h3_storyboard_any2va_system_instruction"] in loc_instr
+    assert vlm_motion_local_presets.motion_local_system_instructions_vlm["video_timeline_minimax_h3_storyboard_any2va_system_instruction"]
+    assert len(loc_instr) < len(gem_instr)
 
 
 def test_minimax_h3_json_to_prompt_contract():
