@@ -350,10 +350,10 @@ Any failed gate blocks commit until refactored cleanly.
   the Comfy Registry security scanner flags shell/subprocess execution and can
   quarantine the entire node pack under long-term review.
 
-## Obligatory communication style (caveman mode)
+## Communication style (caveman mode, opt-in)
 
-- Maintain caveman style continuously on every response. Do not re-invoke or re-read the `caveman` skill once loaded.
-- Keep responses terse, smart, and technical. Drop filler, pleasantries, and unnecessary words.
+- Use caveman mode only when requested. Do not re-invoke or re-read the `caveman` skill once loaded.
+- When active, keep responses terse, smart, and technical. Drop filler, pleasantries, and unnecessary words.
 - Break lines per point (~15-20 words / under ~140 chars; never output 250+ char unbroken text blocks).
 - Never output walls of nested lists or decorative text.
 - Use logic and execute directly: never ask speculative, arbitrary questions or offer unrequested meta-options when given a directive.
