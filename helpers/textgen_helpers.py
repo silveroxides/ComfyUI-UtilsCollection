@@ -1086,15 +1086,28 @@ def fit_stateful_repair_max_length(state_metadata: Any, repair_tokens: Any, requ
     return None, available, capacity
 
 
-def estimate_thinking_cutoff_capacity(tokens: Any, images_vl: list[Any] | None, max_length: int, past_length: int = 0) -> int:
+def estimate_thinking_cutoff_capacity(tokens: Any, images_vl: list[Any] | None, max_length: int, past_length: int = 0, video_frames: Any = None, full_prompt: str = "") -> int:
     """Compute a 4096-aligned KV cache capacity upper bound covering Phase 1 thinking plus Phase 2 continuation."""
     text_tokens = 0
     if isinstance(tokens, dict) and tokens:
         first_batch = next(iter(tokens.values()))
         if isinstance(first_batch, (list, tuple)) and first_batch:
             text_tokens = len(first_batch[0])
+    if text_tokens == 0 and isinstance(full_prompt, str) and full_prompt:
+        text_tokens = max(1, math.ceil(len(full_prompt) / 3.5))
     visual_tokens = sum(max(1, math.ceil(int(img.shape[1]) / 28) * math.ceil(int(img.shape[2]) / 28)) for img in (images_vl or []))
-    needed = max(0, int(past_length)) + text_tokens + visual_tokens + max(1, int(max_length)) + 256
+    video_tokens = 0
+    if video_frames is not None:
+        if isinstance(video_frames, (list, tuple)):
+            video_batches = list(video_frames)
+        else:
+            video_batches = [video_frames]
+        for batch in video_batches:
+            if batch is not None and hasattr(batch, "shape") and len(batch.shape) >= 3:
+                temporal_pairs = max(1, (int(batch.shape[0]) + 1) // 2)
+                spatial_tokens = max(1, math.ceil(int(batch.shape[1]) / 28) * math.ceil(int(batch.shape[2]) / 28))
+                video_tokens += temporal_pairs * spatial_tokens
+    needed = max(0, int(past_length)) + text_tokens + visual_tokens + video_tokens + max(1, int(max_length)) + 256
     return ((needed + 4095) // 4096) * 4096
 
 
@@ -1111,7 +1124,7 @@ def resolve_thinking_cutoff_plan(template_name: str, phase1_raw: str, phase1_dec
     return False, close_tag + (prefill_open if schema_active else "")
 
 
-def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, max_thinking_tokens=0) -> str:
+def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, max_thinking_tokens=0, kv_cache_capacity=0) -> str:
     sampling = sampling_mode if isinstance(sampling_mode, dict) else {}
     mode = sampling.get("sampling_mode", "off")
     if mode == "on":
@@ -1129,6 +1142,11 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
         }
     else:
         normalized_sampling = {"sampling_mode": mode}
+
+    if kv_cache_capacity is not None:
+        normalized_kv_cache_capacity = max(0, int(kv_cache_capacity))
+    else:
+        normalized_kv_cache_capacity = 0
 
     payload = {
         "prompt": prompt,
@@ -1149,6 +1167,7 @@ def fingerprint_textgen_inputs(prompt="", system_prompt="", vlm_resolution=384, 
         "schema_repair_retries": int(schema_repair_retries) if schema_repair_retries is not None else 1,
         "repetition_stop_tokens": int(repetition_stop_tokens) if repetition_stop_tokens is not None else 128,
         "max_thinking_tokens": max(0, int(max_thinking_tokens)) if max_thinking_tokens is not None else 0,
+        "kv_cache_capacity": normalized_kv_cache_capacity,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=repr).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

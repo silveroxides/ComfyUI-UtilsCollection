@@ -399,6 +399,7 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Autogrow.Input("audios", template=audio_template, optional=True, tooltip="Optional audio clips growing from audio_1 through audio_100 for Gemma 4 models."),
                 io.Autogrow.Input("image_inputs", template=image_template, optional=True, tooltip="Images passed in socket order from image_1, image_2, ... through image_100. Each image in a connected batch is added in order."),
                 io.Int.Input("max_thinking_tokens", default=0, min=0, max=32768, optional=True, advanced=True, tooltip="Hard token limit for thinking when thinking is enabled. Leave at 0 (default) for no limit. Set above 0 (smaller than max_length) to cut off thinking at that count, inject the close-thinking tag, and continue writing the final answer."),
+                io.Int.Input("kv_cache_capacity", default=0, min=0, max=262144, step=4096, optional=True, advanced=True, tooltip="Conversation memory size in tokens reserved before generation starts. Leave at 0 (default) to size automatically. Raise this when long prompts, videos, or thinking cutoffs run out of memory during continuation or follow-up turns, or set a lower multiple of 4096 to cap VRAM use."),
             ],
             outputs=[
                 io.String.Output("generated_text", display_name="generated_text", is_output_list=True, tooltip="Final generated response text with thinking stripped when separated."),
@@ -476,7 +477,7 @@ class UC_TextGenerate(io.ComfyNode):
         return video_tensor
 
     @classmethod
-    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, max_thinking_tokens=0, **kwargs):
+    def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, max_thinking_tokens=0, kv_cache_capacity=0, **kwargs):
         direct_values = (
             prompt,
             system_prompt,
@@ -496,6 +497,7 @@ class UC_TextGenerate(io.ComfyNode):
             schema_repair_retries,
             repetition_stop_tokens,
             max_thinking_tokens,
+            kv_cache_capacity,
             *(v for k, v in kwargs.items() if k not in ("image_inputs", "videos", "audios")),
         )
         mapping_values = (sampling_mode, kwargs.get("image_inputs"), kwargs.get("videos"), kwargs.get("audios"))
@@ -522,6 +524,7 @@ class UC_TextGenerate(io.ComfyNode):
             schema_repair_retries=cls._slice_value(schema_repair_retries, idx, 1),
             repetition_stop_tokens=cls._slice_value(repetition_stop_tokens, idx, 128),
             max_thinking_tokens=cls._slice_value(max_thinking_tokens, idx, 0),
+            kv_cache_capacity=cls._slice_value(kv_cache_capacity, idx, 0),
         ) for idx in range(batch_count))
         return fingerprints[0] if batch_count == 1 else fingerprints
 
@@ -552,6 +555,7 @@ class UC_TextGenerate(io.ComfyNode):
         schema_repair_retries=1,
         repetition_stop_tokens=128,
         max_thinking_tokens=0,
+        kv_cache_capacity=0,
         **extra_kwargs,
     ) -> io.NodeOutput:
         batch_count = cls._compute_batch_count(
@@ -576,6 +580,7 @@ class UC_TextGenerate(io.ComfyNode):
                 schema_repair_retries,
                 repetition_stop_tokens,
                 max_thinking_tokens,
+                kv_cache_capacity,
                 *extra_kwargs.values(),
             ),
             (sampling_mode, image_inputs, videos, audios),
@@ -622,6 +627,7 @@ class UC_TextGenerate(io.ComfyNode):
                 schema_repair_retries=cls._slice_value(schema_repair_retries, idx, 1),
                 repetition_stop_tokens=cls._slice_value(repetition_stop_tokens, idx, 128),
                 max_thinking_tokens=cls._slice_value(max_thinking_tokens, idx, 0),
+                kv_cache_capacity=cls._slice_value(kv_cache_capacity, idx, 0),
                 token_tracker=token_tracker,
                 **turn_extra,
             )
@@ -661,6 +667,7 @@ class UC_TextGenerate(io.ComfyNode):
         schema_repair_retries=1,
         repetition_stop_tokens=128,
         max_thinking_tokens=0,
+        kv_cache_capacity=0,
         token_tracker=None,
         **extra_kwargs,
     ):
@@ -947,6 +954,12 @@ class UC_TextGenerate(io.ComfyNode):
         repeat_stop = max(0, int(repetition_stop_tokens)) if repetition_stop_tokens is not None else 128
         thinking_cap = max(0, int(max_thinking_tokens)) if max_thinking_tokens is not None else 0
         thinking_cap_active = bool(thinking and thinking_cap > 0 and thinking_cap < int(max_length))
+        if kv_cache_capacity is not None:
+            requested_kv_capacity = max(0, int(kv_cache_capacity))
+        else:
+            requested_kv_capacity = 0
+        if requested_kv_capacity > 0:
+            requested_kv_capacity = ((requested_kv_capacity + 4095) // 4096) * 4096
         dynprompt = cls.hidden.dynprompt if cls.hidden is not None else None
         state_output_wired = dynprompt is not None and any(value == [cls.hidden.unique_id, 3] for node_id in dynprompt.all_node_ids() for value in dynprompt.get_node(node_id)["inputs"].values())
         repair_retries = max(0, int(schema_repair_retries)) if schema_repair_retries is not None else 1
@@ -967,8 +980,11 @@ class UC_TextGenerate(io.ComfyNode):
                 early_stop_reason = None
                 for _mtp_try in range(2):
                     phase1_args = {**generation_args, "max_length": thinking_cap} if thinking_cap_active else generation_args
-                    if thinking_cap_active and isinstance(attempt_state.metadata, dict) and "capacity" not in attempt_state.metadata and not fusion_active and video_frames is None:
-                        attempt_state.metadata["capacity"] = estimate_thinking_cutoff_capacity(tokens, images_vl, max_length)
+                    if isinstance(attempt_state.metadata, dict) and "capacity" not in attempt_state.metadata:
+                        if requested_kv_capacity > 0:
+                            attempt_state.metadata["capacity"] = requested_kv_capacity
+                        elif thinking_cap_active and not fusion_active:
+                            attempt_state.metadata["capacity"] = estimate_thinking_cutoff_capacity(tokens, images_vl, max_length, video_frames=video_frames, full_prompt=full_prompt)
                     try:
                         on_tokens_cb = None
                         if token_tracker is not None:
