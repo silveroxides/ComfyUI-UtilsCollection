@@ -328,7 +328,7 @@ class UC_H3RefVideoSegments(io.ComfyNode):
                     "trim_video_list_overlap",
                     default=False,
                     optional=True,
-                    tooltip="Turn on to cut the repeated overlap from the start of every segment after the first in video_list only (frames_list, audio_list, lengths, and transcripts stay unchanged). Helpful when sending short-overlap clips (like 5 frames) to a vision-language model so cut-off words do not repeat; leave off for longer overlaps (22+ frames) or when all outputs must match frame-for-frame.",
+                    tooltip="Turn on to cut the repeated overlap from the start of every segment after the first in video_list and vlm_frames_list only (frames_list, audio_list, lengths, and transcripts stay unchanged). Helpful when sending short-overlap clips (like 5 frames) to a vision-language model so cut-off words do not repeat; leave off for longer overlaps (22+ frames) or when all outputs must match frame-for-frame.",
                 ),
                 io.Combo.Input(
                     "scene_cut_snap",
@@ -353,13 +353,14 @@ class UC_H3RefVideoSegments(io.ComfyNode):
                 io.Int.Output("width", tooltip="Output video width in pixels, adjusted to fit MiniMax H3's required size steps."),
                 io.Int.Output("height", tooltip="Output video height in pixels, adjusted to fit MiniMax H3's required size steps."),
                 io.Int.Output("lengths", is_output_list=True, tooltip="List of segment frame lengths at 24 fps."),
-                io.Video.Output("video_list", is_output_list=True, tooltip="List of video clips for each segment, ready for preview or vision-language models. Cuts the repeated start from later segments when trim_video_list_overlap is on."),
+                io.Video.Output("video_list", is_output_list=True, tooltip="List of unpadded video clips for each segment, ready for preview or vision-language models. Trailing hold-frame padding is removed, and the repeated start is cut from later segments when trim_video_list_overlap is on."),
                 io.String.Output("transcribed_audio_list", is_output_list=True, tooltip="List of speech transcripts with word timestamps, one matched to each video segment."),
                 io.Combo.Output("tail_frames", options=["22", "5", "39", "56", "73", "90", "0"], tooltip="The selected overlap frame count (e.g. '22' or '0'), ready to connect directly to tail_frames on MiniMax H3 Clip Continuation Sampler."),
                 io.Int.Output("trim_trailing_frames", is_output_list=True, tooltip="How many extra frames were added to the end of each segment to fit H3's frame step (usually 0 except on the last segment). Connect to trim_trailing_frames on MiniMax H3 Clip Continuation Trim to remove those extra frames."),
                 io.Float.Output("durations", is_output_list=True, tooltip="Length of each video segment in seconds (at 24 fps)."),
                 io.String.Output("scene_cuts_list", is_output_list=True, tooltip="Detected camera-cut times in seconds for each segment (one list per segment, matching video_list). Connect to detected_scene_cuts on H3 VLM Schema Presets so shot changes line up with real cuts in the video."),
                 io.String.Output("scene_cuts", display_name="scene_cuts", tooltip="All detected camera-cut times in seconds for the whole video in one list (same result as running without splitting). Connect to detected_scene_cuts on H3 VLM Schema Presets for full-video runs."),
+                io.Image.Output("vlm_frames_list", is_output_list=True, tooltip="List of unpadded 24 fps video frames for each segment, matching video_list frame-for-frame. Trailing hold-frame padding is removed (and repeated start overlap is cut when trim_video_list_overlap is on), ready to connect directly to vision-language model image inputs."),
             ],
         )
 
@@ -373,6 +374,6 @@ class UC_H3RefVideoSegments(io.ComfyNode):
     @classmethod
     def execute(cls, video, megapixels=0.5, duration_seconds=0.0, start_at_timestamp=0.0, segment_count=0, overlap_duration="0.92s (22 frames)", whisper_model=None, timestamp_format="00.000s", enable_whisper=True, cache_large_clips=False, trim_video_list_overlap=False, scene_cut_snap="disabled", scene_cut_min_gap_seconds=0.71) -> io.NodeOutput:
         of = parse_h3_seconds_option(overlap_duration, 22)
-        frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, preview, scene_cuts_list, full_scene_cuts = split_h3_video_components_into_segments(video, megapixels, duration_seconds, start_at_timestamp, segment_count, of, whisper_model, timestamp_format, enable_whisper, return_trim_metadata=True, return_preview=True, cache_large_clips=cache_large_clips, trim_video_list_overlap=trim_video_list_overlap, scene_cut_snap=scene_cut_snap, return_scene_cuts=True, scene_cut_min_gap_seconds=scene_cut_min_gap_seconds)
+        frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, preview, scene_cuts_list, full_scene_cuts, vlm_frames_list = split_h3_video_components_into_segments(video, megapixels, duration_seconds, start_at_timestamp, segment_count, of, whisper_model, timestamp_format, enable_whisper, return_trim_metadata=True, return_preview=True, cache_large_clips=cache_large_clips, trim_video_list_overlap=trim_video_list_overlap, scene_cut_snap=scene_cut_snap, return_scene_cuts=True, scene_cut_min_gap_seconds=scene_cut_min_gap_seconds, return_vlm_frames=True)
         durations = [float(length) / 24.0 for length in length_list]
-        return io.NodeOutput(frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, durations, scene_cuts_list, full_scene_cuts, ui={"h3_reference_range": [preview]})
+        return io.NodeOutput(frames_list, audio_list, width, height, length_list, video_list, transcript_list, tail_frames_opt, trim_trailing_list, durations, scene_cuts_list, full_scene_cuts, vlm_frames_list, ui={"h3_reference_range": [preview]})

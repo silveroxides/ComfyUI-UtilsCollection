@@ -400,37 +400,129 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Int.Input("max_thinking_tokens", default=0, min=0, max=32768, optional=True, advanced=True, tooltip="Hard token limit for thinking when thinking is enabled. Leave at 0 (default) for no limit. Set above 0 (smaller than max_length) to cut off thinking at that count, inject the close-thinking tag, and continue writing the final answer."),
             ],
             outputs=[
-                io.String.Output("generated_text", display_name="generated_text", tooltip="Final generated response text with thinking stripped when separated."),
-                io.Int.Output("seed", display_name="seed", tooltip="Seed used to generate the response."),
-                io.String.Output("thinking", display_name="thinking", tooltip="Model reasoning text when thinking mode is enabled."),
-                io.ModelState.Output("model_state", display_name="model_state", tooltip="Saved conversation state after generation. Connect to another Text Generate node to continue without re-reading media, or leave unwired to release memory automatically."),
+                io.String.Output("generated_text", display_name="generated_text", is_output_list=True, tooltip="Final generated response text with thinking stripped when separated."),
+                io.Int.Output("seed", display_name="seed", is_output_list=True, tooltip="Seed used to generate the response."),
+                io.String.Output("thinking", display_name="thinking", is_output_list=True, tooltip="Model reasoning text when thinking mode is enabled."),
+                io.ModelState.Output("model_state", display_name="model_state", is_output_list=True, tooltip="Saved conversation state after generation. Connect to another Text Generate node to continue without re-reading media, or leave unwired to release memory automatically."),
             ],
             hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
+            is_input_list=True,
         )
+
+    @staticmethod
+    def _compute_batch_count(direct_values, mapping_values) -> int:
+        """Compute list batch count across direct inputs and Autogrow/DynamicCombo mappings."""
+        saw_list = False
+        max_len = 0
+        for val in direct_values:
+            if isinstance(val, list):
+                saw_list = True
+                if len(val) > max_len:
+                    max_len = len(val)
+        for mapping in mapping_values:
+            if isinstance(mapping, list):
+                saw_list = True
+                if len(mapping) > max_len:
+                    max_len = len(mapping)
+                for item in mapping:
+                    if isinstance(item, dict):
+                        for leaf in item.values():
+                            if isinstance(leaf, list) and len(leaf) > max_len:
+                                max_len = len(leaf)
+            elif isinstance(mapping, dict):
+                for leaf in mapping.values():
+                    if isinstance(leaf, list):
+                        saw_list = True
+                        if len(leaf) > max_len:
+                            max_len = len(leaf)
+        return max_len if saw_list else 1
+
+    @staticmethod
+    def _slice_value(val, idx: int, default=None):
+        """Slice a list-wrapped input with ComfyUI repeat-last broadcasting, or pass scalars through."""
+        if isinstance(val, list):
+            if not val:
+                return default
+            return val[min(idx, len(val) - 1)]
+        return val
+
+    @staticmethod
+    def _slice_mapping(val, idx: int):
+        """Slice an Autogrow or DynamicCombo mapping whose container and/or leaf values may be lists."""
+        if val is None:
+            return None
+        if isinstance(val, list):
+            if not val:
+                return {}
+            val = val[min(idx, len(val) - 1)]
+        if isinstance(val, dict):
+            return {k: (v[min(idx, len(v) - 1)] if isinstance(v, list) and v else (None if isinstance(v, list) else v)) for k, v in val.items()}
+        return val
+
+    @staticmethod
+    def _trim_video_chunk_metadata(video_tensor, turn_idx: int):
+        """Strip trailing _uc_padded_frames and (for turn_idx > 0) leading _uc_overlap_frames if set."""
+        if not isinstance(video_tensor, torch.Tensor) or video_tensor.ndim < 4 or video_tensor.shape[0] == 0:
+            return video_tensor
+        padded = int(getattr(video_tensor, "_uc_padded_frames", 0) or 0)
+        overlap = int(getattr(video_tensor, "_uc_overlap_frames", 0) or 0)
+        start = overlap if (turn_idx > 0 and overlap > 0) else 0
+        end = video_tensor.shape[0] - padded if padded > 0 else video_tensor.shape[0]
+        if start == 0 and end == video_tensor.shape[0]:
+            return video_tensor
+        if end > start:
+            return video_tensor[start:end]
+        return video_tensor
 
     @classmethod
     def fingerprint_inputs(cls, prompt="", system_prompt="", vlm_resolution=384, vlm_video_resolution=384, max_length=512, formula="", thinking=False, mtp="auto", escape_parentheses=False, sampling_mode=None, seed=None, video_fps=24.0, sample_fps=2.0, visual_fusion_config=None, response_schema=None, model_state=None, schema_repair_retries=1, repetition_stop_tokens=128, max_thinking_tokens=0, **kwargs):
-        return fingerprint_textgen_inputs(
-            prompt=prompt,
-            system_prompt=system_prompt,
-            vlm_resolution=vlm_resolution,
-            vlm_video_resolution=vlm_video_resolution,
-            max_length=max_length,
-            formula=formula,
-            thinking=thinking,
-            mtp=mtp,
-            escape_parentheses=escape_parentheses,
-            sampling_mode=sampling_mode,
-            seed=seed,
-            video_fps=video_fps,
-            sample_fps=sample_fps,
-            visual_fusion_config=visual_fusion_config,
-            response_schema=response_schema,
-            model_state=model_state,
-            schema_repair_retries=schema_repair_retries,
-            repetition_stop_tokens=repetition_stop_tokens,
-            max_thinking_tokens=max_thinking_tokens,
+        direct_values = (
+            prompt,
+            system_prompt,
+            vlm_resolution,
+            vlm_video_resolution,
+            max_length,
+            formula,
+            thinking,
+            mtp,
+            escape_parentheses,
+            seed,
+            video_fps,
+            sample_fps,
+            visual_fusion_config,
+            response_schema,
+            model_state,
+            schema_repair_retries,
+            repetition_stop_tokens,
+            max_thinking_tokens,
+            *(v for k, v in kwargs.items() if k not in ("image_inputs", "videos", "audios")),
         )
+        mapping_values = (sampling_mode, kwargs.get("image_inputs"), kwargs.get("videos"), kwargs.get("audios"))
+        batch_count = cls._compute_batch_count(direct_values, mapping_values)
+        if batch_count == 0:
+            return ()
+        fingerprints = tuple(fingerprint_textgen_inputs(
+            prompt=cls._slice_value(prompt, idx, ""),
+            system_prompt=cls._slice_value(system_prompt, idx, ""),
+            vlm_resolution=cls._slice_value(vlm_resolution, idx, 384),
+            vlm_video_resolution=cls._slice_value(vlm_video_resolution, idx, 384),
+            max_length=cls._slice_value(max_length, idx, 512),
+            formula=cls._slice_value(formula, idx, ""),
+            thinking=cls._slice_value(thinking, idx, False),
+            mtp=cls._slice_value(mtp, idx, "auto"),
+            escape_parentheses=cls._slice_value(escape_parentheses, idx, False),
+            sampling_mode=cls._slice_mapping(sampling_mode, idx),
+            seed=cls._slice_value(seed, idx, None),
+            video_fps=cls._slice_value(video_fps, idx, 24.0),
+            sample_fps=cls._slice_value(sample_fps, idx, 2.0),
+            visual_fusion_config=cls._slice_value(visual_fusion_config, idx, None),
+            response_schema=cls._slice_value(response_schema, idx, None),
+            model_state=cls._slice_value(model_state, idx, None),
+            schema_repair_retries=cls._slice_value(schema_repair_retries, idx, 1),
+            repetition_stop_tokens=cls._slice_value(repetition_stop_tokens, idx, 128),
+            max_thinking_tokens=cls._slice_value(max_thinking_tokens, idx, 0),
+        ) for idx in range(batch_count))
+        return fingerprints[0] if batch_count == 1 else fingerprints
 
     @classmethod
     def execute(
@@ -461,6 +553,108 @@ class UC_TextGenerate(io.ComfyNode):
         max_thinking_tokens=0,
         **extra_kwargs,
     ) -> io.NodeOutput:
+        batch_count = cls._compute_batch_count(
+            (
+                clip,
+                prompt,
+                system_prompt,
+                vlm_resolution,
+                max_length,
+                formula,
+                thinking,
+                mtp,
+                escape_parentheses,
+                visual_fusion_config,
+                response_schema,
+                video,
+                video_fps,
+                sample_fps,
+                vlm_video_resolution,
+                seed,
+                model_state,
+                schema_repair_retries,
+                repetition_stop_tokens,
+                max_thinking_tokens,
+                *extra_kwargs.values(),
+            ),
+            (sampling_mode, image_inputs, videos, audios),
+        )
+
+        out_texts = []
+        out_seeds = []
+        out_thinkings = []
+        out_states = []
+
+        for idx in range(batch_count):
+            model_management.throw_exception_if_processing_interrupted()
+            turn_video = cls._trim_video_chunk_metadata(cls._slice_value(video, idx, None), idx)
+            turn_videos = cls._slice_mapping(videos, idx)
+            if isinstance(turn_videos, dict):
+                turn_videos = {k: cls._trim_video_chunk_metadata(v, idx) for k, v in turn_videos.items()}
+            turn_extra = {k: cls._slice_value(v, idx, None) for k, v in extra_kwargs.items()}
+            generated_text, used_seed, thinking_text, final_state = cls._execute_single(
+                clip=cls._slice_value(clip, idx, None),
+                prompt=cls._slice_value(prompt, idx, ""),
+                system_prompt=cls._slice_value(system_prompt, idx, ""),
+                vlm_resolution=cls._slice_value(vlm_resolution, idx, 384),
+                max_length=cls._slice_value(max_length, idx, 512),
+                sampling_mode=cls._slice_mapping(sampling_mode, idx),
+                formula=cls._slice_value(formula, idx, ""),
+                thinking=cls._slice_value(thinking, idx, False),
+                mtp=cls._slice_value(mtp, idx, "auto"),
+                escape_parentheses=cls._slice_value(escape_parentheses, idx, False),
+                image_inputs=cls._slice_mapping(image_inputs, idx),
+                visual_fusion_config=cls._slice_value(visual_fusion_config, idx, None),
+                response_schema=cls._slice_value(response_schema, idx, None),
+                video=turn_video,
+                video_fps=cls._slice_value(video_fps, idx, 24.0),
+                sample_fps=cls._slice_value(sample_fps, idx, 2.0),
+                vlm_video_resolution=cls._slice_value(vlm_video_resolution, idx, 384),
+                videos=turn_videos,
+                audios=cls._slice_mapping(audios, idx),
+                seed=cls._slice_value(seed, idx, None),
+                model_state=cls._slice_value(model_state, idx, None),
+                schema_repair_retries=cls._slice_value(schema_repair_retries, idx, 1),
+                repetition_stop_tokens=cls._slice_value(repetition_stop_tokens, idx, 128),
+                max_thinking_tokens=cls._slice_value(max_thinking_tokens, idx, 0),
+                **turn_extra,
+            )
+            out_texts.append(generated_text)
+            out_seeds.append(used_seed)
+            out_thinkings.append(thinking_text)
+            out_states.append(final_state)
+
+        return io.NodeOutput(out_texts, out_seeds, out_thinkings, out_states)
+
+    @classmethod
+    def _execute_single(
+        cls,
+        clip,
+        prompt,
+        system_prompt,
+        vlm_resolution,
+        max_length,
+        sampling_mode,
+        formula="",
+        thinking=False,
+        mtp="auto",
+        escape_parentheses=False,
+        image_inputs=None,
+        visual_fusion_config=None,
+        response_schema=None,
+        video=None,
+        video_fps=24.0,
+        sample_fps=2.0,
+        vlm_video_resolution=384,
+        videos=None,
+        audios=None,
+        seed=None,
+        model_state=None,
+        schema_repair_retries=1,
+        repetition_stop_tokens=128,
+        max_thinking_tokens=0,
+        **extra_kwargs,
+    ):
         if clip is None:
             raise RuntimeError("ERROR: CLIP/TextEncoder input is invalid: None")
 
@@ -1090,7 +1284,7 @@ class UC_TextGenerate(io.ComfyNode):
                 logging.warning("[UC_TextGenerate] Ignoring escape_parentheses because response_schema is connected; escaping parentheses produces invalid JSON.")
             else:
                 generated_text = generated_text.replace("(", r"\(").replace(")", r"\)")
-        return io.NodeOutput(generated_text, used_seed, thinking_text, final_state)
+        return generated_text, used_seed, thinking_text, final_state
 
 
 class UC_TextGenerateQwen35SystemPrompt(io.ComfyNode):

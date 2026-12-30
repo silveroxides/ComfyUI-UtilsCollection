@@ -371,6 +371,9 @@ def test_node_schema():
     assert seg_schema.outputs[11].id == "scene_cuts"
     assert seg_schema.outputs[11].is_output_list is False
     assert seg_schema.outputs[11].tooltip
+    assert seg_schema.outputs[12].id == "vlm_frames_list"
+    assert seg_schema.outputs[12].is_output_list is True
+    assert seg_schema.outputs[12].tooltip
 
     # Test split_h3_video_components_into_segments with megapixels=0.0 preserves resolution
     import types
@@ -385,7 +388,9 @@ def test_node_schema():
 
     # Test UC_H3RefVideoSegments.execute returns durations list, scene_cuts_list, full-video scene_cuts, and UI range preview
     seg_out = UC_H3RefVideoSegments.execute(vid, megapixels=0.0, segment_count=1, enable_whisper=False)
-    assert len(seg_out.args) == 12
+    assert len(seg_out.args) == 13
+    assert seg_out.args[12][0].shape[0] == 24
+    assert getattr(seg_out.args[12][0], "_uc_padded_frames", None) == 0
     assert seg_out.args[10] == ["[]"]
     assert seg_out.args[11] == "[]"
     assert seg_out.ui == {"h3_reference_range": [{"start_frame": 0, "source_end_frame": 23, "length": 39, "padded_frames": 15, "source_seconds": 1.0, "segment_count": 1, "width": 120, "height": 60}]}
@@ -436,8 +441,9 @@ def test_node_schema():
     assert f_trim[0].shape[0] == 124 and f_trim[1].shape[0] == 90
     assert a_trim[1]["waveform"].shape[-1] == ((round(90 / 24 * 32000) + 799) // 800) * 800
     assert v_trim[0].get_components().images.shape[0] == 124
-    assert v_trim[1].get_components().images.shape[0] == 85
+    assert v_trim[1].get_components().images.shape[0] == 76
     assert getattr(v_trim[1], "_uc_overlap_frames", None) == 0
+    assert getattr(v_trim[1], "_uc_padded_frames", None) == 0
 
     # Verify scene_cut_snap snaps strictly to neighboring 17k+5 candidates within tolerance, handles dark cuts, and rejects single-frame flashes
     frames_345 = torch.zeros(345, 32, 32, 3)

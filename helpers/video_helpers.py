@@ -820,7 +820,7 @@ def _suppress_close_scene_cuts(cuts: list[tuple[int, float]], min_gap_frames: in
     return kept
 
 
-def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5, duration_seconds: float = 0.0, start_at_timestamp: float = 0.0, segment_count: int = 0, overlap_frames: int = 22, whisper_model: Any = None, timestamp_format: str = "00.000s", enable_whisper: bool = True, *, return_trim_metadata: bool = False, return_preview: bool = False, cache_large_clips: bool = False, trim_video_list_overlap: bool = False, scene_cut_snap: Any = "disabled", return_scene_cuts: bool = False, scene_cut_min_gap_seconds: float = 0.71):
+def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5, duration_seconds: float = 0.0, start_at_timestamp: float = 0.0, segment_count: int = 0, overlap_frames: int = 22, whisper_model: Any = None, timestamp_format: str = "00.000s", enable_whisper: bool = True, *, return_trim_metadata: bool = False, return_preview: bool = False, cache_large_clips: bool = False, trim_video_list_overlap: bool = False, scene_cut_snap: Any = "disabled", return_scene_cuts: bool = False, scene_cut_min_gap_seconds: float = 0.71, return_vlm_frames: bool = False):
     """Split reference video components across sequential H3 windows with exact overlap and trailing-padding tracking."""
 
     from comfy_api.latest import InputImpl
@@ -916,6 +916,7 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
         audio_list = []
         length_list = []
         video_list = []
+        vlm_frames_list = []
         transcript_list = []
         trim_trailing_list = []
         scene_cuts_list = []
@@ -947,29 +948,34 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
 
             audio = {"waveform": audio_samples, "sample_rate": 32000, "_uc_overlap_frames": int(seg_overlap), "_uc_padded_frames": int(padded_frames)}
             t_audio = transcribe_reference_audio(whisper_model, components.audio, audio, timestamp_format, seg_length) if enable_whisper else ""
-            video_frames = frames
+            vlm_end = max(1, int(frames.shape[0]) - int(padded_frames)) if padded_frames > 0 else int(frames.shape[0])
+            vlm_start = int(seg_overlap) if (trim_video_list_overlap and seg_overlap > 0 and vlm_end > seg_overlap) else 0
+            video_frames = frames[vlm_start:vlm_end]
             video_audio = audio
-            video_overlap = int(seg_overlap)
-            if trim_video_list_overlap and seg_overlap > 0 and frames.shape[0] > seg_overlap:
-                video_frames = frames[seg_overlap:]
-                audio_skip = round(seg_overlap / 24 * 32000)
-                video_audio = {"waveform": audio["waveform"][..., audio_skip:], "sample_rate": 32000}
-                video_overlap = 0
+            video_overlap = 0 if vlm_start > 0 else int(seg_overlap)
+            video_padded = max(0, int(padded_frames) - (int(frames.shape[0]) - vlm_end))
+            if vlm_start > 0 or vlm_end < int(frames.shape[0]):
+                audio_start = round(vlm_start / 24 * 32000)
+                audio_end = round(vlm_end / 24 * 32000)
+                video_audio = {"waveform": audio["waveform"][..., audio_start:audio_end], "sample_rate": 32000}
             prep_video = encode_keyframe_optimized_video_clip(images=video_frames, fps=24.0, audio=video_audio)
             frames._uc_overlap_frames = int(seg_overlap)
             frames._uc_padded_frames = int(padded_frames)
+            video_frames._uc_overlap_frames = video_overlap
+            video_frames._uc_padded_frames = video_padded
             seg_len_obj = _H3SegmentInt(seg_length)
             seg_len_obj._uc_overlap_frames = int(seg_overlap)
             seg_len_obj._uc_padded_frames = int(padded_frames)
             try:
                 prep_video._uc_overlap_frames = video_overlap
-                prep_video._uc_padded_frames = int(padded_frames)
+                prep_video._uc_padded_frames = video_padded
             except Exception:
                 pass
             frames_list.append(frames)
             audio_list.append(audio)
             length_list.append(seg_len_obj)
             video_list.append(prep_video)
+            vlm_frames_list.append(video_frames)
             transcript_list.append(t_audio)
             trim_trailing_list.append(int(padded_frames))
             if return_scene_cuts:
@@ -981,7 +987,7 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
                         if non_overlap.shape[2] != 128 or non_overlap.shape[3] != 128:
                             non_overlap = F.interpolate(non_overlap, size=(128, 128), mode="bilinear", align_corners=False)
                         full_thumb_slices.append(non_overlap.movedim(1, -1))
-                real_video_len = max(0, int(video_frames.shape[0]) - int(padded_frames))
+                real_video_len = max(0, int(video_frames.shape[0]) - video_padded)
                 if real_video_len >= 3:
                     raw_cuts = [(cut_frame, score) for cut_frame, score in _detect_h3_scene_cuts(video_frames[:real_video_len]) if 0 < cut_frame < real_video_len]
                     min_gap_frames = max(0, round(max(0.0, float(scene_cut_min_gap_seconds)) * 24.0))
@@ -1050,7 +1056,9 @@ def split_h3_video_components_into_segments(video: Any, megapixels: float = 0.5,
     else:
         base_out = (frames_list, audio_list, out_w, out_h, length_list, video_list, transcript_list)
     if return_scene_cuts:
-        return (*base_out, scene_cuts_list, full_scene_cuts)
+        base_out = (*base_out, scene_cuts_list, full_scene_cuts)
+    if return_vlm_frames:
+        return (*base_out, vlm_frames_list)
     return base_out
 
 

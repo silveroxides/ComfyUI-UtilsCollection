@@ -91,7 +91,7 @@ def test_global_and_inline_formula_routes_evaluate_their_image_expressions(monke
     global_result = textgen_nodes.UC_TextGenerate.execute(Clip(), "describe", "", 0, 12, {"sampling_mode": "off"}, formula="a + b", image_inputs=images)
     inline_result = textgen_nodes.UC_TextGenerate.execute(Clip(), "compare |a + b|", "", 0, 12, {"sampling_mode": "off"}, image_inputs=images)
 
-    assert global_result.args[:3] == inline_result.args[:3] == ("decoded", 0, "")
+    assert global_result.args[:3] == inline_result.args[:3] == (["decoded"], [0], [""])
     assert calls == [("a + b", {"image_input_1", "image_input_2", "a", "b"}), ("a + b", {"image_input_1", "image_input_2", "a", "b"})]
 
 
@@ -269,7 +269,7 @@ def test_text_generate_routes_video_and_images_through_qwen3vl_video_generation(
     monkeypatch.setattr(textgen_nodes, "generate_qwen3vl_video", generate)
     result = textgen_nodes.UC_TextGenerate.execute(_GenerateClip("qwen3vl_8b"), "describe image_input_1", "", 384, 12, {"sampling_mode": "off"}, image_inputs={"image1": image}, video=torch.zeros((24, 4, 4, 3)), video_fps=24.0, sample_fps=2.0, vlm_video_resolution=256)
 
-    assert result.args[:3] == ("decoded", 0, "")
+    assert result.args[:3] == (["decoded"], [0], [""])
     assert captured["prompt"].startswith("<|im_start|>user\nVIDEO_BLOCK")
     assert textgen_nodes.MODEL_TEMPLATES["qwen3vl"]["visual_token"] in captured["prompt"]
     assert len(captured["images"]) == 1
@@ -393,9 +393,9 @@ def test_qwen35_video_generation_supports_primary_visual_blocks_and_mrope():
     clip = Clip()
     output, seed, thinking_out, _state = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 384, 12, {"sampling_mode": "off"}, image_inputs={"image_1": torch.ones((1, 32, 32, 3))}, video=torch.zeros((2, 32, 32, 3)), vlm_video_resolution=0).args
 
-    assert output == "decoded:[9]"
-    assert seed == 0
-    assert thinking_out == ""
+    assert output == ["decoded:[9]"]
+    assert seed == [0]
+    assert thinking_out == [""]
     embeds, forwarded = model.transformer.generated
     assert embeds.shape[1] == 12
     assert embeds[0, 1:5, 0].tolist() == [3.0, 3.0, 3.0, 3.0]
@@ -496,8 +496,8 @@ def test_text_generate_parenthesis_escaping_is_optional_and_final():
     clip.decode = lambda *args, **kwargs: "plain (Overwatch), (banana)"
     common = (clip, "hello", "", 0, 12, {"sampling_mode": "off"})
 
-    assert textgen_nodes.UC_TextGenerate.execute(*common).args[:3] == ("plain (Overwatch), (banana)", 0, "")
-    assert textgen_nodes.UC_TextGenerate.execute(*common, escape_parentheses=True).args[:3] == (r"plain \(Overwatch\), \(banana\)", 0, "")
+    assert textgen_nodes.UC_TextGenerate.execute(*common).args[:3] == (["plain (Overwatch), (banana)"], [0], [""])
+    assert textgen_nodes.UC_TextGenerate.execute(*common, escape_parentheses=True).args[:3] == ([r"plain \(Overwatch\), \(banana\)"], [0], [""])
 
 
 class _GenerateClip:
@@ -539,7 +539,7 @@ def test_text_generate_delegates_image_sizing_to_shared_vlm_helper(monkeypatch, 
 def test_text_generate_disconnected_or_off_uses_original_generation_path(config):
     clip = _GenerateClip()
     result = textgen_nodes.UC_TextGenerate.execute(clip, "hello", "", 0, 12, {"sampling_mode": "off"}, image_inputs={}, visual_fusion_config=config)
-    assert result.args[:3] == ("decoded", 0, "")
+    assert result.args[:3] == (["decoded"], [0], [""])
     assert len(clip.tokenize_calls) == len(clip.generate_calls) == 1
     assert clip.generate_calls[0][1]["max_length"] == 12
 
@@ -552,7 +552,7 @@ def test_text_generate_retries_blank_sampled_outputs_and_returns_successful_seed
 
     result = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 0, 12, sampling, image_inputs={}, visual_fusion_config=None)
 
-    assert result.args[:3] == ("caption", 43, "")
+    assert result.args[:3] == (["caption"], [43], [""])
     assert [call[1]["seed"] for call in clip.generate_calls] == [41, 42, 43]
 
 
@@ -564,7 +564,7 @@ def test_text_generate_retry_seed_wraps_at_unsigned_64_bit_limit():
 
     result = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 0, 12, sampling, image_inputs={}, visual_fusion_config=None)
 
-    assert result.args[:3] == ("caption", 0, "")
+    assert result.args[:3] == (["caption"], [0], [""])
     assert [call[1]["seed"] for call in clip.generate_calls] == [0xFFFFFFFFFFFFFFFF, 0]
 
 
@@ -574,7 +574,7 @@ def test_text_generate_does_not_retry_deterministic_blank_output():
 
     result = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 0, 12, {"sampling_mode": "off", "empty_response_retries": 4}, image_inputs={}, visual_fusion_config=None)
 
-    assert result.args[:3] == ("", 0, "")
+    assert result.args[:3] == ([""], [0], [""])
     assert len(clip.generate_calls) == 1
 
 
@@ -888,9 +888,9 @@ def test_text_generate_response_schema_conformance_and_node_execution():
             return '"summary":{"caption":"Auto prefill"},"items":[{"label":"object","caption":"Box","bbox":[100,200,300,400],"palette":["#abcdef"]}],"bbox_coord_space":"normalized_1000","bbox_format":"yxyx"} trailing'
 
     out_text, out_seed, out_thinking, _state = textgen_nodes.UC_TextGenerate.execute(FakeClip(), "analyze", "", 384, 128, {"sampling_mode": "off"}, thinking=False, response_schema=schema).args
-    assert out_seed == 0
-    assert out_thinking == ""
-    out_obj = json.loads(out_text)
+    assert out_seed == [0]
+    assert out_thinking == [""]
+    out_obj = json.loads(out_text[0])
     assert out_obj["summary"]["caption"] == "Auto prefill"
     assert out_obj["items"][0]["bbox"] == [100, 200, 300, 400]
 
@@ -967,7 +967,7 @@ def test_text_generate_supports_gemma4_media_thinking_and_tree_mtp():
 
     text, seed, thinking, _state = textgen_nodes.UC_TextGenerate.execute(clip, "describe media", "Be brief.", 0, 64, {"sampling_mode": "off"}, thinking=True, mtp="tree4s1m8", video=vid1, video_fps=24.0, videos={"video1": vid2}, audios={"audio1": aud}, image_inputs={"image1": img}).args
 
-    assert (text, seed, thinking) == ("Final answer", 0, "Step one.")
+    assert (text, seed, thinking) == (["Final answer"], [0], ["Step one."])
     tok_prompt, tok_kwargs = clip.tokenize_calls[0]
     assert tok_prompt == "describe media"
     assert tok_kwargs["skip_template"] is False
@@ -1072,8 +1072,8 @@ def test_text_generate_max_thinking_tokens_cutoff_and_continuation():
     assert clip.generate_calls[1][1]["max_length"] == 60
     assert clip.generate_calls[1][1]["state"] is clip.generate_calls[0][1]["state"]
     assert clip.phase_had_pending == [False, True]
-    assert json.loads(out[0]) == {"ok": True}
-    assert out[2] == "first draft plan still"
+    assert json.loads(out[0][0]) == {"ok": True}
+    assert out[2] == ["first draft plan still"]
 
     early_clip = _StatefulThinkingClip(
         phases=[[30, 31, 32]],
@@ -1085,8 +1085,8 @@ def test_text_generate_max_thinking_tokens_cutoff_and_continuation():
     )
     early_out = textgen_nodes.UC_TextGenerate.execute(early_clip, "check", "", 0, 64, {"sampling_mode": "off"}, thinking=True, max_thinking_tokens=10, response_schema=schema).args
     assert len(early_clip.generate_calls) == 1
-    assert json.loads(early_out[0]) == {"ok": True}
-    assert early_out[2] == "quick check"
+    assert json.loads(early_out[0][0]) == {"ok": True}
+    assert early_out[2] == ["quick check"]
 
     assert textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="hi", thinking=True, max_thinking_tokens=0) != textgen_nodes.UC_TextGenerate.fingerprint_inputs(prompt="hi", thinking=True, max_thinking_tokens=512)
 
@@ -1111,7 +1111,7 @@ def test_qwen3vl_video_caps_frames_supports_multi_video_and_rejects_audio(monkey
     assert "Video 2:" in captured["prompt"]
     assert captured["prompt"].rstrip().endswith("<think>")
     assert isinstance(captured["video_frames"], list) and len(captured["video_frames"]) == 2
-    assert (text, thinking) == ("", "cut off reasoning")
+    assert (text, thinking) == ([""], ["cut off reasoning"])
 
 
 def test_text_generate_exposes_top_level_seed_with_control_after_generate():
@@ -1132,8 +1132,8 @@ def test_text_generate_seed_prefers_top_level_zero_over_sampling_fallback():
     clip = _GenerateClip()
     clip.decode = lambda *args, **kwargs: "ok"
     result = textgen_nodes.UC_TextGenerate.execute(clip, "describe", "", 0, 12, {"sampling_mode": "on", "seed": 99, "empty_response_retries": 0}, image_inputs={}, seed=0)
-    assert result.args[:3] == ("ok", 0, "")
-    assert isinstance(result.args[3], comfy.model_state.ModelState)
+    assert result.args[:3] == (["ok"], [0], [""])
+    assert isinstance(result.args[3][0], comfy.model_state.ModelState)
     assert clip.generate_calls[0][1]["seed"] == 0
 
 
@@ -1157,9 +1157,9 @@ def test_text_generate_model_state_continuation_contract(monkeypatch):
     qwen_clip = _GenerateClip("qwen35_9b")
     res = textgen_nodes.UC_TextGenerate.execute(qwen_clip, "follow up", "ignored system", 0, 12, {"sampling_mode": "off"}, model_state=prior)
     assert "<|im_start|>system" not in qwen_clip.tokenize_calls[0][0]
-    assert isinstance(res.args[3], comfy.model_state.ModelState)
-    assert res.args[3] is not prior
-    assert qwen_clip.generate_calls[0][1]["state"] is res.args[3]
+    assert isinstance(res.args[3][0], comfy.model_state.ModelState)
+    assert res.args[3][0] is not prior
+    assert qwen_clip.generate_calls[0][1]["state"] is res.args[3][0]
 
     gemma_clip = _GenerateClip("gemma4")
     textgen_nodes.UC_TextGenerate.execute(gemma_clip, "follow up", "ignored system", 0, 12, {"sampling_mode": "off"}, model_state=prior)
@@ -1280,7 +1280,7 @@ def test_text_generate_schema_repair_retries():
     assert len(clip_invalid.generate_calls) == 2
     assert "$.color:" in clip_invalid.tokenize_calls[1][0]
     assert not clip_invalid.tokenize_calls[1][0].startswith("<|im_end|>")
-    assert res_invalid.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_invalid.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
 
     clip_think = _RepairClip(["<think>still thinking", '"color":"red","count":2,"label":"ok!"}'])
     res_think = textgen_nodes.UC_TextGenerate.execute(clip_think, "pick", "", 0, 16, {"sampling_mode": "off"}, thinking=True, response_schema=schema, schema_repair_retries=1)
@@ -1290,26 +1290,26 @@ def test_text_generate_schema_repair_retries():
     assert repair_tok_kwargs["thinking"] is False
     assert repair_prompt.startswith("\n</think>")
     assert textgen_nodes.MODEL_TEMPLATES["qwen35"]["suppress_thinking"] in repair_prompt
-    assert clip_think.generate_calls[1][1]["state"] is res_think.args[3]
+    assert clip_think.generate_calls[1][1]["state"] is res_think.args[3][0]
     assert clip_think.generate_calls[1][1]["state"] is not clip_think.generate_calls[0][1]["state"]
-    assert res_think.args[0] == '{"color":"red","count":2,"label":"ok!"}'
-    assert res_think.args[2] == "still thinking"
+    assert res_think.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
+    assert res_think.args[2] == ["still thinking"]
 
     clip_no_pending = _RepairClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], set_pending=False)
     res_no_pending = textgen_nodes.UC_TextGenerate.execute(clip_no_pending, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=1)
     assert len(clip_no_pending.generate_calls) == 2
-    assert res_no_pending.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_no_pending.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
 
     clip_q35_think = _RepairClip(['draft reasoning\n</think>\n{"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], set_pending=False)
     res_q35_think = textgen_nodes.UC_TextGenerate.execute(clip_q35_think, "pick", "", 0, 16, {"sampling_mode": "off"}, thinking=True, response_schema=schema, schema_repair_retries=1)
     assert '<think>\ndraft reasoning</think>\n{"color":"green","label":"x"}' in clip_q35_think.tokenize_calls[1][0]
-    assert res_q35_think.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_q35_think.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
 
     clip_q3vl_think = _RepairClip(["<think>still thinking", '"color":"red","count":2,"label":"ok!"}'], set_pending=False, clip_name="qwen3vl_8b")
     res_q3vl_think = textgen_nodes.UC_TextGenerate.execute(clip_q3vl_think, "pick", "", 0, 1, {"sampling_mode": "off"}, thinking=True, response_schema=schema, schema_repair_retries=1)
     q3vl_repair_prompt = clip_q3vl_think.tokenize_calls[1][0]
     assert q3vl_repair_prompt.count("<think>") == q3vl_repair_prompt.count("</think>")
-    assert res_q3vl_think.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_q3vl_think.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
 
     clip_g4 = _RepairClip(['{"color":"green","label":"x"}', '{"color":"red","count":2,"label":"ok!"}'], set_pending=False, clip_name="gemma4")
     res_g4 = textgen_nodes.UC_TextGenerate.execute(clip_g4, "Describe.", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=1)
@@ -1319,7 +1319,7 @@ def test_text_generate_schema_repair_retries():
     assert g4_repair_prompt.startswith('<|turn>user\nDescribe.<turn|>\n<|turn>model\n{"color":"green","label":"x"}<turn|>\n<|turn>user\nYour previous JSON')
     assert g4_repair_prompt.endswith("<turn|>\n<|turn>model\n")
     assert not any(bad in g4_repair_prompt for bad in ("<start_of_turn>", "<end_of_turn>", "<think>"))
-    assert res_g4.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_g4.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
 
     clip_g4_think_img = _RepairClip(['<think>\ndraft thought</think>\n{"color":"green","label":"x"}', '{"color":"red","count":2,"label":"ok!"}'], set_pending=False, clip_name="gemma4")
     res_g4_think_img = textgen_nodes.UC_TextGenerate.execute(clip_g4_think_img, "Describe.", "Be brief.", 0, 16, {"sampling_mode": "off"}, thinking=True, image_inputs={"image1": torch.zeros((1, 2, 2, 3))}, response_schema=schema, schema_repair_retries=1)
@@ -1329,12 +1329,12 @@ def test_text_generate_schema_repair_retries():
     assert g4_think_prompt.startswith('<|turn>system\n<|think|>\nBe brief.<turn|>\n<|turn>user\nDescribe.\n\n<|image><|image|><image|>\n\n<turn|>\n<|turn>model\n<|channel>thought\ndraft thought<channel|>{"color":"green","label":"x"}<turn|>\n<|turn>user\nYour previous JSON')
     assert g4_think_prompt.endswith("<turn|>\n<|turn>model\n")
     assert not any(bad in g4_think_prompt for bad in ("<start_of_turn>", "<end_of_turn>", "<think>"))
-    assert res_g4_think_img.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_g4_think_img.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
 
     clip_g4_video = _RepairClip(['{"color":"green","label":"x"}', '{"color":"red","count":2,"label":"ok!"}'], set_pending=False, clip_name="gemma4")
     res_g4_video = textgen_nodes.UC_TextGenerate.execute(clip_g4_video, "Describe.", "", 0, 16, {"sampling_mode": "off"}, video=torch.zeros((2, 2, 2, 3)), response_schema=schema, schema_repair_retries=1)
     assert len(clip_g4_video.generate_calls) == 1
-    assert res_g4_video.args[0] == '{"color":"green","label":"x"}'
+    assert res_g4_video.args[0] == ['{"color":"green","label":"x"}']
 
     clip_repeat = _RepairClip(['"color":"green","label":"x"}', '"color":"green","label":"x"}', '"color":"green","label":"x"}'], set_pending=False)
     textgen_nodes.UC_TextGenerate.execute(clip_repeat, "pick", "", 0, 16, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=4)
@@ -1345,15 +1345,15 @@ def test_text_generate_schema_repair_retries():
     assert len(clip_replace.generate_calls) == 3
     assert '"label":"first"' not in clip_replace.tokenize_calls[2][0]
     assert '"label":"second"' in clip_replace.tokenize_calls[2][0]
-    assert res_replace.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_replace.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
 
     from utils_collection_textgen_test.helpers import image_layout_schema_helpers, json_helpers, minimax_h3_response_schema_helpers
 
     clip_escape = _RepairClip([r'"color":"red","count":1,"label":"ok \(1\)"}'
                                '\n'])
     res_escape = textgen_nodes.UC_TextGenerate.execute(clip_escape, "pick", "", 0, 16, {"sampling_mode": "off"}, escape_parentheses=True, response_schema=schema, schema_repair_retries=1)
-    assert res_escape.args[0] == '{"color":"red","count":1,"label":"ok (1)"}'
-    assert r"\(" not in res_escape.args[0]
+    assert res_escape.args[0] == ['{"color":"red","count":1,"label":"ok (1)"}']
+    assert r"\(" not in res_escape.args[0][0]
     repaired_obj, repaired_ok = textgen_helpers._try_extract_balanced_json('{"a": "<Subject 1> \\(S1\\)"\n"b": "next",}')
     assert repaired_ok and repaired_obj == {"a": "<Subject 1> (S1)", "b": "next"}
     bad_json_err = textgen_helpers.diagnose_response_schema_errors('{"a": ]}', schema)
@@ -1408,7 +1408,7 @@ def test_text_generate_schema_repair_retries():
     # Clamp stateful repair max_length when saved cache headroom fits min_viable (40960 - 29500 - 1 - 1 - 32 = 11426 < 12888).
     clip_clamp = _CapacityClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], capacity=40960, length=29500)
     res_clamp = textgen_nodes.UC_TextGenerate.execute(clip_clamp, "pick", "", 0, 12888, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=2)
-    assert res_clamp.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_clamp.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
     assert len(clip_clamp.generate_calls) == 2
     assert clip_clamp.generate_calls[1][1]["max_length"] < 12888
     assert clip_clamp.generate_calls[1][1]["max_length"] > 10000
@@ -1417,7 +1417,7 @@ def test_text_generate_schema_repair_retries():
     # Switch to fresh stateless cache when saved cache headroom is below min_viable.
     clip_tight = _CapacityClip(['"color":"green","label":"x"}', '"color":"red","count":2,"label":"ok!"}'], capacity=40960, length=40800)
     res_tight = textgen_nodes.UC_TextGenerate.execute(clip_tight, "pick", "", 0, 12888, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=2)
-    assert res_tight.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_tight.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
     assert len(clip_tight.generate_calls) == 2
     assert clip_tight.generate_calls[1][1]["max_length"] == 12888
     assert clip_tight.call_had_pending == [False, False]
@@ -1425,7 +1425,7 @@ def test_text_generate_schema_repair_retries():
     # Defensive fallback if Core still raises saved-cache capacity ValueError at runtime.
     clip_exc = _CapacityClip(['"color":"green","label":"x"}', '"unused_raised"', '"color":"red","count":2,"label":"ok!"}'], capacity=65536, length=1000, raise_on_idx=1)
     res_exc = textgen_nodes.UC_TextGenerate.execute(clip_exc, "pick", "", 0, 12888, {"sampling_mode": "off"}, response_schema=schema, schema_repair_retries=2)
-    assert res_exc.args[0] == '{"color":"red","count":2,"label":"ok!"}'
+    assert res_exc.args[0] == ['{"color":"red","count":2,"label":"ok!"}']
     assert len(clip_exc.generate_calls) == 3
     assert clip_exc.call_had_pending == [False, True, False]
     assert clip_exc.generate_calls[2][1]["max_length"] == 12888
@@ -1492,7 +1492,7 @@ def test_text_generate_early_stop_guards(monkeypatch):
     clip_json = _StreamClip({10: '"ok":true', 11: "}", 12: " trailing"}, [10, 11, 12])
     json_schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
     res_json = textgen_nodes.UC_TextGenerate.execute(clip_json, "p", "", 0, 16, {"sampling_mode": "off"}, mtp="on", response_schema=json_schema, schema_repair_retries=0)
-    assert res_json.args[0] == '{"ok":true}'
+    assert res_json.args[0] == ['{"ok":true}']
 
     grace_vocab = {10: '{"ok":true', 11: "}", **{20 + i: " x" for i in range(16)}}
     grace_clip = _StreamClip(grace_vocab, [])
