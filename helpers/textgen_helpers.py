@@ -641,6 +641,7 @@ def _normalize_lossless_schema_values(value: Any, schema: dict[str, Any] | None,
         if isinstance(props, dict):
             out = dict(value)
             required = schema.get("required") if isinstance(schema.get("required"), list) else []
+            required_set = set(required)
             for req_key in required:
                 if req_key in out or req_key not in props:
                     continue
@@ -654,6 +655,11 @@ def _normalize_lossless_schema_values(value: Any, schema: dict[str, Any] | None,
                     out[req_key] = item_index
             for key, prop_schema in props.items():
                 if key in out and isinstance(prop_schema, dict):
+                    if out[key] is None and key not in required_set:
+                        prop_type = prop_schema.get("type")
+                        if prop_type != "null" and not (isinstance(prop_type, list) and "null" in prop_type) and not (isinstance(prop_schema.get("enum"), list) and None in prop_schema["enum"]) and not any(isinstance(v, dict) and v.get("type") == "null" for k in ("anyOf", "oneOf") for v in (prop_schema.get(k) or [])):
+                            del out[key]
+                            continue
                     out[key] = _normalize_lossless_schema_values(out[key], prop_schema)
             return out
         return value

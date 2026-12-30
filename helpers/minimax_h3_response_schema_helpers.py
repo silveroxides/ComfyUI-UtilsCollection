@@ -2599,6 +2599,33 @@ def compile_h3_json_to_prompt_state(
 
     retention_lines = _renumber_h3_timeline_speakers(segments, definitions, retention_lines)
 
+    if config and config.get("audio_mode") == "audio_reuse":
+        sep_audio1_override = bool(config.get("separate_audio1_override", False))
+        music_stripped = non_diegetic_music.strip()
+        if not music_stripped.startswith("<Audio") and not (sep_audio1_override and music_stripped == "No additional music requested."):
+            reuse_audio_tag = ""
+            for rline in retention_lines:
+                rm = re.search(r"<Audio\s+(\d+)>\s*:\s*(?:fully_copy|partially_copy)\b", rline, re.IGNORECASE)
+                if rm:
+                    reuse_audio_tag = f"<Audio {int(rm.group(1))}>"
+                    break
+            if not reuse_audio_tag:
+                sm = re.match(r"^<Audio\s+(\d+)>", overall_soundscape.strip())
+                if sm:
+                    reuse_audio_tag = f"<Audio {int(sm.group(1))}>"
+            if not reuse_audio_tag:
+                for entry in definitions:
+                    dm = re.search(r"<Audio\s+(\d+)>", str(entry.get("subject_id") or entry.get("raw") or ""))
+                    if dm:
+                        reuse_audio_tag = f"<Audio {int(dm.group(1))}>"
+                        break
+            if not reuse_audio_tag:
+                reuse_audio_tag = "<Audio 1>"
+            if not music_stripped or re.fullmatch(r"(?:n/?a|none)\.?", music_stripped, re.IGNORECASE):
+                non_diegetic_music = f"{reuse_audio_tag} provides the reused music and soundtrack across the video."
+            else:
+                non_diegetic_music = f"{reuse_audio_tag} {music_stripped}"
+
     if compiler_mode == "base":
         base_state = default_h3_base_prompt_state()
         base_state["task"] = "T2VA"
