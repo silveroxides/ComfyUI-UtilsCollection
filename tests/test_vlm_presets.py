@@ -1335,12 +1335,12 @@ def test_minimax_h3_storyboard_t2va_contract():
 
 def test_minimax_h3_ref2va_attribute_transfer_variants_contracts():
     audio_copy = vlm_presets.system_instructions_vlm["video_timeline_minimax_h3_ref2va_attr_transfer_audio_copy"]
-    assert "<Audio 1>: fully_copy - source audio track is copied entirely" in audio_copy
+    assert "<Audio 1>: fully_copy - <Audio 1> is reused in full as the target video's complete final audio track." in audio_copy
     assert "[video editing + reference generation + audio reuse]" in audio_copy
     assert "The target video is an edited version of <Video 1>" in audio_copy
 
     audio_timbre = vlm_presets.system_instructions_vlm["video_timeline_minimax_h3_ref2va_attr_transfer_audio_timbre"]
-    assert "<Audio 1>: reference - vocal timbre and delivery guide speech of <Subject 1> (S1) without copying audio signal" in audio_timbre
+    assert "<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal." in audio_timbre
     assert "[video editing + reference generation + audio reference]" in audio_timbre
     assert "referencing vocal timbre from <Audio 1>" in audio_timbre
 
@@ -1529,7 +1529,7 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
             assert "for <Subject {N}> (S{N}) without audio signal copying." not in instruction, key
             assert "for <Subject {N}> (S1) without audio signal copying." not in instruction, key
             assert "for <Subject 1> (S1) without audio signal copying." not in instruction, key
-            assert "<Audio 1>: reference - vocal timbre and delivery guide speech" in instruction, key
+            assert "<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal." in instruction, key
 
         for key in ("video_timeline_minimax_h3_ref2va_attr_transfer_audio_copy", "video_timeline_minimax_h3_ref2va_attr_transfer_audio_timbre", "video_timeline_minimax_h3_ref2va_attr_transfer_no_audio", "video_timeline_minimax_h3_ref2va_attribute_transfer"):
             instruction = collection[key]

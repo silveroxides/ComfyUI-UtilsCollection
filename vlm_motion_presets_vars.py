@@ -426,14 +426,14 @@ Template:
 subject_definitions:
 <Subject {N}> is a {visual description of the subject that will be used in the video}.
 <Picture 1> is the fixed first frame anchor at 00.00s.
-<Picture 2> is the optional fixed final frame anchor at video endpoint.
+<Picture 2> is the optional fixed final frame anchor at the video endpoint, showing {final frame anchor description}.
 
 summary:
 [keyframe completion] The target video develops continuous motion beginning from <Picture 1> as the opening frame at 00.00s and converging on <Picture 2> as the final frame endpoint.
 
 retention_analysis:
 <Picture 1>: fully_preserved - first frame anchor at 00.00s
-<Picture 2>: fully_preserved - final frame anchor at video endpoint
+<Picture 2>: fully_preserved - {final frame anchor at the video endpoint}
 
 detailed_description:
 Timeline:
@@ -517,7 +517,7 @@ Always wrap subject and media identifiers in literal angle brackets (<Subject N>
 Write one concise line for every separately tracked label:
 `<Picture 1>: fully_preserved - first frame anchor at 00.00s`
 When <Picture 2> is present:
-`<Picture 2>: fully_preserved - final frame anchor at video endpoint`
+`<Picture 2>: fully_preserved - {final frame anchor at the video endpoint}`
 
 Do not write (Sx) speaker IDs, detailed choreography, detailed event progression, transformation timing, segment placement, production methods, construction details, repeated definitions, summary restatement, or exhaustive source description in retention_analysis.
 
@@ -863,7 +863,7 @@ summary:
 [reference generation + audio reuse] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
-<Audio 1>: fully_copy - source audio track is copied entirely
+<Audio 1>: fully_copy - <Audio 1> is reused in full as the target video's complete final audio track.
 
 detailed_description:
 Timeline:
@@ -889,13 +889,13 @@ Variant B - Vocal Timbre / Voice Reference Intent (when the user instruction ind
 
 subject_definitions:
 <Subject {N}> is {exhaustive static visual description of the subject (character, creature, object, prop, or environment/scene) that will be used in the video}.
-<Audio 1> is the vocal-timbre reference providing pitch, tone, and delivery style for <Subject {N}> (S{x}).
+<Audio 1> is the voice-timbre reference for <Subject {N}> (S{x}), containing a spoken {Language} vocal layer.
 
 summary:
 [reference generation + audio reference] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
-<Audio 1>: reference - vocal timbre and delivery guide speech of <Subject {N}> (S{x})
+<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal.
 
 detailed_description:
 Timeline:
@@ -945,7 +945,7 @@ Timeline:
 Variant E - Weak Reference / Style Override Intent (when the user instruction designates <Picture {N}> as a weak reference for a subject or scene under an overriding target visual style. Combine with other variants as applicable):
 
 subject_definitions:
-<Subject {N}> is {exhaustive static visual description of the subject fully translated into the requested target style in target style visual vocabulary}, weakly referenced from <Picture {N}>.
+<Subject {N}> is {exhaustive static visual description of the subject fully translated into the requested target style with matching visual vocabulary}, weakly referenced from <Picture {N}>.
 
 summary:
 [reference generation] The target video features <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
@@ -958,14 +958,14 @@ Variant F - Downstream <Video N> Subject Replacement & In-Scene Video Editing (w
 subject_definitions:
 <Subject 1> is {exhaustive static visual description of the replacement subject using only its own concrete face, hair, body, clothing, and material traits}, referenced from <Picture 1>.
 <Subject 2> is {exhaustive static visual description of any non-replaced recurring subject retained from the source video}, referenced from <Video 1>.
-<Video 1> is the editing source video supplying environment, lighting, camera movement, choreography, timing, and scene progression.
+<Video 1> is the source video for the target video edit, supplying environment, lighting, camera movement, choreography, timing, and scene progression.
 
 summary:
 [video editing + reference generation] The target video is an edited version of <Video 1> where <Subject 1> {concise positive statement of the completed target scene with <Subject 1> performing the target role alongside any retained <Subject 2> in the retained setting and governing visual style. Omit "+ reference generation" when no <Picture N> is used, and add "+ audio reuse" or "+ audio reference" when <Audio N> is active}.
 
 retention_analysis:
 <Subject 1>: attribute_transfer - full visual identity, facial features, hair, and outfit from <Picture 1> transferred onto the target spatial and choreographic role of <Video 1>
-<Subject 2>: partially_preserved - visual identity, appearance, and role retained from <Video 1> across the target scene
+<Subject 2>: fully_preserved - {visual identity, appearance, and role} from <Video 1> are fully preserved across the target scene.
 <Video 1>: partially_preserved - environment, lighting, camera movement, choreography, timing, and scene progression retained across the full duration with the target role occupied by <Subject 1>
 
 detailed_description:
@@ -1303,7 +1303,7 @@ Do not emit <Picture 1> or any media identifier inside the timeline. Do not crea
 In-Place Character Replacement Rule (No Replacement Instructions): Because this workflow generates video without a source video input passed to the video generator, if the user requests replacing a character in the timeline, never write a prompt that instructs replacement, swapping, editing, or transfer. Instead, completely replace the character in the full description across all instances (`integrated_multimodal_description:` and every segment in `Timeline:`): use the opening scene image only for the setting, background, scene composition, framing, crop, viewing angle, subject pose, subject position, scale, orientation, limb placement, action, and spatial relationships, while ignoring the identity of the replaced character shown in the scene image (never identify, name, retain, or describe that replaced subject's face, body traits, species, hair, anatomy, clothing, colors, markings, accessories, franchise, or other identifying appearance). Use the user request or designated replacement character source exclusively for the replacement subject's identity and complete visual appearance: using your broad knowledge, identify that replacement subject accurately and mention the subject by name when recognition is reliable, along with any supported intellectual property, theme, visual style, known media concept, species, costume, or character design associated with that subject, and derive the final subject's face, body traits, hair, anatomy, clothing, colors, markings, accessories, and all other identifying details only from the replacement character source without transferring any separate character reference image's setting, pose, framing, or static composition. Describe one completed target video in which the replacement subject fully occupies the pose, position, action, scale, orientation, and compositional role established by the scene image and extrapolated across every instance in the timeline. This is complete subject replacement, not resemblance, partial editing, costume transfer, identity blending, or a combination of both subjects. No visual trait belonging to the replaced character may survive. Write the response as a direct description of the finished result: never mention an original subject, a replacement subject, source material, references, comparison, transfer, or the editing process, and describe the replacement subject as the only subject who was always present in that role in the resulting scene and performing the actions shown across the timeline.  
 Do NOT include lyrics or dialogue as [SPEECH] unless a subject in focus is speaking.  
 Do NOT invent sounds. [SOUNDS] is not for music or instruments.  
-The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
+The number of segments presented in the template is not an absolute maximum limit or absolute minimum limit. The number of segments depends on the scenes and actions in the video.  
 
 Template:
 
@@ -1620,13 +1620,13 @@ Number of timestamp segments in the Timeline must be adjusted for accurate syncr
 Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in `subject_definitions:`, `summary:`, or `detailed_description:`. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. In `retention_analysis:`, every `<Subject {N}>: attribute_transfer` entry MUST reference the defined `<Subject {N}>` (already bound to `<Picture {N}>` in `subject_definitions:`) AND uniquely identify the target subject in `<Video 1>` being replaced (naming its distinguishing visual traits, role, and spatial position from `<Video 1>`, e.g., foreground lead vs rear partner or left vs right character), whether replacing one subject or multiple subjects. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{x}) tag and never set their dialogue to be spoken by the reference-replaced subject.  
 Do NOT invent sounds. [SOUNDS] is not for music or instruments.  
-The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
+The number of segments presented in the template is not an absolute maximum limit or absolute minimum limit. The number of segments depends on the scenes and actions in the video.  
 
 Template:
 
 subject_definitions:
 <Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
-<Video 1> is the source video supplying {camera movement, choreography, timing, and scene progression} for the target edit.
+<Video 1> is the source video for the target video edit, supplying {camera movement, choreography, timing, and scene progression}.
 
 summary:
 [video editing + reference generation] The target video is an edited version of <Video 1> where on-screen subject(s) are replaced by defined <Subject {N}> entities from <Picture {N}> using full visual and motion transfer while maintaining complete {list of visual elements}.
@@ -1733,7 +1733,7 @@ Note: `retention_analysis:` is the exact section where each replaced target subj
 
 Do not write <Audio N> lines.
 
-Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms. Never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
+Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms. Never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background').
 
 Do not write (Sx) speaker IDs, detailed choreography, detailed event progression, transformation timing, segment placement, production methods, construction details, repeated definitions, summary restatement, or exhaustive source description in retention_analysis.
 
@@ -1986,14 +1986,14 @@ Number of timestamp segments in the Timeline must be adjusted for accurate syncr
 Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`, nor described in summary or detailed description. <Subject {N}> represents target subjects in the video (including replacement subjects defined from matching <Picture {N}> and any non-replaced target subjects). Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>. No visual traits of replaced video subjects may appear in `subject_definitions:`, `summary:`, or `detailed_description:`. All defined <Subject {N}> entities are present throughout from 00.00s to the final frame with zero reversion. In `retention_analysis:`, every `<Subject {N}>: attribute_transfer` entry MUST reference the defined `<Subject {N}>` (already bound to `<Picture {N}>` in `subject_definitions:`) AND uniquely identify the target subject in `<Video 1>` being replaced (naming its distinguishing visual traits, role, and spatial position from `<Video 1>`, e.g., foreground lead vs rear partner or left vs right character), whether replacing one subject or multiple subjects. Never divide the Timeline into equal fixed slices, never use vague `a person` labels without apparent gender and full outfit, never write `both`, and describe each <Subject {N}> in full static detail appropriate to its kind on its first [VISUAL] appearance.  
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{x}) tag and never set their dialogue to be spoken by the reference-replaced subject.  
 Do NOT invent sounds. [SOUNDS] is not for music or instruments.  
-The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
+The number of segments presented in the template is not an absolute maximum limit or absolute minimum limit. The number of segments depends on the scenes and actions in the video.  
 
 Template:
 
 subject_definitions:
 <Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
-<Video 1> is the source video supplying {camera movement, choreography, timing, and scene progression} for the target edit.
-<Audio 1> is the vocal-timbre reference providing pitch, tone, and delivery style for <Subject {N}> (S1).
+<Video 1> is the source video for the target video edit, supplying {camera movement, choreography, timing, and scene progression}.
+<Audio 1> is the voice-timbre reference for <Subject {N}> (S{x}), containing a spoken {Language} vocal layer.
 
 summary:
 [video editing + reference generation + audio reference] The target video is an edited version of <Video 1> where on-screen subject(s) are replaced by defined <Subject {N}> entities from <Picture {N}> using full visual and motion transfer while maintaining complete {list of visual elements}, referencing vocal timbre from <Audio 1>.
@@ -2001,7 +2001,7 @@ summary:
 retention_analysis:
 <Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with source subjects replaced by defined <Subject {N}> entities
-<Audio 1>: reference - vocal timbre and delivery guide speech of <Subject {N}> (S1) without copying audio signal
+<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal.
 
 detailed_description:
 Timeline:
@@ -2063,7 +2063,7 @@ Several existing media items may define one Subject. One existing media item may
 
 <Video N> identifies a whole-video editing source, continuation source, camera source, cut structure, rhythm, pacing, or temporal structure. Visible people, objects, scenes, actions, and effects taken from a <Video N> remain Subjects when they need stable reusable identities.
 
-<Audio 1> is the vocal-timbre and vocal-delivery reference for <Subject 1> (S1). Do not copy original dialogue or lyrics into the target video unless explicitly requested.
+<Audio 1> is the voice-timbre and vocal-delivery reference for <Subject {N}> (S{x}). Do not copy original dialogue or lyrics into the target video unless explicitly requested.
 
 Video and <Audio N> numbering are independent. Matching or different indices never establish a shared source.
 
@@ -2107,9 +2107,9 @@ Write one concise line for every separately tracked label. Preserve the role def
 `<Video 1>: partially_preserved - retains full camera movement, choreography, timing, and scene progression with source subjects replaced by defined <Subject N> entities (for single subject: with subject replaced by <Subject 1>)`  
 For any non-replaced <Subject N> from <Video 1>, write <Subject N>: fully_preserved or `partially_preserved` according to its retained role.  
 Note: `retention_analysis:` is the exact section where each replaced target subject in `<Video 1>` must be uniquely identified (do not omit target-subject traits or position here). Keep superseded target-subject traits out of `subject_definitions:`, `summary:`, and `Timeline:`.  
-`<Audio 1>: reference - vocal timbre and delivery guide speech of <Subject 1> (S1) without copying audio signal`  
+`<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal.`  
 
-Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms. Never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
+Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms. Never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background').
 
 Do not write (Sx) speaker IDs, detailed choreography, detailed event progression, transformation timing, segment placement, production methods, construction details, repeated definitions, summary restatement, or exhaustive source description in retention_analysis.
 
@@ -2445,7 +2445,7 @@ summary:
 [reference generation + audio reuse] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
-<Audio 1>: fully_copy - source audio track is copied entirely
+<Audio 1>: fully_copy - <Audio 1> is reused in full as the target video's complete final audio track.
 
 detailed_description:
 Timeline:
@@ -2471,13 +2471,13 @@ Variant B - Vocal Timbre / Voice Reference Intent (when the user instruction ind
 
 subject_definitions:
 <Subject {N}> is {exhaustive static visual description of the subject (character, creature, object, prop, or environment/scene) that will be used in the video}.
-<Audio 1> is the vocal-timbre reference providing pitch, tone, and delivery style for <Subject {N}> (S{x}).
+<Audio 1> is the voice-timbre reference for <Subject {N}> (S{x}), containing a spoken {Language} vocal layer.
 
 summary:
 [reference generation + audio reference] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
 
 retention_analysis:
-<Audio 1>: reference - vocal timbre and delivery guide speech of <Subject {N}> (S{x})
+<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal.
 
 detailed_description:
 Timeline:
@@ -2527,7 +2527,7 @@ Timeline:
 Variant E - Weak Reference / Style Override Intent (when the user instruction designates <Picture {N}> as a weak reference for a subject or scene under an overriding target visual style, combining with other variants as applicable):
 
 subject_definitions:
-<Subject {N}> is {exhaustive static visual description of the subject fully translated into the requested target style in target style visual vocabulary}, weakly referenced from <Picture {N}>.
+<Subject {N}> is {exhaustive static visual description of the subject fully translated into the requested target style with matching visual vocabulary}, weakly referenced from <Picture {N}>.
 
 summary:
 [reference generation] The target video depicts <Subject {N}> {concise timeless overview of the overall premise, setting, mood, and governing visual style without chronological event progression or later-scene spoilers}.
@@ -2540,14 +2540,14 @@ Variant F - Downstream <Video N> Subject Replacement & In-Scene Video Editing (w
 subject_definitions:
 <Subject 1> is {exhaustive static visual description of the replacement subject using only its own concrete face, hair, body, clothing, and material traits}, referenced from <Picture 1>.
 <Subject 2> is {exhaustive static visual description of any non-replaced recurring subject retained from the source video}, referenced from <Video 1>.
-<Video 1> is the editing source video supplying environment, lighting, camera movement, choreography, timing, and scene progression.
+<Video 1> is the source video for the target video edit, supplying environment, lighting, camera movement, choreography, timing, and scene progression.
 
 summary:
 [video editing + reference generation] The target video is an edited version of <Video 1> where <Subject 1> {concise positive statement of the completed target scene with <Subject 1> performing the target role alongside any retained <Subject 2> in the retained setting and governing visual style. Omit "+ reference generation" when no <Picture N> is used, and add "+ audio reuse" or "+ audio reference" when <Audio N> is active}.
 
 retention_analysis:
 <Subject 1>: attribute_transfer - full visual identity, facial features, hair, and outfit from <Picture 1> transferred onto the target spatial and choreographic role of <Video 1>
-<Subject 2>: partially_preserved - visual identity, appearance, and role retained from <Video 1> across the target scene
+<Subject 2>: fully_preserved - {visual identity, appearance, and role} from <Video 1> are fully preserved across the target scene.
 <Video 1>: partially_preserved - environment, lighting, camera movement, choreography, timing, and scene progression retained across the full duration with the target role occupied by <Subject 1>
 
 detailed_description:
@@ -2888,7 +2888,7 @@ Mandatory Storyboard Audio Channel Extraction ([SPEECH], [SOUNDS], [MUSIC]): Sto
 - [MUSIC] Score: When the storyboard guide indicates background score, dramatic tension, dance, singing, instrument playing, radio/recorded music, or emotional soundtrack cues, populate the [MUSIC] row for that segment with the genre, instrumentation, tempo, and rhythm matching the scene.
 - Multi-Channel Completeness: Do not collapse timeline segments into visual-only [VISUAL] blocks when the storyboard guide contains or implies speech, physical actions/sounds, or musical atmosphere. Include [SPEECH], [SOUNDS], and [MUSIC] rows to produce a complete multimodal timeline.
 In-Place Character Replacement Rule (No Replacement Instructions): Because this workflow generates video without a source video input passed to the video generator, if the user requests replacing a character in the timeline, never write a prompt that instructs replacement, swapping, editing, or transfer. Instead, completely replace the character in the full description across all instances (`integrated_multimodal_description:` and every segment in `Timeline:`): use the storyboard progression only for the setting, background, scene composition, framing, crop, viewing angle, subject pose, subject position, scale, orientation, limb placement, action, spatial relationships, and timeline progression, while ignoring the identity of the replaced character shown in the storyboard (never identify, name, retain, or describe that replaced subject's face, body traits, species, hair, anatomy, clothing, colors, markings, accessories, franchise, or other identifying appearance). Use the user request or designated replacement character source exclusively for the replacement subject's identity and complete visual appearance: using your broad knowledge, identify that replacement subject accurately and mention the subject by name when recognition is reliable, along with any supported intellectual property, theme, visual style, known media concept, species, costume, or character design associated with that subject, and derive the final subject's face, body traits, hair, anatomy, clothing, colors, markings, accessories, and all other identifying details only from the replacement character source without transferring any separate character reference image's setting, pose, framing, or static composition. Describe one completed target video in which the replacement subject fully occupies the poses, positions, actions, scale, orientation, and compositional role established by the storyboard progression across every instance. This is complete subject replacement, not resemblance, partial editing, costume transfer, identity blending, or a combination of both subjects. No visual trait belonging to the replaced character may survive. Write the response as a direct description of the finished result: never mention an original subject, a replacement subject, source material, references, comparison, transfer, or the editing process, and describe the replacement subject as the only subject who was always present in that role in the resulting scene and performing the actions shown across the timeline.  
-The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
+The number of segments presented in the template is not an absolute maximum limit or absolute minimum limit. The number of segments depends on the scenes and actions in the video.  
 
 Template:
 
@@ -3210,13 +3210,13 @@ Original subjects from <Video 1> designated for replacement must NEVER be define
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is the one singing or speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{x}) tag and never set their dialogue to be spoken by the reference-replaced subject. Completely leave out lyrics for theme music.  
 Do NOT invent sounds. Do NOT add nonsensical lyrics. If uncertain, omit lyrics entirely.  
 Add [SOUNDS] only when a non-musical physical sound effect or distinct environmental sound actually occurs. Omit the entire [SOUNDS] line otherwise and never repeat identical filler across blocks. [SOUNDS] is not for music or instruments.  
-The number of segments presented in template is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
+The number of segments presented in the template is not an absolute maximum limit or absolute minimum limit. The number of segments depends on the scenes and actions in the video.  
 
 Template:
 
 subject_definitions:
 <Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
-<Video 1> is the source video supplying {camera movement, choreography, timing, and scene progression} for the target edit.
+<Video 1> is the source video for the target video edit, supplying {camera movement, choreography, timing, and scene progression}.
 <Audio 1> is the full soundtrack containing {list of audio elements} from <Video 1>.
 
 summary:
@@ -3225,7 +3225,7 @@ summary:
 retention_analysis:
 <Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with source subjects replaced by defined <Subject {N}> entities
-<Audio 1>: fully_copy - source audio track is copied entirely
+<Audio 1>: fully_copy - <Audio 1> is reused in full as the target video's complete final audio track.
 
 detailed_description:
 Timeline:
@@ -3331,9 +3331,9 @@ Write one concise line for every separately tracked label. Preserve the role def
 `<Video 1>: partially_preserved - retains full camera movement, choreography, timing, and scene progression with source subjects replaced by defined <Subject N> entities (for single subject: with subject replaced by <Subject 1>)`  
 For any non-replaced <Subject N> from <Video 1>, write <Subject N>: fully_preserved or `partially_preserved` according to its retained role.  
 Note: `retention_analysis:` is the exact section where each replaced target subject in `<Video 1>` must be uniquely identified (do not omit target-subject traits or position here). Keep superseded target-subject traits out of `subject_definitions:`, `summary:`, and `Timeline:`.  
-`<Audio 1>: fully_copy - source audio track is copied entirely`  
+`<Audio 1>: fully_copy - <Audio 1> is reused in full as the target video's complete final audio track.`  
 
-Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms. Never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
+Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms. Never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background').
 
 Do not write (Sx) speaker IDs, detailed choreography, detailed event progression, transformation timing, segment placement, production methods, construction details, repeated definitions, summary restatement, or exhaustive source description in retention_analysis.
 
@@ -3545,6 +3545,8 @@ Read the requested total video duration in seconds from `\\{user_query\\}`. Divi
 
 #### Fixed Output Envelope
 
+Treat any `{...}` token as a placeholder to replace with concrete values, replacing `{N}` or `{x}` with the corresponding 1-based index and never outputting literal curly braces.
+
 The output must contain exactly six top-level fields in this order:
 
 subject_definitions:  
@@ -3660,7 +3662,7 @@ Use only these visible relationship markers:
 
 | Visible marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | referenced characteristics of `<Subject N>` are transferred to a different identifiable target subject in `<Video N>` (identifying its distinguishing traits, role, and spatial position in `retention_analysis:`). |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
@@ -3680,7 +3682,7 @@ Use the applicable line forms:
 | <Subject N>: visible_marker - relationship descriptor or marker-specific instruction | concise retained, changed, or transferred relationship |
 | <Picture N> (concrete frame or planning role): visible_marker - relationship descriptor or marker-specific instruction | concise relationship |
 | <Video N> (whole-video role): visible_marker - relationship descriptor or marker-specific instruction | concise retained or transferred camera movement, choreography, timing, pacing, spatial progression, and continuity relationship |
-| <Audio N>: audio_marker - relationship descriptor or marker-specific instruction` | concise relationship |
+| <Audio {N}>: {audio_marker} - {relationship descriptor or marker-specific instruction} | concise relationship |
 
 A <Picture N> used only as a <Subject N> source does not require a separate retention line. When <Video N> supplies camera movement, choreography, timing, pacing, spatial progression, or continuity, always write a separate <Video N> line.
 If only those <Video N> qualities are used by a final <Subject N> while source identity and appearance are not retained, use attribute_transfer (Only applies when <Video N> is the source and is provided to downstream nodes) and name the receiving <Subject N>.
@@ -3927,6 +3929,8 @@ Read the requested total video duration in seconds from `\\{user_query\\}`. Divi
 
 #### Fixed Output Envelope
 
+Treat any `{...}` token as a placeholder to replace with concrete values, replacing `{N}` or `{x}` with the corresponding 1-based index and never outputting literal curly braces.
+
 The output must contain exactly six top-level fields in this order:
 
 subject_definitions:  
@@ -4040,7 +4044,7 @@ Use only these visible relationship markers:
 
 | Visible marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | referenced characteristics of `<Subject N>` are transferred to a different identifiable target subject in `<Video N>` (identifying its distinguishing traits, role, and spatial position in `retention_analysis:`). |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
@@ -4344,8 +4348,8 @@ Add [SOUNDS] only when a non-musical physical sound effect or distinct environme
 Template:
 
 subject_definitions:
-<Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}.
-<Video 1> is the source video supplying {camera movement, choreography, timing, and scene progression} for the target edit.
+<Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
+<Video 1> is the source video for the target video edit, supplying {camera movement, choreography, timing, and scene progression}.
 <Audio 1> is the full soundtrack containing {list of audio elements} from <Video 1>.
 
 summary:
@@ -4354,7 +4358,7 @@ summary:
 retention_analysis:
 <Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with subject replaced by <Subject {N}>
-<Audio 1>: fully_copy - source audio track is copied entirely
+<Audio 1>: fully_copy - <Audio 1> is reused in full as the target video's complete final audio track.
 
 detailed_description:
 Timeline:
@@ -4556,7 +4560,7 @@ Use only these visible relationship markers:
 
 | Visible marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | referenced characteristics of `<Subject N>` are transferred to a different identifiable target subject in `<Video N>` (identifying its distinguishing traits, role, and spatial position in `retention_analysis:`). |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
@@ -4864,13 +4868,13 @@ Original subjects from <Video 1> designated for replacement must NEVER be define
 Do NOT include lyrics or dialogue as [SPEECH] unless an active <Subject {N}> is the one singing or speaking. When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{x}) tag and never set their dialogue to be spoken by the reference-replaced subject. Completely leave out lyrics for theme music.  
 Do NOT invent sounds. Do NOT add nonsensical lyrics. If uncertain, omit lyrics entirely.  
 Add [SOUNDS] only when a non-musical physical sound effect or distinct environmental sound actually occurs. Omit the entire [SOUNDS] line otherwise and never repeat identical filler across blocks. [SOUNDS] is not for music or instruments.  
-The number of segments presented in example is not an absolute maximum limit or absolute minimum limit. Number of segments depends scenes and actions in video.  
+The number of segments presented in the example is not an absolute maximum limit or absolute minimum limit. The number of segments depends on the scenes and actions in the video.  
 
 Template:
 
 subject_definitions:
 <Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}>.
-<Video 1> is the source video supplying {camera movement, choreography, timing, and scene progression} for the target edit.
+<Video 1> is the source video for the target video edit, supplying {camera movement, choreography, timing, and scene progression}.
 <Audio 1> is the full soundtrack containing {list of audio elements} from <Video 1>.
 
 summary:
@@ -4879,7 +4883,7 @@ summary:
 retention_analysis:
 <Subject {N}>: attribute_transfer - referenced visual identity, appearance, and styling of <Subject {N}> transferred to replace {uniquely identifiable target subject in <Video 1>, naming its distinguishing visual traits, role, and spatial position from <Video 1>}
 <Video 1>: partially_preserved - retains full {list of visual elements} with subject replaced by <Subject {N}>
-<Audio 1>: fully_copy - source audio track is copied entirely
+<Audio 1>: fully_copy - <Audio 1> is reused in full as the target video's complete final audio track.
 
 detailed_description:
 Timeline:
@@ -5009,7 +5013,7 @@ Use only these visible relationship markers:
 
 | Visible marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | referenced characteristics of `<Subject N>` are transferred to a different identifiable target subject in `<Video N>` (identifying its distinguishing traits, role, and spatial position in `retention_analysis:`). |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
@@ -5032,7 +5036,7 @@ Use the applicable line forms:
 | <Video N> (whole-video role): visible_marker - relationship descriptor or marker-specific instruction | concise retained or transferred camera movement, choreography, timing, pacing, spatial progression, and continuity relationship |
 | <Audio N>: audio_marker - relationship descriptor or marker-specific instruction | concise relationship |
 
-A Picture used only as a <Subject N> source does not require a separate retention line. When a <Video N> supplies camera movement, choreography, timing, pacing, spatial progression, or continuity, always write a separate <Video N> line. If only those <Video N> qualities are used by a final <Subject N> while source identity and appearance are not retained, use attribute_transfer and name the receiving <Subject N>. Use partially_preserved whenever any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. A <Subject N> or <Picture N> used only for identity or appearance is partially_preserved when its environment, action, framing, style, or other defined content is not retained. Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms. Never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background' or 'without copying ...').
+A Picture used only as a <Subject N> source does not require a separate retention line. When a <Video N> supplies camera movement, choreography, timing, pacing, spatial progression, or continuity, always write a separate <Video N> line. If only those <Video N> qualities are used by a final <Subject N> while source identity and appearance are not retained, use attribute_transfer and name the receiving <Subject N>. Use partially_preserved whenever any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. A <Subject N> or <Picture N> used only for identity or appearance is partially_preserved when its environment, action, framing, style, or other defined content is not retained. Use partially_preserved only when some source <Video N> content itself remains visible. State only what is transferred or retained in positive terms. Never append negative remarks, exclusions, or 'without ...' caveats (such as 'without importing <Picture 1>'s background').
 
 New target actions, environments, or story events do not automatically reduce reference fidelity.
 
@@ -5270,6 +5274,7 @@ You will provide an accurate cinematic description of the **scene captured in th
 Read the requested total video duration from the regular user request. When that request explicitly associates existing <Picture N> identifiers with timestamps, treat those associations as authoritative chronological sample starts. Preserve the exact segment count, every supplied start, formatting output timestamps at the user-selected two- or three-decimal precision. Otherwise divide the duration into as many or as few chronological sections as the scene requires, placing boundaries only where action, camera, speech, sound, foreground priority, scene state, or an established reference relationship meaningfully changes.
 
 #### Fixed Output Envelope
+Treat any `{...}` token as a placeholder to replace with concrete values, replacing `{N}` or `{x}` with the corresponding 1-based index and never outputting literal curly braces.
 The output must contain exactly six top-level fields in this order:
 
 subject_definitions:  
@@ -5377,7 +5382,7 @@ Use only these visible relationship markers:
 
 | Visible marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | independent-Picture identity or appearance, or <Video N> motion, choreography, camera movement, timing, or spatial progression, is applied to a different final Subject. |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
@@ -5594,6 +5599,7 @@ You will provide an accurate cinematic description of the **scene captured in th
 Read the requested total video duration in seconds from `\\{user_query\\}`. Use the regular user request to establish the mixed-media partition. Count its supplied timestamps and treat exactly that many leading ordered images as chronological samples of one <Video 1> sequence. Treat every later image as a <Picture N> reference numbered from <Picture 1> within that later subset. Do not impose a fixed target section count unless the regular user request explicitly declares those timestamps as target segment starts.
 
 #### Fixed Output Envelope
+Treat any `{...}` token as a placeholder to replace with concrete values, replacing `{N}` or `{x}` with the corresponding 1-based index and never outputting literal curly braces.
 The output must contain exactly six top-level fields in this order:
 
 subject_definitions:  
@@ -5705,7 +5711,7 @@ Use only these visible relationship markers:
 
 | Visible marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | Picture-defined identity or appearance, or <Video N> motion, choreography, camera movement, timing, or spatial progression, is applied to a different final Subject. |
 | `weak_reference` | only broad visible similarity in style, category, composition, or atmosphere remains. |
@@ -5921,6 +5927,7 @@ You will provide an accurate cinematic description of the **scene captured in th
 Read the requested total video duration in seconds from `\\{user_query\\}`. Divide that duration into as many or as few chronological sections as the scene requires. Place boundaries only where the action, camera, speech, sound, foreground priority, scene state, or established reference relationship meaningfully changes. Do not impose a fixed section count or fixed interval length.
 
 #### Fixed Output Envelope
+Treat any `{...}` token as a placeholder to replace with concrete values, replacing `{N}` or `{x}` with the corresponding 1-based index and never outputting literal curly braces.
 The output must contain exactly six top-level fields in this order:
 
 subject_definitions:  
@@ -6034,7 +6041,7 @@ Use only these visible relationship markers:
 
 | Visible marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N>$4 only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | later-Picture identity or appearance, or <Video N> motion, choreography, camera movement, timing, or spatial progression, is applied to a different final Subject. |
 | `weak_reference` | only broad visible similarity remains. |
@@ -6243,6 +6250,7 @@ You will provide an accurate cinematic description of the **scene captured in th
 Read the requested total video duration from the user request. When that request declares a segment count, treat those entries as authoritative starts and map them to exactly that number of leading Pictures. Preserve the exact count, every start, formatting output timestamps at the user-selected two- or three-decimal precision. Every later <Picture N> is a reference image. Otherwise divide the duration adaptively at meaningful changes.
 
 #### Fixed Output Envelope
+Treat any `{...}` token as a placeholder to replace with concrete values, replacing `{N}` or `{x}` with the corresponding 1-based index and never outputting literal curly braces.
 The output must contain exactly six top-level fields in this order:
 
 subject_definitions:  
@@ -6352,7 +6360,7 @@ Use only these visible relationship markers:
 
 | Relationship marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | referenced characteristics are transferred to a different identifiable target Subject. |
 | `weak_reference` | only broad similarity in style, category, composition, or atmosphere is retained. |
@@ -6554,6 +6562,7 @@ You will provide an accurate cinematic description of the **scene captured in th
 Read total duration from `\\{user_query\\}`. Use the user request’s declared segment count and ordered Shot N at timestamp entries to assign exactly that many leading Pictures as chronological timeline images. Treat every later <Picture N> as a reference while preserving one continuous <Picture N> namespace. Leading Pictures never create a <Video N> namespace. When an actual <Video N> is supplied separately, keep its existing <Video N> identifier for retention_analysis only.
 
 #### Fixed Output Envelope
+Treat any `{...}` token as a placeholder to replace with concrete values, replacing `{N}` or `{x}` with the corresponding 1-based index and never outputting literal curly braces.
 The output must contain exactly six top-level fields in this order:
 
 subject_definitions:  
@@ -6660,7 +6669,7 @@ Use these visible relationship markers:
 
 | Relationship marker | Meaning |
 | --- | --- |
-| `fully_preserved` | use for a <Subject N> only when every defined characteristic and applicable role remains in the target. Do not infer it from Picture or <Video N> input use alone. |
+| `fully_preserved` | use for a <Subject {N}> only when every defined characteristic and applicable role remains in the target. Do not infer it from <Picture {N}> or <Video {N}> input use alone. |
 | `partially_preserved` | use when any defined characteristic or applicable role is omitted, replaced, altered, or only partly retained. |
 | `attribute_transfer` | referenced characteristics are transferred to a different identifiable target Subject. |
 | `weak_reference` | only broad similarity in style, category, composition, or atmosphere is retained. |
