@@ -574,20 +574,23 @@ def resolve_minimax_h3_preset_settings(
     raw_audio_mode = str(audio_mode or "preset_default").strip()
 
     partition = spec["partition_mode"]
+    base_preset = str(spec.get("base_preset") or preset or "").strip()
+    is_attr_transfer_preset = partition == "attr_transfer" or base_preset == "video_timeline_minimax_h3_ref2va_attribute_transfer"
     if partition in ("vlm_only", "vlm_only_audio_ok"):
         eff_pics: int | None = 0
     elif partition == "fl2va_1_or_2":
         eff_pics = 2 if raw_pics < 0 else max(1, raw_pics)
-    elif partition == "attr_transfer":
-        eff_pics = None if raw_pics < 0 else max(1, raw_pics)
+    elif is_attr_transfer_preset:
+        eff_pics = max(1, raw_pics)
     else:
         eff_pics = None if raw_pics < 0 else max(0, raw_pics)
 
     video_scope = spec["video_scope"]
+    requires_video_preset = is_attr_transfer_preset or partition == "mixed_video1_renumber"
     if video_scope == "forbid":
         eff_vids: int | None = 0
-    elif partition == "attr_transfer":
-        eff_vids = 1 if raw_vids < 0 else max(1, raw_vids)
+    elif requires_video_preset:
+        eff_vids = max(1, raw_vids)
     else:
         eff_vids = None if raw_vids < 0 else max(0, raw_vids)
 
@@ -602,12 +605,18 @@ def resolve_minimax_h3_preset_settings(
         eff_auds = 1 if raw_auds <= 0 else raw_auds
         eff_audio_mode = "audio_reference"
     else:
-        if raw_audio_mode == "none" or raw_auds == 0:
+        if raw_audio_mode == "none":
             eff_auds = 0
             eff_audio_mode = "none"
         elif raw_audio_mode in ("audio_reuse", "audio_reference"):
             eff_audio_mode = raw_audio_mode
-            eff_auds = raw_auds if raw_auds > 0 else None
+            if raw_auds < 0:
+                eff_auds = None
+            else:
+                eff_auds = max(1, raw_auds)
+        elif raw_auds == 0:
+            eff_auds = 0
+            eff_audio_mode = "none"
         else:
             eff_audio_mode = "flexible"
             eff_auds = raw_auds if raw_auds > 0 else None
@@ -643,7 +652,7 @@ def resolve_minimax_h3_preset_settings(
 
     allowed_def_tags = set(spec["def_tags"])
     required_standalone_videos = 0
-    if retention_schema_mode == "require" and "Video" in allowed_def_tags and video_scope != "retention_only" and (partition == "attr_transfer" or (isinstance(eff_vids, int) and eff_vids > 0)):
+    if retention_schema_mode == "require" and "Video" in allowed_def_tags and video_scope != "retention_only" and (requires_video_preset or (isinstance(eff_vids, int) and eff_vids > 0)):
         required_standalone_videos = 1
     required_standalone_audios = 0
     if retention_schema_mode == "require" and "Audio" in allowed_def_tags and eff_audio_mode != "none":
@@ -2077,6 +2086,51 @@ def compile_h3_json_to_prompt_state(
     """Parse structured MiniMax H3 VLM JSON, validate bounds, rectify timeline, compile to exact preset envelope, and validate."""
     doc = _extract_h3_json_object(vlm_json)
     config = coordinator_config if isinstance(coordinator_config, dict) else None
+    if config is not None:
+        cfg_preset = str(config.get("preset") or config.get("preset_name") or "").strip()
+        if cfg_preset:
+            raw_pics = config.get("declared_downstream_pictures", config.get("downstream_pictures", -1))
+            raw_vids = config.get("declared_downstream_videos", config.get("downstream_videos", -1))
+            raw_auds = config.get("declared_downstream_audios", config.get("downstream_audios", -1))
+            raw_audio_mode = str(config.get("audio_mode") or "preset_default").strip()
+            pics_arg = -1
+            if raw_pics is not None:
+                pics_arg = int(raw_pics)
+            vids_arg = -1
+            if raw_vids is not None:
+                vids_arg = int(raw_vids)
+            auds_arg = -1
+            if raw_auds is not None:
+                auds_arg = int(raw_auds)
+            audio_mode_arg = raw_audio_mode
+            if raw_audio_mode == "flexible":
+                audio_mode_arg = "preset_default"
+            resolved_cfg = resolve_minimax_h3_preset_settings(
+                preset=cfg_preset,
+                downstream_pictures=pics_arg,
+                downstream_videos=vids_arg,
+                downstream_audios=auds_arg,
+                audio_mode=audio_mode_arg,
+            )
+            _media_policy_keys = (
+                "declared_downstream_pictures",
+                "declared_downstream_videos",
+                "declared_downstream_audios",
+                "audio_mode",
+                "retention_schema_mode",
+                "allowed_task_types",
+                "required_task_types",
+                "required_standalone_videos",
+                "required_standalone_audios",
+                "has_pics",
+                "has_vids",
+                "has_audios",
+            )
+            merged_config = dict(config)
+            for key in _media_policy_keys:
+                if key in resolved_cfg:
+                    merged_config[key] = resolved_cfg[key]
+            config = merged_config
     policy = str(tag_validation_policy or "raise_error").strip()
     precision = 3 if int(time_precision) == 3 else 2
     fallback_dur = max(0.1, float(fallback_segment_duration or 2.5))

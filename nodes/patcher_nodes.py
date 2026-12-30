@@ -370,7 +370,7 @@ class UC_VlmTokenPruner(io.ComfyNode):
                 ),
                 io.Boolean.Input(
                     "strip_formatting_filler",
-                    default=True,
+                    default=False,
                     optional=True,
                     advanced=True,
                     tooltip="Remove excessive Markdown and formatting noise (code fence markers, inline backticks, heading symbols, bold/italic markers, numeric list prefixes, table dividers, extra blank lines, and trailing spaces) from text prompts before tokenizing while preserving prose, URLs, math, and code contents.",
