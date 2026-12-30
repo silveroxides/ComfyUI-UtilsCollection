@@ -15,6 +15,7 @@ from ..helpers.minimax_h3_autocorrect_helpers import apply_h3_repair_output, bui
 from ..helpers.minimax_h3_response_schema_helpers import get_minimax_h3_preset_spec
 from ..helpers.textgen_helpers import (
     GenerationEarlyStop,
+    TextGenTokenTracker,
     _qwen_execution_context,
     _resolve_model_state,
     build_schema_repair_prompt,
@@ -584,9 +585,13 @@ class UC_TextGenerate(io.ComfyNode):
         out_seeds = []
         out_thinkings = []
         out_states = []
+        hidden = getattr(cls, "hidden", None)
+        node_id = getattr(hidden, "unique_id", None)
+        token_tracker = TextGenTokenTracker(node_id=node_id, turn_count=batch_count)
 
         for idx in range(batch_count):
             model_management.throw_exception_if_processing_interrupted()
+            token_tracker.begin_turn(idx)
             turn_video = cls._trim_video_chunk_metadata(cls._slice_value(video, idx, None), idx)
             turn_videos = cls._slice_mapping(videos, idx)
             if isinstance(turn_videos, dict):
@@ -617,14 +622,17 @@ class UC_TextGenerate(io.ComfyNode):
                 schema_repair_retries=cls._slice_value(schema_repair_retries, idx, 1),
                 repetition_stop_tokens=cls._slice_value(repetition_stop_tokens, idx, 128),
                 max_thinking_tokens=cls._slice_value(max_thinking_tokens, idx, 0),
+                token_tracker=token_tracker,
                 **turn_extra,
             )
             out_texts.append(generated_text)
             out_seeds.append(used_seed)
             out_thinkings.append(thinking_text)
             out_states.append(final_state)
+            token_tracker.update_kv_from_state(final_state)
 
-        return io.NodeOutput(out_texts, out_seeds, out_thinkings, out_states)
+        final_payload = token_tracker.finish()
+        return io.NodeOutput(out_texts, out_seeds, out_thinkings, out_states, ui={"uc_textgen_token_stats": [final_payload]})
 
     @classmethod
     def _execute_single(
@@ -653,6 +661,7 @@ class UC_TextGenerate(io.ComfyNode):
         schema_repair_retries=1,
         repetition_stop_tokens=128,
         max_thinking_tokens=0,
+        token_tracker=None,
         **extra_kwargs,
     ):
         if clip is None:
@@ -949,6 +958,8 @@ class UC_TextGenerate(io.ComfyNode):
         try:
             for attempt in range(attempts):
                 attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
+                if token_tracker is not None:
+                    token_tracker.record_prefill(tokens, images_vl=images_vl, max_length=max_length, state=attempt_state)
                 if resolved_seed is not None:
                     used_seed = (int(resolved_seed) + attempt) & 0xFFFFFFFFFFFFFFFF
                     generation_args["seed"] = used_seed
@@ -959,7 +970,11 @@ class UC_TextGenerate(io.ComfyNode):
                     if thinking_cap_active and isinstance(attempt_state.metadata, dict) and "capacity" not in attempt_state.metadata and not fusion_active and video_frames is None:
                         attempt_state.metadata["capacity"] = estimate_thinking_cutoff_capacity(tokens, images_vl, max_length)
                     try:
-                        with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close):
+                        on_tokens_cb = None
+                        if token_tracker is not None:
+                            token_tracker.begin_pass("generating", max_length=phase1_args.get("max_length", max_length), state=attempt_state)
+                            on_tokens_cb = token_tracker.on_tokens
+                        with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=prefill_open, thinking_prefilled=(thinking and template_name in {"qwen35", "gemma4"}), mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close, on_tokens=on_tokens_cb):
                             if video_frames is not None:
                                 generated_ids = generate_qwen3vl_video(clip, full_prompt, images_vl, video_frames, visual_fusion_config if fusion_active else None, phase1_args, thinking, model_state=attempt_state, vlm_prune_config=vlm_prune_config)
                             elif fusion_active:
@@ -1021,7 +1036,11 @@ class UC_TextGenerate(io.ComfyNode):
                                 phase2_args["max_length"] = fitted_len
                                 logging.info("[UC_TextGenerate] Clamping thinking cutoff continuation max_length from %d to %d to fit saved KV cache capacity (%d).", remaining_max_length, fitted_len, saved_cap)
                             try:
-                                with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=phase2_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close):
+                                on_tokens_cb = None
+                                if token_tracker is not None:
+                                    token_tracker.begin_pass("thinking_cutoff", max_length=phase2_args.get("max_length", remaining_max_length), state=attempt_state)
+                                    on_tokens_cb = token_tracker.on_tokens
+                                with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=phase2_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close, on_tokens=on_tokens_cb):
                                     cont_ids = clip.generate(cont_tokens, **phase2_args, state=attempt_state)
                             except GenerationEarlyStop as exc:
                                 cont_ids = exc.token_ids
@@ -1049,7 +1068,11 @@ class UC_TextGenerate(io.ComfyNode):
                             attempt_state.release()
                             attempt_state = comfy.model_state.ModelState() if model_state is None else model_state.copy()
                             try:
-                                with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=phase2_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close):
+                                on_tokens_cb = None
+                                if token_tracker is not None:
+                                    token_tracker.begin_pass("thinking_cutoff", max_length=phase2_args.get("max_length", remaining_max_length), state=attempt_state)
+                                    on_tokens_cb = token_tracker.on_tokens
+                                with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema if schema_active else None, prefilled_open=phase2_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_initial_close, on_tokens=on_tokens_cb):
                                     cont_ids = clip.generate(stateless_tokens, **phase2_args, state=attempt_state)
                             except GenerationEarlyStop as exc:
                                 cont_ids = exc.token_ids
@@ -1187,7 +1210,11 @@ class UC_TextGenerate(io.ComfyNode):
                                 try:
                                     # Keep abort_on_json_close off on non-final retries so Core saves pending KV state instead of re-prefilling.
                                     abort_repair_close = (not state_output_wired) and (repair_idx + 1 == repair_retries)
-                                    with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_repair_close):
+                                    on_tokens_cb = None
+                                    if token_tracker is not None:
+                                        token_tracker.begin_pass("repair", max_length=repair_args.get("max_length", max_length), state=attempt_state)
+                                        on_tokens_cb = token_tracker.on_tokens
+                                    with scoped_textgen_attention_backend(clip_attn_backend, clip_attn_min_tokens), schema_guided_generation_context(clip, response_schema, prefilled_open=repair_prefill, thinking_prefilled=False, mtp=mtp_val, repetition_stop_tokens=repeat_stop, abort_on_json_close=abort_repair_close, on_tokens=on_tokens_cb):
                                         if has_pending:
                                             repair_ids = clip.generate(repair_tokens, **repair_args, state=attempt_state)
                                         elif video_frames is not None:

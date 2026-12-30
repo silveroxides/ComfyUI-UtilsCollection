@@ -811,7 +811,7 @@ def detect_trailing_repetition_loop(ids, min_run: int) -> int | None:
 
 
 @contextmanager
-def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] | None, prefilled_open: str = "", thinking_prefilled: bool = False, mtp: Any = False, *, repetition_stop_tokens: int = 0, abort_on_json_close: bool = False):
+def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] | None, prefilled_open: str = "", thinking_prefilled: bool = False, mtp: Any = False, *, repetition_stop_tokens: int = 0, abort_on_json_close: bool = False, on_tokens: Any = None):
     track_json = isinstance(response_schema, dict) and bool(response_schema)
     repeat_min_run = max(0, int(repetition_stop_tokens)) if repetition_stop_tokens is not None else 0
     model = _qwen_clip_model(clip)
@@ -831,6 +831,8 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
 
         def _on_plain_tokens(ids: list[int]) -> None:
             model_management.throw_exception_if_processing_interrupted()
+            if on_tokens is not None:
+                on_tokens(ids)
             if repeat_min_run > 0:
                 trimmed = detect_trailing_repetition_loop(ids, repeat_min_run)
                 if trimmed is not None:
@@ -983,6 +985,8 @@ def schema_guided_generation_context(clip: Any, response_schema: dict[str, Any] 
     def _on_committed_tokens(ids: list[int]) -> None:
         nonlocal stream_consumed, saw_token_stream, json_close_idx
         model_management.throw_exception_if_processing_interrupted()
+        if on_tokens is not None:
+            on_tokens(ids)
         saw_token_stream = True
         total = len(ids)
         while stream_consumed < total:
@@ -1414,3 +1418,214 @@ def scoped_textgen_attention_backend(backend: str, min_tokens: int = DEFAULT_CLI
                     _TEXTGEN_ATTENTION_INSTALLED.pop(mod_id, None)
                     if getattr(mod, "optimized_attention_for_device", None) is dispatcher:
                         mod.optimized_attention_for_device = entry[1]
+
+
+def _count_text_tokens(tokens: Any) -> int:
+    if tokens is None:
+        return 0
+    if isinstance(tokens, dict):
+        first_val = next(iter(tokens.values()), None)
+        if isinstance(first_val, (list, tuple)):
+            total = 0
+            for item in first_val:
+                if isinstance(item, (list, tuple)):
+                    total += len(item)
+                else:
+                    total += 1
+            return total
+        if isinstance(first_val, torch.Tensor):
+            return int(first_val.numel())
+        return 0
+    if isinstance(tokens, (list, tuple)):
+        return len(tokens)
+    if isinstance(tokens, torch.Tensor):
+        return int(tokens.numel())
+    return 0
+
+
+def _count_visual_tokens(images_vl: list[Any] | None) -> int:
+    if not images_vl:
+        return 0
+    total = 0
+    for img in images_vl:
+        shape = getattr(img, "shape", None)
+        if shape is not None and len(shape) >= 3:
+            h_patches = math.ceil(int(shape[1]) / 28)
+            w_patches = math.ceil(int(shape[2]) / 28)
+            patch_count = h_patches * w_patches
+            if patch_count < 1:
+                patch_count = 1
+            total += patch_count
+    return total
+
+
+def _measure_growing_token_count(token_ids: Any) -> int:
+    if token_ids is None:
+        return 0
+    if isinstance(token_ids, int):
+        return 1
+    if isinstance(token_ids, torch.Tensor):
+        return int(token_ids.numel())
+    if isinstance(token_ids, (list, tuple)):
+        return len(token_ids)
+    return 0
+
+
+class TextGenTokenTracker:
+    """1 Hz throttled live token/KV-cache telemetry tracker for UC_TextGenerate."""
+
+    EVENT_NAME = "uc.textgen.token_stats"
+
+    def __init__(self, node_id: Any = None, turn_count: int = 1, emit_interval_s: float = 1.0, emit_enabled: bool = True):
+        if node_id is None:
+            self.node_id = None
+        else:
+            self.node_id = str(node_id)
+        if turn_count is None or int(turn_count) < 1:
+            self.turn_count = 1
+        else:
+            self.turn_count = int(turn_count)
+        self.turn_index = 0
+        self.phase = "prefill"
+        self.prefill_tokens = 0
+        self.text_tokens = 0
+        self.visual_tokens = 0
+        self._prior_pass_tokens = 0
+        self._pass_tokens = 0
+        self.generated_tokens = 0
+        self.max_length = 0
+        self.kv_used = 0
+        self.kv_capacity = 0
+        self.tokens_per_sec = 0.0
+        self.elapsed_s = 0.0
+        self._emit_interval_s = float(emit_interval_s)
+        self._emit_enabled = bool(emit_enabled)
+        self._start_ts = time.monotonic()
+        self._gen_start_ts: float | None = None
+        self._last_emit_ts = 0.0
+
+    def begin_turn(self, turn_index: int) -> None:
+        self.turn_index = int(turn_index)
+        self.phase = "prefill"
+        self.prefill_tokens = 0
+        self.text_tokens = 0
+        self.visual_tokens = 0
+        self._prior_pass_tokens = 0
+        self._pass_tokens = 0
+        self.generated_tokens = 0
+        self.max_length = 0
+        self.tokens_per_sec = 0.0
+        self.elapsed_s = 0.0
+        self._start_ts = time.monotonic()
+        self._gen_start_ts = None
+
+    def record_prefill(self, tokens: Any, images_vl: list[Any] | None = None, max_length: int = 0, state: Any = None) -> None:
+        self.text_tokens = _count_text_tokens(tokens)
+        self.visual_tokens = _count_visual_tokens(images_vl)
+        self.prefill_tokens = self.text_tokens + self.visual_tokens
+        if max_length is not None and int(max_length) > 0:
+            self.max_length = int(max_length)
+        self.update_kv_from_state(state)
+        self.set_phase("prefill")
+
+    def update_kv_from_state(self, state: Any) -> None:
+        if state is None:
+            return
+        metadata = getattr(state, "metadata", None)
+        if not isinstance(metadata, dict):
+            return
+        for used_key in ("past_length", "kv_used", "length", "seq_len"):
+            raw_used = metadata.get(used_key)
+            if raw_used is not None:
+                self.kv_used = max(0, int(raw_used))
+                break
+        for cap_key in ("capacity", "max_capacity", "kv_capacity"):
+            raw_cap = metadata.get(cap_key)
+            if raw_cap is not None:
+                self.kv_capacity = max(0, int(raw_cap))
+                break
+
+    def begin_pass(self, phase: str, max_length: int | None = None, state: Any = None) -> None:
+        self._prior_pass_tokens += self._pass_tokens
+        self._pass_tokens = 0
+        self.update_kv_from_state(state)
+        self.set_phase(phase, max_length=max_length)
+
+    def set_phase(self, phase: str, max_length: int | None = None) -> None:
+        self.phase = str(phase)
+        if max_length is not None and int(max_length) > 0:
+            self.max_length = int(max_length)
+        if self.phase in ("generating", "thinking_cutoff", "repair") and self._gen_start_ts is None:
+            self._gen_start_ts = time.monotonic()
+        self._emit(force=True)
+
+    def on_tokens(self, token_ids: Any) -> None:
+        count = _measure_growing_token_count(token_ids)
+        if count <= self._pass_tokens:
+            return
+        if self._gen_start_ts is None:
+            self._gen_start_ts = time.monotonic()
+        self._pass_tokens = count
+        self.generated_tokens = self._prior_pass_tokens + self._pass_tokens
+        self._emit(force=False)
+
+    def finish(self, state: Any = None) -> dict[str, Any]:
+        self.update_kv_from_state(state)
+        self.phase = "done"
+        return self._emit(force=True)
+
+    def build_payload(self) -> dict[str, Any]:
+        now = time.monotonic()
+        elapsed = now - self._start_ts
+        if elapsed < 0.0:
+            elapsed = 0.0
+        self.elapsed_s = round(elapsed, 2)
+        if self._gen_start_ts is not None and self.generated_tokens > 0:
+            gen_elapsed = now - self._gen_start_ts
+            if gen_elapsed > 0.0:
+                self.tokens_per_sec = round(self.generated_tokens / gen_elapsed, 2)
+            else:
+                self.tokens_per_sec = 0.0
+        else:
+            self.tokens_per_sec = 0.0
+        kv_used_est = self.kv_used
+        if kv_used_est <= 0:
+            kv_used_est = self.prefill_tokens + self.generated_tokens
+        return {
+            "node_id": self.node_id,
+            "turn_index": self.turn_index,
+            "turn_count": self.turn_count,
+            "phase": self.phase,
+            "prefill_tokens": self.prefill_tokens,
+            "text_tokens": self.text_tokens,
+            "visual_tokens": self.visual_tokens,
+            "generated_tokens": self.generated_tokens,
+            "max_length": self.max_length,
+            "kv_used": kv_used_est,
+            "kv_capacity": self.kv_capacity,
+            "tokens_per_sec": self.tokens_per_sec,
+            "elapsed_s": self.elapsed_s,
+        }
+
+    def _emit(self, force: bool = False) -> dict[str, Any]:
+        now = time.monotonic()
+        if not force and (now - self._last_emit_ts) < self._emit_interval_s:
+            return {}
+        payload = self.build_payload()
+        self._last_emit_ts = now
+        if not self._emit_enabled or not self.node_id:
+            return payload
+        try:
+            from server import PromptServer
+        except Exception:
+            return payload
+        server_instance = getattr(PromptServer, "instance", None)
+        if server_instance is None:
+            return payload
+        send_sync = getattr(server_instance, "send_sync", None)
+        if callable(send_sync):
+            try:
+                send_sync(self.EVENT_NAME, payload)
+            except Exception:
+                pass
+        return payload
