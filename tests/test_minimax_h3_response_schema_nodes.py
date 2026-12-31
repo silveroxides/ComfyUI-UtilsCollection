@@ -229,7 +229,10 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert '"task_types":["reference generation"]' in sb_dyn_instr
     assert "without importing" not in sb_dyn_schema["properties"]["retention_analysis"]["items"]["properties"]["descriptor"]["description"]
 
-    sb_edit_instr, _, _ = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 1, 1, 0, "none").args
+    sb_edit_instr, sb_edit_schema, _ = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 1, 1, 0, "none").args
+    sb_marker_desc = sb_edit_schema["properties"]["retention_analysis"]["items"]["properties"]["marker"]["description"]
+    assert "when replacing an existing subject in <Video N> ('video editing'), mark the replacement <Subject N> as 'attribute_transfer'" in sb_marker_desc
+    assert "when adding a new <Picture N> subject into <Video N>, mark it 'partially_preserved'" in sb_marker_desc
     assert '"task_types":["video editing","reference generation"]' in sb_edit_instr
     assert "honor preset, `system_query`, `user_query`, and user prompt cues for `timeline[*].music` and `timeline[*].sounds` on active segments" in sb_edit_instr
     assert "populate `timeline[*].speech_lines` ONLY when spoken dialogue or character singing actually exists in the source media or is explicitly requested in `user_query` / the user prompt (never emit unrequested dialogue merely because the preset or `system_query` defines `[SPEECH]` formatting rules, and omit `speech_lines` completely when silent)" in sb_edit_instr
