@@ -352,19 +352,19 @@ class UC_TextGenerate(io.ComfyNode):
             io.DynamicCombo.Option(key="off", inputs=[]),
         ]
 
-        # Match Gemini's stable Autogrow contract: 1-indexed TemplateNames, min=0, optional inner & outer inputs.
+        # Match Gemini/H3 Autogrow contract: 1-indexed TemplateNames, min=0, singular inner Input (default optional=False), optional outer Autogrow.
         video_template = io.Autogrow.TemplateNames(
-            io.Image.Input("video_1", optional=True, tooltip="Extra video clip frames added in order after the main video."),
+            io.Image.Input("video", tooltip="Extra video clip frames added in order after the main video."),
             names=[f"video_{index}" for index in range(1, 101)],
             min=0,
         )
         audio_template = io.Autogrow.TemplateNames(
-            io.Audio.Input("audio_1", optional=True, tooltip="Optional audio clip for the model to listen to (supported by Gemma 4 models)."),
+            io.Audio.Input("audio", tooltip="Optional audio clip for the model to listen to (supported by Gemma 4 models)."),
             names=[f"audio_{index}" for index in range(1, 101)],
             min=0,
         )
         image_template = io.Autogrow.TemplateNames(
-            io.Image.Input("image_1", optional=True, tooltip="Image passed to the model in socket order."),
+            io.Image.Input("image", tooltip="Image passed to the model in socket order."),
             names=[f"image_{index}" for index in range(1, 101)],
             min=0,
         )
@@ -395,11 +395,11 @@ class UC_TextGenerate(io.ComfyNode):
                 io.ModelState.Input("model_state", optional=True, tooltip="Optional saved conversation state from a previous Text Generate node or Load Model State node. Leave unwired for single-node use."),
                 io.Int.Input("schema_repair_retries", default=1, min=0, max=8, optional=True, advanced=True, tooltip="How many times to automatically ask the model to fix its reply if it breaks the required JSON format. Reuses saved chat memory when available so media is not read again, and falls back to a stateless re-prompt when pending chat state is unavailable. Set to 0 to turn off."),
                 io.Int.Input("repetition_stop_tokens", default=128, min=0, max=2048, optional=True, advanced=True, tooltip="Stops writing early if the exact same chunk of text repeats 3 or more times in a row across at least this many word pieces. Set to 0 to turn off."),
+                io.Int.Input("max_thinking_tokens", default=0, min=0, max=32768, optional=True, advanced=True, tooltip="Hard token limit for thinking when thinking is enabled. Leave at 0 (default) for no limit. Set above 0 (smaller than max_length) to cut off thinking at that count, inject the close-thinking tag, and continue writing the final answer."),
+                io.Int.Input("kv_cache_capacity", default=0, min=0, max=262144, step=4096, optional=True, advanced=True, tooltip="Conversation memory size in tokens reserved before generation starts. Leave at 0 (default) to size automatically. Raise this when long prompts, videos, or thinking cutoffs run out of memory during continuation or follow-up turns, or set a lower multiple of 4096 to cap VRAM use."),
                 io.Autogrow.Input("videos", template=video_template, optional=True, tooltip="Extra video clip frames growing from video_1 through video_100 in order after the main video."),
                 io.Autogrow.Input("audios", template=audio_template, optional=True, tooltip="Optional audio clips growing from audio_1 through audio_100 for Gemma 4 models."),
                 io.Autogrow.Input("image_inputs", template=image_template, optional=True, tooltip="Images passed in socket order from image_1, image_2, ... through image_100. Each image in a connected batch is added in order."),
-                io.Int.Input("max_thinking_tokens", default=0, min=0, max=32768, optional=True, advanced=True, tooltip="Hard token limit for thinking when thinking is enabled. Leave at 0 (default) for no limit. Set above 0 (smaller than max_length) to cut off thinking at that count, inject the close-thinking tag, and continue writing the final answer."),
-                io.Int.Input("kv_cache_capacity", default=0, min=0, max=262144, step=4096, optional=True, advanced=True, tooltip="Conversation memory size in tokens reserved before generation starts. Leave at 0 (default) to size automatically. Raise this when long prompts, videos, or thinking cutoffs run out of memory during continuation or follow-up turns, or set a lower multiple of 4096 to cap VRAM use."),
             ],
             outputs=[
                 io.String.Output("generated_text", display_name="generated_text", is_output_list=True, tooltip="Final generated response text with thinking stripped when separated."),
