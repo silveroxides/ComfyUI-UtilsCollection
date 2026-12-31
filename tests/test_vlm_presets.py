@@ -478,7 +478,7 @@ def test_h3_mixed_system_instruction_preserves_media_partition_contract():
     instruction = vlm_presets.system_instructions_vlm["video_timeline_minimax_h3_mixed_system_instruction"]
 
     assert "video_timeline_minimax_h3_mixed_system_instruction" in (vlm_nodes.UC_VLMSysInstrPresets.get_presets())
-    for required in ("mixed-media partition", "regular user request", "leading ordered images", "<Video 1>", "<Picture N>", "Never write <Video N> inside a timestamp block", "subject_definitions:", "retention_analysis:"):
+    for required in ("mixed-media partition", "regular user request", "leading ordered images", "<Video 1>", "<Picture {N}>", "Never write <Video {N}> inside a timestamp block", "subject_definitions:", "retention_analysis:"):
         assert required in instruction
 
 
@@ -523,7 +523,7 @@ def test_h3_reference_alt_assembled_context_matches_structured_picture_request()
     assert "matching the selected precision" in instruction or "supplied decimal precision" in instruction
     assert "visible source identity remains analysis-only" in instruction
     assert "continuously present from the first applicable frame through the last" in instruction
-    assert "Emit an actually supplied Video identifier only in retention_analysis" in instruction or "Emit an actually supplied <Video N> identifier only in retention_analysis" in instruction
+    assert "Emit an actually supplied Video identifier only in retention_analysis" in instruction or "Emit an actually supplied <Video {N}> identifier only in retention_analysis" in instruction
     assert "Do not replace supplied starts with equal-duration divisions" in suffix
     for competing in ("replacement subject", "displaced sample identity", "on-screen swap", "identity swap", "transformation, or reversion"):
         assert competing not in instruction + prefix + suffix
@@ -737,7 +737,7 @@ def test_minimax_h3_timeline_presets_require_segment_music_contract():
         assert "Omit [MUSIC]" in instruction or "Omit the complete [MUSIC] line" in instruction
         assert "Music is permitted in a Timeline block when audible in that" in instruction
         assert "State the type of music for that segment" in instruction or "stating the music directly without writing the meta-labels" in instruction or "state the type of music for that segment directly without ever writing the meta-labels" in instruction
-        assert "mention <Subject N> in [MUSIC] only when that actual subject is playing the music" in instruction or "mention <Subject N> in [MUSIC] only when that actual <Subject N> is playing an instrument" in instruction
+        assert "mention <Subject {N}> in [MUSIC] only when that actual subject is playing the music" in instruction or "mention <Subject {N}> in [MUSIC] only when that actual <Subject {N}> is playing an instrument" in instruction
         assert "Continuous audience-only background score belongs exclusively in non_diegetic_music:" not in instruction
         assert "Continuous background score lives here without requiring timeline [MUSIC] entries." not in instruction
         assert "without writing the meta-labels 'diegetic' or 'non-diegetic'" in instruction or "without ever writing the meta-labels 'diegetic' or 'non-diegetic'" in instruction
@@ -837,7 +837,7 @@ def test_minimax_h3_t2va_uses_general_standalone_timeline_contract():
     assert "[00.00s-00.00s]:" in instruction
     assert "The first range begins at `00.00s`" in instruction
     assert "Pad single-digit seconds with one leading zero" in instruction
-    for forbidden in ("MM:SS.mmm", "00:00.000", "ComfyUI constructs", "Existing Media References", "Explicit Picture Timestamp Mapping", "retention_analysis:", "integrated_multimodal_description:", "fully_preserved", "<Video N>", "<Audio N>"):
+    for forbidden in ("MM:SS.mmm", "00:00.000", "ComfyUI constructs", "Existing Media References", "Explicit Picture Timestamp Mapping", "retention_analysis:", "integrated_multimodal_description:", "fully_preserved", "<Video {N}>", "<Audio {N}>"):
         assert forbidden not in instruction
 
     assert "Use every ordered image supplied with this request" in prefix
@@ -877,7 +877,7 @@ def test_minimax_h3_full_reference_common_contracts():
     visible_markers = ("fully_preserved", "partially_preserved", "attribute_transfer", "weak_reference")
     audio_markers = ("fully_copy", "partially_copy", "reference", "weak_reference")
     camera_terms = ("Zoom In / Zoom Out", "Push In / Pull Out", "Pan Left / Pan Right", "Truck Left / Truck Right", "Tilt Up / Tilt Down", "Pedestal Up / Pedestal Down", "Arc Left / Arc Right", "Tracking", "Static", "Shake Slightly / Shake Strongly", "POV", "Roll Clockwise / Roll Counterclockwise")
-    required = ("<Subject N>", "<Picture N>", "<Video N>", "<Audio N>", "says in an off-screen voiceover", "<scenetrans>", "<cutoff>", "one to four sentences", "one to three English sentences")
+    required = ("<Subject {N}>", "<Picture {N}>", "<Video {N}>", "<Audio {N}>", "says in an off-screen voiceover", "<scenetrans>", "<cutoff>", "one to four sentences", "one to three English sentences")
 
     for runtime_key, readable_name in H3_FULL_REFERENCE_PRESETS:
         instruction = vlm_presets.system_instructions_vlm[runtime_key]
@@ -913,7 +913,7 @@ def test_minimax_h3_full_reference_keeps_shot_terms_inside_timeline_context():
             assert not re.search(r"\bShots?\b", section)
 
         retention = instruction[instruction.index("#### retention_analysis"):instruction.index("#### detailed_description and Timeline")]
-        assert "<Subject N>: visible_marker -" in retention
+        assert "<Subject {N}>: visible_marker -" in retention
         assert "(appears in applicable Shots)" not in retention
         assert "shot-planning role" not in instruction
         assert "Put [Shot 1] right after [VISUAL]:" in instruction
@@ -923,7 +923,7 @@ def test_minimax_h3_full_reference_keeps_shot_terms_inside_timeline_context():
 
     for runtime_key in ("video_timeline_minimax_h3_ref2va_general", "video_timeline_minimax_h3_reference_system_instruction_new"):
         inst = vlm_presets.system_instructions_vlm[runtime_key]
-        assert "<Picture N>: concrete frame-anchor or timeline-planning role" in inst or "| `<Picture N>:` | concrete frame-anchor or timeline-planning role |" in inst or "| <Picture N>: | concrete frame-anchor or timeline-planning role |" in inst
+        assert "<Picture {N}>: concrete frame-anchor or timeline-planning role" in inst or "| `<Picture {N}>:` | concrete frame-anchor or timeline-planning role |" in inst or "| <Picture {N}>: | concrete frame-anchor or timeline-planning role |" in inst
 
 
 def test_minimax_h3_full_reference_assigns_video_motion_transfer_in_retention():
@@ -931,12 +931,12 @@ def test_minimax_h3_full_reference_assigns_video_motion_transfer_in_retention():
         instruction = vlm_presets.system_instructions_vlm[runtime_key]
         retention = instruction[instruction.index("#### retention_analysis"):instruction.index("#### detailed_description and Timeline")]
 
-        assert "<Video N>" in retention or "<Video 1>" in retention
+        assert "<Video {N}>" in retention or "<Video 1>" in retention
         assert "camera movement, choreography, timing, pacing, spatial progression" in retention
         assert "attribute_transfer" in retention
-        assert "<Subject N>" in retention
+        assert "<Subject {N}>" in retention
         assert "or resulting scene" not in retention
-        assert "Use partially_preserved only when some source Video content itself remains visible." in retention or "Use partially_preserved only when some source <Video N> content itself remains visible." in retention
+        assert "Use partially_preserved only when some source Video content itself remains visible." in retention or "Use partially_preserved only when some source <Video {N}> content itself remains visible." in retention
         assert "Never create a Video entry" not in retention
         assert "Do not emit timestamp-sample Picture identifiers, Video identifiers" not in instruction
 
@@ -976,36 +976,36 @@ def test_minimax_h3_full_reference_variant_contracts():
     required_by_preset = {
         "video_timeline_minimax_h3_ref2va_general": (
             "does not automatically represent the first or last target-video frame",
-            "Every action, motion, giver, receiver, target, and touched body part must explicitly name the literal <Subject N> tag",
+            "Every action, motion, giver, receiver, target, and touched body part must explicitly name the literal <Subject {N}> tag",
             "Never use pronouns ('he', 'she', 'him', 'her', 'his', 'their', 'They', 'Them', 'Their', 'He', 'She')",
         ),
         "video_timeline_minimax_h3_reference_alt_system_instruction": (
             "Preserve the exact segment count, every supplied start",
             "visible source identity remains analysis-only",
-            ("Emit an actually supplied Video identifier only in retention_analysis", "Emit an actually supplied <Video N> identifier only in retention_analysis"),
+            ("Emit an actually supplied Video identifier only in retention_analysis", "Emit an actually supplied <Video {N}> identifier only in retention_analysis"),
             "continuously present from the first applicable frame through the last",
         ),
         "video_timeline_minimax_h3_mixed_system_instruction": (
             "regular user request to establish the mixed-media partition",
             "chronological samples of one <Video 1> sequence",
-            ("Picture reference numbered from <Picture 1> within that later subset", "<Picture N> reference numbered from <Picture 1> within that later subset"),
-            "Never write <Video N> inside a timestamp block",
+            ("Picture reference numbered from <Picture 1> within that later subset", "<Picture {N}> reference numbered from <Picture 1> within that later subset"),
+            "Never write <Video {N}> inside a timestamp block",
         ),
         "video_timeline_minimax_h3_reference_system_instruction_new": (
             "exactly that number of leading Pictures",
-            ("Treat every later Picture as a reference image", "Treat every later <Picture N> as a reference image"),
-            ("Do not create a Video namespace for leading timeline Pictures", "Do not create a <Video N> namespace for leading timeline Pictures"),
-            ("Never assume that another Picture requests replacement", "Never assume that another <Picture N> requests replacement"),
+            ("Treat every later Picture as a reference image", "Treat every later <Picture {N}> as a reference image"),
+            ("Do not create a Video namespace for leading timeline Pictures", "Do not create a <Video {N}> namespace for leading timeline Pictures"),
+            ("Never assume that another Picture requests replacement", "Never assume that another <Picture {N}> requests replacement"),
         ),
         "video_timeline_minimax_h3_reference_alt_system_instruction_new": (
             ("ordered Shot starts", "ordered timeline Shots"),
-            ("Treat every later Picture as a reference image", "Treat every later <Picture N> as a reference image"),
+            ("Treat every later Picture as a reference image", "Treat every later <Picture {N}> as a reference image"),
             "no timeline-source identifiers in Timeline",
             "Never assume replacement merely because later Pictures exist",
         ),
         "video_timeline_minimax_h3_mixed_system_instruction_new": (
-            ("one continuous Picture namespace", "one continuous <Picture N> namespace"),
-            ("Never create a Video namespace from Pictures", "Never create a <Video N> namespace from Pictures"),
+            ("one continuous Picture namespace", "one continuous <Picture {N}> namespace"),
+            ("Never create a Video namespace from Pictures", "Never create a <Video {N}> namespace from Pictures"),
             "leading timeline Pictures",
             "Never activate video editing or video continuation from timeline Pictures",
         ),
@@ -1057,12 +1057,12 @@ def test_minimax_h3_reference_debug_preserves_control_and_fixes_label_contract()
     debug_subjects = debug[debug.index("#### subject_definitions"):debug.index("#### summary")]
     debug_timeline = debug[debug.index("#### detailed_description and Timeline"):debug.index("#### Shots and Camera")]
 
-    assert "| `<Subject N>:` |" in control_subjects or "| <Subject N>: |" in control_subjects
-    assert "every mentioned Subject action must include" in control_subjects or "every mentioned <Subject N> action must include" in control_subjects
+    assert "| `<Subject {N}>:` |" in control_subjects or "| <Subject {N}>: |" in control_subjects
+    assert "every mentioned Subject action must include" in control_subjects or "every mentioned <Subject {N}> action must include" in control_subjects
     for tag in ("Subject", "Picture", "Video", "Audio"):
-        assert f"| `<{tag} N> is ...` |" in debug_subjects or f"| <{tag} N> is ... |" in debug_subjects
-        assert f"| `<{tag} N>:` |" not in debug_subjects and f"| <{tag} N>: |" not in debug_subjects
-    assert "every mentioned Subject action must include" not in debug_subjects and "every mentioned <Subject N> action must include" not in debug_subjects
+        assert f"| `<{tag} {{N}}> is ...` |" in debug_subjects or f"| <{tag} {{N}}> is ... |" in debug_subjects
+        assert f"| `<{tag} {{N}}>:` |" not in debug_subjects and f"| <{tag} {{N}}>: |" not in debug_subjects
+    assert "every mentioned Subject action must include" not in debug_subjects and "every mentioned <Subject {N}> action must include" not in debug_subjects
     assert "In generated output, emit it as plain text" in debug_subjects
     assert "Separate the tag from following prose with whitespace" in debug_subjects
     assert "literal alias at first introduction" in debug_timeline
@@ -1171,8 +1171,8 @@ def test_minimax_h3_dedicated_presets_trailing_whitespace_integrity():
 
 def test_minimax_h3_dedicated_presets_tag_binding_and_mechanics():
     forbidden_pronouns = re.compile(r"Never use pronouns \('he', 'she', 'him', 'her', 'his', 'their', 'They', 'Them', 'Their', 'He', 'She'\)")
-    tag_mention = "In every Timeline segment, every mentioned <Subject N> action must include that Subject's literal <Subject N> alias at the action mention."
-    tag_strict = "Every action, motion, giver, receiver, target, and touched body part must explicitly name the literal <Subject N> tag (write '<Subject 1> takes the ball from <Subject 2>', not 'from her')."
+    tag_mention = "In every Timeline segment, every mentioned <Subject {N}> action must include that Subject's literal <Subject {N}> alias at the action mention."
+    tag_strict = "Every action, motion, giver, receiver, target, and touched body part must explicitly name the literal <Subject {N}> tag (write '<Subject 1> takes the ball from <Subject 2>', not 'from her')."
     banned_umbrella = "Never use umbrella placeholders like 'physical interaction', 'interacting with', or 'intimate scene'."
     contact_mechanics = "For bodily contact or sexual acts, explicitly describe the exact physical poses, surfaces touching (mouth on penis, hands on body), motion trajectories (kneeling, stroking, thrusting), and any fluids present (semen, saliva, sweat)."
 
@@ -1237,7 +1237,7 @@ def test_minimax_h3_scene_image_any2va_contract():
         assert "detailed_description:" in instruction
         assert "overall_soundscape:" in instruction
         assert "non_diegetic_music:" in instruction
-        assert re.search(r"\{[^{}]*\{[^{}]*\}[^{}]*\}", instruction) is None
+        assert re.search(r"\{[^{}]*\{[^{}]*\}[^{}]*\}", re.sub(r"\{[Nx]\}", "", instruction)) is None
 
 
 def test_minimax_h3_scene_image_t2va_contract():
@@ -1298,7 +1298,7 @@ def test_minimax_h3_storyboard_any2va_contract():
         assert "detailed_description:" in instruction
         assert "overall_soundscape:" in instruction
         assert "non_diegetic_music:" in instruction
-        assert re.search(r"\{[^{}]*\{[^{}]*\}[^{}]*\}", instruction) is None
+        assert re.search(r"\{[^{}]*\{[^{}]*\}[^{}]*\}", re.sub(r"\{[Nx]\}", "", instruction)) is None
 
 
 def test_minimax_h3_storyboard_t2va_contract():
@@ -1340,13 +1340,13 @@ def test_minimax_h3_ref2va_attribute_transfer_variants_contracts():
     assert "The target video is an edited version of <Video 1>" in audio_copy
 
     audio_timbre = vlm_presets.system_instructions_vlm["video_timeline_minimax_h3_ref2va_attr_transfer_audio_timbre"]
-    assert "<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal." in audio_timbre
+    assert "<Audio {N}>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal." in audio_timbre
     assert "[video editing + reference generation + audio reference]" in audio_timbre
-    assert "referencing vocal timbre from <Audio 1>" in audio_timbre
+    assert "referencing vocal timbre from <Audio {N}>" in audio_timbre
 
     no_audio = vlm_presets.system_instructions_vlm["video_timeline_minimax_h3_ref2va_attr_transfer_no_audio"]
     assert "<Audio 1>:" not in no_audio
-    assert "Do not create `<Audio N>` labels" in no_audio or "Do not create <Audio N> labels" in no_audio
+    assert "Do not create `<Audio {N}>` labels" in no_audio or "Do not create <Audio {N}> labels" in no_audio
     assert "[video editing + reference generation]" in no_audio
     assert "non_diegetic_music:  \r\nN/A" not in no_audio
     assert "Use N/A strictly when the scene has no background music." in no_audio
@@ -1411,22 +1411,22 @@ def test_minimax_h3_attr_transfer_multi_subject_contracts():
             assert "Original subjects from `<Video 1>` designated for replacement must NEVER be defined under `subject_definitions:`" in instruction or "Original subjects from <Video 1> designated for replacement must NEVER be defined under `subject_definitions:`" in instruction
             assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own `<Subject {N}>` under `subject_definitions:` using its visible traits from `<Video 1>`." in instruction or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>." in instruction)
             assert ("When other subjects in `<Video 1>` have dialogue, attribute their `[SPEECH]` lines to their own `<Subject {N}> (S{x})` tag and never set their dialogue to be spoken by the reference-replaced subject." in instruction or "When other subjects in <Video 1> have dialogue, attribute their `[SPEECH]` lines to their own <Subject {N}> (S{x}) tag and never set their dialogue to be spoken by the reference-replaced subject." in instruction)
-            assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from `<Video 1>`." in instruction or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject N> in `subject_definitions:` using its visible traits from <Video 1>." in instruction)
-            assert ("Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it. If other subjects in `<Video 1>` have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction or "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it. If other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction)
+            assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own <Subject {N}> in `subject_definitions:` using its visible traits from `<Video 1>`." in instruction or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> in `subject_definitions:` using its visible traits from <Video 1>." in instruction)
+            assert ("Attribute every [SPEECH] line strictly to the <Subject {N}> (Sx) who speaks it. If other subjects in `<Video 1>` have dialogue, assign their dialogue to their own <Subject {N}> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction or "Attribute every [SPEECH] line strictly to the <Subject {N}> (Sx) who speaks it. If other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject {N}> (Sx) tag and never set it to be spoken by the reference-replaced subject." in instruction)
             assert "`<Subject {N}>` is a {visual description of the subject that will be used in the video}, referenced from `<Picture {N}>`." in instruction or "<Subject {N}> is a {visual description of the subject that will be used in the video}, referenced from <Picture {N}>." in instruction
             assert "where on-screen subject(s) are replaced by defined `<Subject {N}>` entities from `<Picture {N}>`" in instruction or "where on-screen subject(s) are replaced by defined <Subject {N}> entities from <Picture {N}>" in instruction
             assert "with source subjects replaced by defined `<Subject {N}>` entities" in instruction or "with source subjects replaced by defined <Subject {N}> entities" in instruction
-            assert ("Strict Visual Appearance Continuity: In every single shot and timestamp block, all visual details (face, body, materials, textures, geometry, colors) for each defined `<Subject N>` must strictly and exclusively depict that `<Subject N>` using the visual traits established by matching `<Picture N>`" in instruction or "Strict Visual Appearance Continuity: In every single shot and timestamp block, all visual details (face, body, materials, textures, geometry, colors) for each defined <Subject N> must strictly and exclusively depict that <Subject N> using the visual traits established by matching <Picture N>" in instruction)
-            assert ("Original subjects from `<Video 1>` designated for replacement are NEVER defined, named, described, or assigned `<Subject N>` aliases under `subject_definitions:`" in instruction or "Original subjects from <Video 1> designated for replacement are NEVER defined, named, described, or assigned <Subject N> aliases under `subject_definitions:`" in instruction)
+            assert ("Strict Visual Appearance Continuity: In every single shot and timestamp block, all visual details (face, body, materials, textures, geometry, colors) for each defined `<Subject {N}>` must strictly and exclusively depict that `<Subject {N}>` using the visual traits established by matching `<Picture {N}>`" in instruction or "Strict Visual Appearance Continuity: In every single shot and timestamp block, all visual details (face, body, materials, textures, geometry, colors) for each defined <Subject {N}> must strictly and exclusively depict that <Subject {N}> using the visual traits established by matching <Picture {N}>" in instruction)
+            assert ("Original subjects from `<Video 1>` designated for replacement are NEVER defined, named, described, or assigned `<Subject {N}>` aliases under `subject_definitions:`" in instruction or "Original subjects from <Video 1> designated for replacement are NEVER defined, named, described, or assigned <Subject {N}> aliases under `subject_definitions:`" in instruction)
 
     for collection in (vlm_presets.system_instructions_vlm, vlm_motion_presets.motion_system_instructions_vlm):
         attr_transfer = collection["video_timeline_minimax_h3_ref2va_attribute_transfer"]
         assert ("Every other non-replaced subject present in `<Video 1>` must be defined as its own `<Subject {N}>` under `subject_definitions:` using its visible traits from `<Video 1>`." in attr_transfer or "Every other non-replaced subject present in <Video 1> must be defined as its own <Subject {N}> under `subject_definitions:` using its visible traits from <Video 1>." in attr_transfer)
-        assert "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it. If other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in attr_transfer
+        assert "Attribute every [SPEECH] line strictly to the <Subject {N}> (Sx) who speaks it. If other subjects in <Video 1> have dialogue, assign their dialogue to their own <Subject {N}> (Sx) tag and never set it to be spoken by the reference-replaced subject." in attr_transfer
 
         ref2va_general = collection["video_timeline_minimax_h3_ref2va_general"]
-        assert "define every other non-replaced subject present in <Video N> as its own <Subject N> using its visible traits from <Video N>." in ref2va_general
-        assert "Attribute every [SPEECH] line strictly to the <Subject N> (Sx) who speaks it. If other subjects in the video have dialogue, assign their dialogue to their own <Subject N> (Sx) tag and never set it to be spoken by the reference-replaced subject." in ref2va_general
+        assert "define every other non-replaced subject present in <Video {N}> as its own <Subject {N}> using its visible traits from <Video {N}>." in ref2va_general
+        assert "Attribute every [SPEECH] line strictly to the <Subject {N}> (Sx) who speaks it. If other subjects in the video have dialogue, assign their dialogue to their own <Subject {N}> (Sx) tag and never set it to be spoken by the reference-replaced subject." in ref2va_general
 
     for query_key in ("h3_ref2va_attr_transfer_audio_timbre", "h3_ref2va_attr_transfer_audio_copy", "h3_ref2va_attr_transfer_no_audio"):
         pref = vlm_presets.system_query_additional_vlm[f"{query_key}_prefix"]
@@ -1529,7 +1529,7 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
             assert "for <Subject {N}> (S{N}) without audio signal copying." not in instruction, key
             assert "for <Subject {N}> (S1) without audio signal copying." not in instruction, key
             assert "for <Subject 1> (S1) without audio signal copying." not in instruction, key
-            assert "<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal." in instruction, key
+            assert "<Audio {N}>: reference - its vocal timbre guides the dialogue delivery of <Subject {N}> without copying the original signal." in instruction, key
 
         for key in ("video_timeline_minimax_h3_ref2va_attr_transfer_audio_copy", "video_timeline_minimax_h3_ref2va_attr_transfer_audio_timbre", "video_timeline_minimax_h3_ref2va_attr_transfer_no_audio", "video_timeline_minimax_h3_ref2va_attribute_transfer"):
             instruction = collection[key]
@@ -1549,10 +1549,10 @@ def test_minimax_h3_audio_definition_vs_retention_and_multi_subject_attr_transfe
             collection = module.system_instructions_vlm if hasattr(module, "system_instructions_vlm") else module.motion_system_instructions_vlm
             inst = collection[key]
             assert "[SPEECH]: <Subject {N}> (S{x})" in inst, key
-            assert "independent of <Subject N> numbering" in inst and "<Subject 2> (S1)" in inst, key
+            assert "independent of <Subject {N}> numbering" in inst and "<Subject 2> (S1)" in inst, key
             assert "[SPEECH]: (S1)" not in inst, key
-            assert "schema [SPEECH]: <Subject N> (Sx) `<d>`[Language]" in inst, key
-            assert "Never omit the speaking <Subject N> alias" in inst, key
+            assert "schema [SPEECH]: <Subject {N}> (Sx) `<d>`[Language]" in inst, key
+            assert "Never omit the speaking <Subject {N}> alias" in inst, key
 
     for module in (vlm_presets, vlm_motion_presets):
         collection = module.system_instructions_vlm if hasattr(module, "system_instructions_vlm") else module.motion_system_instructions_vlm
