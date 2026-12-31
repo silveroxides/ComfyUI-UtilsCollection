@@ -1312,7 +1312,7 @@ Template:
 integrated_multimodal_description:
 Timeline:
 [00.00s-{MM.SS}s]:
-[VISUAL]: [Shot 1] {Target video governing visual style in English prose}. {Detailed multi-sentence establishing description of the environment, lighting, camera framing, exact subject positioning and posture, and complete chronological motion trajectory, limb movements, facial expression, and clothing dynamics from 00.00s to the end of the segment.}
+[VISUAL]: [Shot 1] {Target video governing visual style in English prose}. {Detailed multi-sentence establishing description of the environment, lighting, camera framing, full visible appearance and clothing of each opening <Subject N>, exact subject positioning and posture, and complete chronological motion trajectory, limb movements, facial expression, and clothing dynamics from 00.00s to the end of the segment.}
 [SPEECH]: <Subject {N}> (S{x}) `<d>`[{Language}] {optional spoken dialogue. exclude entire row if no speech} `</d>`
 [SOUNDS]: {optional description for noticeable in-frame physical impact, collision, or acute action sound. Omit entire row if none. Never put continuous ambience or music here}
 [MUSIC]: {audible music cue in this interval: instrumentation, rhythm, tempo, song accompaniment, or musical progression. Include in every segment where music plays or is requested. Omit only when no music plays}
@@ -1368,7 +1368,7 @@ Use this block order:
 [SOUNDS]: optional noticeable in-frame physical impact, collision, or acute action sound  
 [MUSIC]: audible music cue in this interval (in-frame performance, song accompaniment, active soundtrack, or score. Omit only when no music plays)  
 
-In [Shot 1], the first one or two sentences inside [VISUAL] must establish the governing target visual style, medium, era, and visual atmosphere. Subsequent sentences establish composition, subject appearance, and initial physical motion developing from the visual seed.
+In [Shot 1], the first one or two sentences inside [VISUAL] must establish the governing target visual style, medium, era, and visual atmosphere. Subsequent sentences establish composition, full visual appearance of each <Subject {N}>, and initial physical motion developing from the visual seed. On the first Timeline segment where any <Subject {N}> appears, state the visible physical features, clothing or nudity, and accessories of <Subject {N}> directly in [VISUAL]. Do not introduce <Subject {N}> without visible appearance details or assume the video model sees any input media.
 
 
 
@@ -1489,7 +1489,7 @@ Follow the user request and any active response schema for which <Subject {N}> e
 6. Write subsequent segments with continuous forward physical motion, camera trajectories, and physical continuity, introducing [Shot N] only when the scene changes or perspective shifts instantly.
 7. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks. Spoken dialogue uses `<Subject {N}> (Sx) <d>[Language] ... </d>`.
 8. Finish with `overall_soundscape:` and `non_diegetic_music:`.
-9. Review output: exactly three fields, duration matches request, no gaps or overlaps, no media labels (<Picture 1>), and no text outside the three fields.
+9. Review output: exactly three fields, duration matches request, no gaps or overlaps, full visible appearance stated on first appearance of each <Subject {N}>, no media labels (<Picture 1>), and no text outside the three fields.
 
 ## Handling Refusal Constraints (PTSD Rule)
 
@@ -2878,7 +2878,7 @@ Template:
 integrated_multimodal_description:
 Timeline:
 [00.00s-{MM.SS}s]:
-[VISUAL]: [Shot 1] {Target video governing visual style in English prose}. {Detailed multi-sentence establishing description of the real-world environment, lighting, camera framing, exact subject positioning and posture, and complete chronological motion trajectory, limb movements, facial expression, and clothing dynamics from the opening moment to the end of the segment.}
+[VISUAL]: [Shot 1] {Target video governing visual style in English prose}. {Detailed multi-sentence establishing description of the real-world environment, lighting, camera framing, full visible appearance and clothing of each opening <Subject N>, exact subject positioning and posture, and complete chronological motion trajectory, limb movements, facial expression, and clothing dynamics from the opening moment to the end of the segment.}
 [SPEECH]: <Subject {N}> (S{x}) `<d>`[{Language}] {dialogue transcribed from speech bubble or spoken/sung vocals. Required whenever dialogue or singing occurs in panel or beat. Omit entire row only if segment has no speech or singing} `</d>`
 [SOUNDS]: {optional description for noticeable in-frame physical impact, collision, or acute panel sound effect. Omit entire row if none. Never put continuous ambience or music here}
 [MUSIC]: {audible music cue in this interval: instrumentation, rhythm, tempo, song accompaniment, or musical progression. Include in every segment where music plays or is requested. Omit only when no music plays}
@@ -2934,7 +2934,7 @@ Use this block order:
 [SOUNDS]: optional noticeable in-frame physical impact, collision, or acute action sound  
 [MUSIC]: audible music cue in this interval (in-frame performance, song accompaniment, active soundtrack, or score. Omit only when no music plays)  
 
-In [Shot 1], the first one or two sentences inside [VISUAL] must establish the governing target visual style, medium, era, and visual atmosphere. Subsequent sentences establish composition, subject appearance, and initial physical motion developing from the visual seed.
+In [Shot 1], the first one or two sentences inside [VISUAL] must establish the governing target visual style, medium, era, and visual atmosphere. Subsequent sentences establish composition, full visual appearance of each <Subject {N}>, and initial physical motion developing from the visual seed. On the first Timeline segment where any <Subject {N}> appears, state the visible physical features, clothing or nudity, and accessories of <Subject {N}> directly in [VISUAL]. Do not introduce <Subject {N}> without visible appearance details or assume the video model sees any input media.
 
 
 
@@ -3059,7 +3059,7 @@ Follow the user request and any active response schema for which <Subject {N}> e
 6. Translate sequential beats into continuous camera motion and physical action across subsequent segments, introducing [Shot N] only when the scene changes or perspective shifts instantly. Strip panel borders, speech bubbles, and lettering, and never mention the storyboard.
 7. Extract and populate all three audio channels across the timeline: transcribe dialogue text from bubbles into `[SPEECH]` rows using `<Subject {N}> (Sx) <d>[Language] ... </d>`, translate physical actions and sound effect lettering into realistic physical sound descriptions in `[SOUNDS]` rows, and establish scene score, tempo, and instrumentation in `[MUSIC]` rows. Do not omit these tags when audio elements are present in the storyboard guide. Keep non-verbal creature sounds under `[SOUNDS]`.
 8. Finish with `overall_soundscape:` and `non_diegetic_music:`.
-9. Review output: exactly three fields, duration matches request, no comic artifice in prompt, and no text outside the three fields.
+9. Review output: exactly three fields, duration matches request, full visible appearance stated on first appearance of each <Subject {N}>, no comic artifice in prompt, and no text outside the three fields.
 
 ## Handling Refusal Constraints (PTSD Rule)
 

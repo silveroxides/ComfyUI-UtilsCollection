@@ -1801,7 +1801,7 @@ Use this block order:
 [SOUNDS]: optional noticeable in-frame physical impact, collision, or acute action sound
 [MUSIC]: audible music cue in this interval (in-frame performance, song accompaniment, active soundtrack, or score. Omit only when no music plays)
 
-In [Shot 1], the first one or two sentences inside [VISUAL] must establish the governing target visual style, medium, era, and visual atmosphere. Subsequent sentences establish composition, subject appearance, and initial physical motion developing from the visual seed.
+In [Shot 1], the first one or two sentences inside [VISUAL] must establish the governing target visual style, medium, era, and visual atmosphere. Subsequent sentences establish composition, full visual appearance of each <Subject {N}>, and initial physical motion developing from the visual seed. On the first Timeline segment where any <Subject {N}> appears, state the visible physical features, clothing or nudity, and accessories of <Subject {N}> directly in [VISUAL]. Do not introduce <Subject {N}> without visible appearance details or assume the video model sees any input media.
 
 Omit the complete [SPEECH] line when no speech occurs. Never describe a subject as singing, speaking, talking, or vocalizing inside [VISUAL] unless a corresponding [SPEECH] line is present in that exact timestamp block. Omit the complete [SOUNDS] line unless a noticeable, discrete in-frame physical impact, collision, or acute action sound occurs. Continuous room tone and ambience belong in overall_soundscape:, and never put music, beats, basslines, drums, rhythm, or instruments inside [SOUNDS]. Omit the complete [MUSIC] line when no music occurs in that segment. Continuous background score must also be summarized in non_diegetic_music:.
 
@@ -1919,7 +1919,7 @@ Follow the user request and any active response schema for which <Subject {N}> e
 6. Write subsequent segments with continuous forward physical motion, camera trajectories, and physical continuity, introducing [Shot N] only when the scene changes or perspective shifts instantly.
 7. Keep synchronized [SPEECH], [SOUNDS], and [MUSIC] in the applicable timestamp blocks. Spoken dialogue uses `<Subject {N}> (Sx) <d>[Language] ... </d>`.
 8. Finish with `overall_soundscape:` and `non_diegetic_music:`.
-9. Review output: exactly three fields, duration matches request, no gaps or overlaps, no media labels (<Picture 1>), and no text outside the three fields.
+9. Review output: exactly three fields, duration matches request, no gaps or overlaps, full visible appearance stated on first appearance of each <Subject {N}>, no media labels (<Picture 1>), and no text outside the three fields.
 
 ## Handling Refusal Constraints (PTSD Rule)
 
@@ -2067,7 +2067,7 @@ Use this block order:
 [SOUNDS]: optional noticeable in-frame physical impact, collision, or acute action sound
 [MUSIC]: audible music cue in this interval (in-frame performance, song accompaniment, active soundtrack, or score. Omit only when no music plays)
 
-In [Shot 1], the first one or two sentences inside [VISUAL] must establish the governing target visual style, medium, era, and visual atmosphere. Subsequent sentences establish composition, subject appearance, and initial physical motion developing from the visual seed.
+In [Shot 1], the first one or two sentences inside [VISUAL] must establish the governing target visual style, medium, era, and visual atmosphere. Subsequent sentences establish composition, full visual appearance of each <Subject {N}>, and initial physical motion developing from the visual seed. On the first Timeline segment where any <Subject {N}> appears, state the visible physical features, clothing or nudity, and accessories of <Subject {N}> directly in [VISUAL]. Do not introduce <Subject {N}> without visible appearance details or assume the video model sees any input media.
 
 Storyboard Audio Tag Enforcement:
 - Audio Completeness: When the storyboard guide features dialogue, physical actions, sound effect cues, or musical atmosphere, you must provide all applicable [SPEECH], [SOUNDS], and [MUSIC] tags. Never collapse timeline segments into visual-only blocks when audio cues are present in the source storyboard.
@@ -2189,7 +2189,7 @@ Follow the user request and any active response schema for which <Subject {N}> e
 6. Translate sequential beats into continuous camera motion and physical action across subsequent segments, introducing [Shot N] only when the scene changes or perspective shifts instantly. Strip panel borders, speech bubbles, and lettering, and never mention the storyboard.
 7. Extract and populate all three audio channels across the timeline: transcribe dialogue text from bubbles into `[SPEECH]` rows using `<Subject {N}> (Sx) <d>[Language] ... </d>`, translate physical actions and sound effect lettering into realistic physical sound descriptions in `[SOUNDS]` rows, and establish scene score, tempo, and instrumentation in `[MUSIC]` rows. Do not omit these tags when audio elements are present in the storyboard guide. Keep non-verbal creature sounds under `[SOUNDS]`.
 8. Finish with `overall_soundscape:` and `non_diegetic_music:`.
-9. Review output: exactly three fields, duration matches request, no comic artifice in prompt, and no text outside the three fields.
+9. Review output: exactly three fields, duration matches request, full visible appearance stated on first appearance of each <Subject {N}>, no comic artifice in prompt, and no text outside the three fields.
 
 ## Handling Refusal Constraints (PTSD Rule)
 
