@@ -824,7 +824,11 @@ def build_minimax_h3_response_schema(
             req_video_count = int(resolved.get("required_standalone_videos") or 0)
             req_audio_count = int(resolved.get("required_standalone_audios") or 0)
             req_standalone_total = req_video_count + req_audio_count
-            standalone_desc = "Standalone media role declarations in subject_definitions: include '<Video N>' whenever <Video N> is used downstream (declaring its editing source, motion/camera-only reference, or continuation source role), '<Audio N>' whenever <Audio N> is used downstream (copied soundtrack or vocal-timbre/style reference), and '<Picture N>' ONLY when acting as a concrete edit target or first/final/keyframe frame anchor. Never add a standalone Picture entry for pure subject-only pictures."
+            keyframe_allowed = "keyframe completion" in resolved["allowed_task_types"]
+            if keyframe_allowed:
+                standalone_desc = "Standalone media role declarations in subject_definitions: include '<Video N>' whenever <Video N> is used downstream (declaring its editing source, motion/camera-only reference, or continuation source role), '<Audio N>' whenever <Audio N> is used downstream (copied soundtrack or vocal-timbre/style reference), and '<Picture N>' ONLY when acting as a concrete edit target or first/final/keyframe frame anchor. Never add a standalone Picture entry for pure subject-only pictures."
+            else:
+                standalone_desc = "Standalone media role declarations in subject_definitions: include '<Video N>' whenever <Video N> is used downstream (declaring its editing source, motion/camera-only reference, or continuation source role), '<Audio N>' whenever <Audio N> is used downstream (copied soundtrack or vocal-timbre/style reference), and '<Picture N>' ONLY when acting as a concrete image edit target. Never add a standalone Picture entry for pure subject-only pictures. Treat <Picture N> strictly as a subject or scene reference, never as a fixed first-frame or final-frame anchor."
             if req_standalone_total > 0:
                 req_parts: list[str] = []
                 if req_video_count > 0:
@@ -834,7 +838,10 @@ def build_minimax_h3_response_schema(
                         req_parts.append("an Audio entry (media_type='Audio', id=1) declaring '<Audio 1>' as the vocal-timbre/audio-reference track reusing the target speaker's chronological timeline (Sx) ID (e.g. 'the vocal-timbre reference providing pitch, tone, and delivery style for <Subject 2> (S1).' when <Subject 2> speaks first)")
                     else:
                         req_parts.append("an Audio entry (media_type='Audio', id=1) declaring '<Audio 1>' as the reused soundtrack track")
-                standalone_desc = f"REQUIRED: Standalone media role declarations in subject_definitions. MUST include {' AND '.join(req_parts)}, plus any frame anchors."
+                if keyframe_allowed:
+                    standalone_desc = f"REQUIRED: Standalone media role declarations in subject_definitions. MUST include {' AND '.join(req_parts)}, plus any frame anchors."
+                else:
+                    standalone_desc = f"REQUIRED: Standalone media role declarations in subject_definitions. MUST include {' AND '.join(req_parts)}."
             standalone_schema: dict[str, Any] = {
                 "type": "array",
                 "description": standalone_desc,
@@ -873,7 +880,10 @@ def build_minimax_h3_response_schema(
             if resolved["required_task_types"]:
                 task_desc = f"Ordered task tags. Must include {resolved['required_task_types']} (place 'video editing' first when combined)."
             elif resolved["envelope"] == "any2va_5_or_6":
-                task_desc = "Ordered task tags. Default to ['reference generation'] for VLM-only visual seeds or storyboards, free <Picture N> subject/scene/style references, or motion/camera-only <Video N> references (UC-7). Use ['video editing', 'reference generation'] (placing 'video editing' FIRST, or ['video editing'] when no <Picture N> is used) whenever replacing a subject or editing content in a downstream <Video N>. Use ['keyframe completion'] or ['keyframe completion', 'reference generation'] only when <Picture N> locks a concrete first or final frame. Add 'video continuation' when extending past <Video N>. Add 'audio reuse' for a copied track or 'audio reference' for timbre/style guidance when <Audio N> is active."
+                if "keyframe completion" in resolved["allowed_task_types"]:
+                    task_desc = "Ordered task tags. Default to ['reference generation'] for VLM-only visual seeds or storyboards, free <Picture N> subject/scene/style references, or motion/camera-only <Video N> references (UC-7). Use ['video editing', 'reference generation'] (placing 'video editing' FIRST, or ['video editing'] when no <Picture N> is used) whenever replacing a subject or editing content in a downstream <Video N>. Use ['keyframe completion'] or ['keyframe completion', 'reference generation'] only when <Picture N> locks a concrete first or final frame. Add 'video continuation' when extending past <Video N>. Add 'audio reuse' for a copied track or 'audio reference' for timbre/style guidance when <Audio N> is active."
+                else:
+                    task_desc = "Ordered task tags. Default to ['reference generation'] for VLM-only visual seeds or storyboards, free <Picture N> subject/scene/style references, or motion/camera-only <Video N> references (UC-7). Treat <Picture N> strictly as a subject or scene reference, never as a fixed first-frame or final-frame anchor. Use ['video editing', 'reference generation'] (placing 'video editing' FIRST, or ['video editing'] when no <Picture N> is used) whenever replacing a subject or editing content in a downstream <Video N>. Add 'video continuation' when extending past <Video N>. Add 'audio reuse' for a copied track or 'audio reference' for timbre/style guidance when <Audio N> is active."
             sum_props["task_types"] = {"type": "array", "description": task_desc, "items": {"type": "string", "enum": resolved["allowed_task_types"]}}
             sum_req.insert(0, "task_types")
 

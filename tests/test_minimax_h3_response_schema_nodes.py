@@ -211,6 +211,14 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert "Dual-role `<Picture 1>`" not in sb_dyn_instr
     _, si_dyn_schema, si_dyn_cfg = node.execute("video_timeline_minimax_h3_scene_image_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
     assert si_dyn_cfg["dual_role_pic1"] is True and "keyframe completion" in si_dyn_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"]
+    sb_task_desc = sb_dyn_schema["properties"]["summary"]["properties"]["task_types"]["description"]
+    sb_standalone_desc = sb_dyn_schema["properties"]["standalone_media"]["description"]
+    si_task_desc = si_dyn_schema["properties"]["summary"]["properties"]["task_types"]["description"]
+    si_standalone_desc = si_dyn_schema["properties"]["standalone_media"]["description"]
+    assert "keyframe completion" not in sb_task_desc and "first or final frame" not in sb_task_desc and "strictly as a subject or scene reference" in sb_task_desc
+    assert "keyframe" not in sb_standalone_desc and "first/final/keyframe frame anchor" not in sb_standalone_desc and "strictly as a subject or scene reference" in sb_standalone_desc
+    assert "keyframe completion" in si_task_desc and "first or final frame" in si_task_desc
+    assert "first/final/keyframe frame anchor" in si_standalone_desc
     assert '"task_types":["reference generation"]' in sb_dyn_instr
     assert "without importing" not in sb_dyn_schema["properties"]["retention_analysis"]["items"]["properties"]["descriptor"]["description"]
 
