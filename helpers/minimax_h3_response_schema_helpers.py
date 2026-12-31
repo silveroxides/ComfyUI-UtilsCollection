@@ -813,8 +813,9 @@ def build_minimax_h3_response_schema(
         }
         root_req.append("subjects")
 
+        keyframe_allowed = "keyframe completion" in resolved["allowed_task_types"]
         allowed_standalone = [tag for tag in resolved["def_tags"] if tag != "Subject"]
-        if not resolved["has_pics"]:
+        if not resolved["has_pics"] or not keyframe_allowed:
             allowed_standalone = [t for t in allowed_standalone if t != "Picture"]
         if not resolved["has_vids"]:
             allowed_standalone = [t for t in allowed_standalone if t != "Video"]
@@ -824,11 +825,10 @@ def build_minimax_h3_response_schema(
             req_video_count = int(resolved.get("required_standalone_videos") or 0)
             req_audio_count = int(resolved.get("required_standalone_audios") or 0)
             req_standalone_total = req_video_count + req_audio_count
-            keyframe_allowed = "keyframe completion" in resolved["allowed_task_types"]
             if keyframe_allowed:
                 standalone_desc = "Standalone media role declarations in subject_definitions: include '<Video N>' whenever <Video N> is used downstream (declaring its editing source, motion/camera-only reference, or continuation source role), '<Audio N>' whenever <Audio N> is used downstream (copied soundtrack or vocal-timbre/style reference), and '<Picture N>' ONLY when acting as a concrete edit target or first/final/keyframe frame anchor. Never add a standalone Picture entry for pure subject-only pictures."
             else:
-                standalone_desc = "Standalone media role declarations in subject_definitions: include '<Video N>' whenever <Video N> is used downstream (declaring its editing source, motion/camera-only reference, or continuation source role), '<Audio N>' whenever <Audio N> is used downstream (copied soundtrack or vocal-timbre/style reference), and '<Picture N>' ONLY when acting as a concrete image edit target. Never add a standalone Picture entry for pure subject-only pictures. Treat <Picture N> strictly as a subject or scene reference, never as a fixed first-frame or final-frame anchor."
+                standalone_desc = "Standalone media role declarations in subject_definitions: include '<Video N>' whenever <Video N> is used downstream (declaring its editing source, motion/camera-only reference, or continuation source role), '<Audio N>' whenever <Audio N> is used downstream (copied soundtrack or vocal-timbre/style reference). Never add a standalone Picture entry for pure subject-only pictures. Treat <Picture N> strictly as a subject or scene reference, never as a fixed first-frame or final-frame anchor."
             if req_standalone_total > 0:
                 req_parts: list[str] = []
                 if req_video_count > 0:
@@ -839,9 +839,9 @@ def build_minimax_h3_response_schema(
                     else:
                         req_parts.append("an Audio entry (media_type='Audio', id=1) declaring '<Audio 1>' as the reused soundtrack track")
                 if keyframe_allowed:
-                    standalone_desc = f"REQUIRED: Standalone media role declarations in subject_definitions. MUST include {' AND '.join(req_parts)}, plus any frame anchors."
+                    standalone_desc = f"REQUIRED: Standalone media role declarations in subject_definitions. MUST include {' AND '.join(req_parts)}, plus any frame anchors. Never add a standalone Picture entry for pure subject-only pictures."
                 else:
-                    standalone_desc = f"REQUIRED: Standalone media role declarations in subject_definitions. MUST include {' AND '.join(req_parts)}."
+                    standalone_desc = f"REQUIRED: Standalone media role declarations in subject_definitions. MUST include {' AND '.join(req_parts)}. Never add a standalone Picture entry for pure subject-only pictures."
             standalone_schema: dict[str, Any] = {
                 "type": "array",
                 "description": standalone_desc,
@@ -898,8 +898,9 @@ def build_minimax_h3_response_schema(
 
     # 3. retention_analysis (omitted on standalone_4/5; OPTIONAL on ANY2VA default; REQUIRED on FL2VA & REF2VA).
     if resolved["retention_schema_mode"] != "omit":
+        keyframe_allowed = "keyframe completion" in resolved["allowed_task_types"]
         allowed_ret_targets = list(resolved["ret_tags"])
-        if not resolved["has_pics"]:
+        if not resolved["has_pics"] or (not keyframe_allowed and resolved["envelope"] == "any2va_5_or_6"):
             allowed_ret_targets = [t for t in allowed_ret_targets if t != "Picture"]
         if not resolved["has_vids"]:
             allowed_ret_targets = [t for t in allowed_ret_targets if t != "Video"]
@@ -1181,7 +1182,7 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
     if excluded_parts:
         media_availability_lines.append(f"- The downstream video model DOES NOT RECEIVE: {'; '.join(excluded_parts)}. Never invent or emit tags for media the video model does not receive, even if `system_query` or the base preset mentions them.")
     if "subjects" in active_keys:
-        media_availability_lines.append("- Never place `<Picture N>`, `<Video N>`, or `<Audio N>` declarations inside `subjects`; `subjects` is strictly for visual `<Subject N>` characters/objects, and any permitted media declarations belong in `standalone_media`.")
+        media_availability_lines.append("- Never place `<Picture N>`, `<Video N>`, or `<Audio N>` declarations inside `subjects`; `subjects` is strictly for visual `<Subject N>` characters/objects, and any permitted media declarations belong in `standalone_media`. A subject-reference `<Picture N>` goes ONLY in `subjects[].provenance_pictures` and is tracked ONLY under `target_type='Subject'` in `retention_analysis` (never in `standalone_media` and never as a duplicate `target_type='Picture'` row).")
 
     min_seg = int(resolved_config.get("min_segments") or 0)
     max_seg = int(resolved_config.get("max_segments") or 0)
@@ -1255,6 +1256,8 @@ def project_h3_instruction_for_json_schema(assembled_instruction: str, response_
             mapping_lines.append(f"  - `retention_analysis:` (CONDITIONAL) -> leave `retention_analysis` and `standalone_media` empty (`[]`) unless the user request explicitly names downstream media tags or Variants. When active, each item uses `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
         else:
             mapping_lines.append(f"  - `retention_analysis:` -> `retention_analysis` items: `{{\"target_type\":{json.dumps(rt_enum)},\"target_id\":int,\"marker\":{json.dumps(rm_enum)},\"descriptor\":str}}`.")
+        if "Subject" in rt_enum and "subjects" in active_keys:
+            mapping_lines.append("  - Subject-reference `<Picture N>` tracking: bind subject-reference `<Picture N>` ONLY in `subjects[].provenance_pictures` and track it ONLY under `target_type='Subject'` in `retention_analysis` (never in `standalone_media` and never as a duplicate `target_type='Picture'` row).")
         if "attribute_transfer" in rm_enum:
             mapping_lines.append("  - `attribute_transfer` target binding: for every `<Subject N>: attribute_transfer` entry (already defined from `<Picture N>` in `subjects`), `descriptor` MUST refer to `<Subject N>` and uniquely identify the target subject in `<Video N>` being replaced (stating its distinguishing visual traits, role, and spatial position from `<Video N>`), while keeping superseded target-subject traits out of `subjects`, `summary`, and `timeline`.")
     seg_schema_props = props["timeline"]["items"]["properties"]

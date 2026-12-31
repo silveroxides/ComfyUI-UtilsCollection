@@ -209,8 +209,15 @@ def test_minimax_h3_vlm_response_schema_presets_contract():
     assert sb_dyn_cfg["dual_role_pic1"] is False and sb_dyn_cfg["summary_edit_opener"] == "video_n"
     assert "keyframe completion" not in sb_dyn_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"]
     assert "Dual-role `<Picture 1>`" not in sb_dyn_instr
+    assert "Picture" not in sb_dyn_schema["properties"]["standalone_media"]["items"]["properties"]["media_type"]["enum"]
+    assert "Picture" not in sb_dyn_schema["properties"]["retention_analysis"]["items"]["properties"]["target_type"]["enum"]
+    _, sb_pic1_schema, _ = node.execute("video_timeline_minimax_h3_storyboard_any2va_system_instruction", False, "", "", 1, 0, 0, "none").args
+    assert "standalone_media" not in sb_pic1_schema["properties"]
+    assert "Picture" not in sb_pic1_schema["properties"]["retention_analysis"]["items"]["properties"]["target_type"]["enum"]
     _, si_dyn_schema, si_dyn_cfg = node.execute("video_timeline_minimax_h3_scene_image_any2va_system_instruction", False, "", "", -1, -1, -1, "preset_default").args
     assert si_dyn_cfg["dual_role_pic1"] is True and "keyframe completion" in si_dyn_schema["properties"]["summary"]["properties"]["task_types"]["items"]["enum"]
+    assert "Picture" in si_dyn_schema["properties"]["standalone_media"]["items"]["properties"]["media_type"]["enum"]
+    assert "Picture" in si_dyn_schema["properties"]["retention_analysis"]["items"]["properties"]["target_type"]["enum"]
     sb_task_desc = sb_dyn_schema["properties"]["summary"]["properties"]["task_types"]["description"]
     sb_standalone_desc = sb_dyn_schema["properties"]["standalone_media"]["description"]
     si_task_desc = si_dyn_schema["properties"]["summary"]["properties"]["task_types"]["description"]
