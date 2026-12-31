@@ -1583,3 +1583,159 @@ def test_project_source_has_no_builtin_eval_calls():
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "eval":
                 offenders.append(f"{source_path.name}:{node.lineno}")
     assert offenders == []
+
+
+def test_truncated_response_schema_continuation_helpers_and_node_contract(monkeypatch):
+    import contextlib
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "timeline": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "start_seconds": {
+                            "type": "number"
+                        },
+                        "end_seconds": {
+                            "type": "number"
+                        },
+                        "visual": {
+                            "type": "string"
+                        },
+                    },
+                    "required": ["start_seconds", "end_seconds", "visual"],
+                },
+            },
+            "audio_channels": {
+                "type": "object"
+            },
+        },
+        "required": ["timeline", "audio_channels"],
+    }
+
+    expected_json = '{"timeline":[{"start_seconds":0,"end_seconds":2,"visual":"walks"}],"audio_channels":{}}'
+    partial_prefix = '{"timeline":[{"start_seconds":0'
+
+    assert textgen_helpers.is_truncated_response_schema_json(expected_json, schema) is False
+    assert textgen_helpers.is_truncated_response_schema_json('{"timeline":[{"start_seconds":0,"end_seconds":2,"visual":"walks"}]}', schema) is False
+    assert textgen_helpers.is_truncated_response_schema_json("Here is the scene breakdown.", schema) is False
+    assert textgen_helpers.is_truncated_response_schema_json(partial_prefix, schema) is True
+    assert textgen_helpers.is_truncated_response_schema_json('{"timeline":[{"start_seconds":0,"end_seconds":', schema) is True
+    assert textgen_helpers.is_truncated_response_schema_json('{"timeline":[{"start_seconds":0,"end_seconds":1,"visual":"cut mid', schema) is True
+
+    class _BosClip:
+
+        class tokenizer:
+            clip_name = "qwen35"
+
+        def tokenize(self, text, **kwargs):
+            return {"qwen35": [[(151643, 1.0)]]}
+
+    assert textgen_helpers.build_empty_continuation_tokens(_BosClip(), None) == {"qwen35": [[]]}
+    assert textgen_helpers.build_empty_continuation_tokens(_BosClip(), {"qwen3_4b": [[(1, 1.0)]]}) == {"qwen3_4b": [[]]}
+
+    cap_meta = {"capacity": 4096, "length": 3700, "pending": [42]}
+    fitted_default, _avail_default, saved_default = textgen_helpers.fit_stateful_repair_max_length(cap_meta, {"qwen35": [[]]}, 2048, 2048)
+    assert fitted_default is None
+    assert saved_default == 4096
+    fitted_cont, _avail_cont, saved_cont = textgen_helpers.fit_stateful_repair_max_length(cap_meta, {"qwen35": [[]]}, 2048, 0, min_viable_tokens=128)
+    assert fitted_cont == 363
+    assert saved_cont == 4096
+
+    recorded_ctx = []
+
+    @contextlib.contextmanager
+    def _spy_schema_ctx(_clip, _schema, **kwargs):
+        recorded_ctx.append(dict(kwargs))
+        yield
+
+    monkeypatch.setattr(textgen_nodes, "schema_guided_generation_context", _spy_schema_ctx)
+    monkeypatch.setattr(textgen_nodes, "detect_textgen_template", lambda _clip: "qwen35")
+    monkeypatch.setattr(textgen_nodes, "read_clip_attention_config", lambda _clip: (None, 0))
+    monkeypatch.setattr(textgen_nodes, "scoped_textgen_attention_backend", lambda *_args, **_kwargs: contextlib.nullcontext())
+    monkeypatch.setattr(textgen_nodes, "read_vlm_token_prune_config", lambda _clip: {"mode": "off"})
+
+    class _ContinuationClip:
+        patcher = None
+
+        class tokenizer:
+            clip_name = "qwen35"
+
+        def __init__(self, chunks, save_pending=False):
+            self.chunks = list(chunks)
+            self.save_pending = save_pending
+            self.tokenize_calls = []
+            self.generate_calls = []
+            self._call_idx = 0
+
+        def tokenize(self, prompt, **kwargs):
+            self.tokenize_calls.append((prompt, dict(kwargs)))
+            if prompt == "":
+                return {"qwen35": [[(151643, 1.0)]]}
+            return {"qwen35": [[(1, 1.0)]]}
+
+        def generate(self, tokens, **kwargs):
+            idx = self._call_idx
+            self._call_idx += 1
+            self.generate_calls.append((tokens, dict(kwargs)))
+            state = kwargs.get("state")
+            if self.save_pending and idx == 0 and state is not None:
+                state.metadata.update({"pending": [1], "length": 100, "capacity": 4096})
+            return [10 + idx]
+
+        def decode(self, ids, skip_special_tokens=True):
+            return "".join(self.chunks[i - 10] for i in ids)
+
+    stateful_clip = _ContinuationClip(
+        [
+            '"timeline":[{"start_seconds":0',
+            ',"end_seconds":2,"visual":"walks"}],"audio_channels":{}}',
+        ],
+        save_pending=True,
+    )
+    stateful_res = textgen_nodes.UC_TextGenerate.execute(
+        stateful_clip,
+        "describe",
+        "",
+        0,
+        1,
+        {"sampling_mode": "off"},
+        response_schema=schema,
+        schema_repair_retries=3,
+    )
+    assert len(stateful_clip.generate_calls) == 2
+    assert stateful_clip.generate_calls[1][0] == {"qwen35": [[]]}
+    assert recorded_ctx[1]["prefilled_open"] == partial_prefix
+    assert stateful_res.args[0] == [expected_json]
+
+    recorded_ctx.clear()
+    stateless_clip = _ContinuationClip(
+        [
+            '"timeline":[{"start_seconds":0',
+            ',"end_seconds":2,"visual":"walks"}]}',
+            '"timeline":[{"start_seconds":0,"end_seconds":2,"visual":"walks"}],"audio_channels":{}}',
+        ],
+        save_pending=False,
+    )
+    stateless_res = textgen_nodes.UC_TextGenerate.execute(
+        stateless_clip,
+        "describe",
+        "",
+        0,
+        1,
+        {"sampling_mode": "off"},
+        response_schema=schema,
+        schema_repair_retries=3,
+    )
+    non_empty_prompts = [prompt for prompt, _kwargs in stateless_clip.tokenize_calls if prompt]
+    assert len(stateless_clip.generate_calls) == 3
+    assert len(non_empty_prompts) == 3
+    assert non_empty_prompts[1].endswith(partial_prefix)
+    assert "Your previous JSON response did not match" not in non_empty_prompts[1]
+    assert recorded_ctx[1]["prefilled_open"] == partial_prefix
+    assert "Your previous JSON response did not match" in non_empty_prompts[2]
+    assert recorded_ctx[2]["prefilled_open"] == "{"
+    assert stateless_res.args[0] == [expected_json]

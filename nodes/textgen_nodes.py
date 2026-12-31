@@ -18,6 +18,7 @@ from ..helpers.textgen_helpers import (
     TextGenTokenTracker,
     _qwen_execution_context,
     _resolve_model_state,
+    build_empty_continuation_tokens,
     build_schema_repair_prompt,
     conform_and_validate_response_schema,
     diagnose_response_schema_errors,
@@ -27,6 +28,7 @@ from ..helpers.textgen_helpers import (
     generate_qwen3vl_video,
     is_mtp_cudagraph_pin_error,
     is_saved_cache_capacity_error,
+    is_truncated_response_schema_json,
     prepare_qwen3vl_video_frames,
     qwen3vl_video_prompt,
     read_clip_attention_config,
@@ -393,7 +395,7 @@ class UC_TextGenerate(io.ComfyNode):
                 io.Float.Input("video_fps", default=24.0, min=0.01, max=1000.0, step=0.01, tooltip="Source frame rate from Get Video Components."),
                 io.Float.Input("sample_fps", default=2.0, min=0.01, max=1000.0, step=0.01, tooltip="How many video frames per second the model looks at. Higher values catch faster motion but use more memory."),
                 io.ModelState.Input("model_state", optional=True, tooltip="Optional saved conversation state from a previous Text Generate node or Load Model State node. Leave unwired for single-node use."),
-                io.Int.Input("schema_repair_retries", default=1, min=0, max=8, optional=True, advanced=True, tooltip="How many times to automatically ask the model to fix its reply if it breaks the required JSON format. Reuses saved chat memory when available so media is not read again, and falls back to a stateless re-prompt when pending chat state is unavailable. Set to 0 to turn off."),
+                io.Int.Input("schema_repair_retries", default=1, min=0, max=8, optional=True, advanced=True, tooltip="How many times to automatically continue a cut-off JSON reply or ask the model to fix a reply that breaks the required JSON format. Reuses saved chat memory when available so media is not read again, and falls back to a fresh re-prompt when saved memory cannot continue. Set to 0 to turn off."),
                 io.Int.Input("repetition_stop_tokens", default=128, min=0, max=2048, optional=True, advanced=True, tooltip="Stops writing early if the exact same chunk of text repeats 3 or more times in a row across at least this many word pieces. Set to 0 to turn off."),
                 io.Int.Input("max_thinking_tokens", default=0, min=0, max=32768, optional=True, advanced=True, tooltip="Hard token limit for thinking when thinking is enabled. Leave at 0 (default) for no limit. Set above 0 (smaller than max_length) to cut off thinking at that count, inject the close-thinking tag, and continue writing the final answer."),
                 io.Int.Input("kv_cache_capacity", default=0, min=0, max=262144, step=4096, optional=True, advanced=True, tooltip="Conversation memory size in tokens reserved before generation starts. Leave at 0 (default) to size automatically. Raise this when long prompts, videos, or thinking cutoffs run out of memory during continuation or follow-up turns, or set a lower multiple of 4096 to cap VRAM use."),
@@ -1029,6 +1031,10 @@ class UC_TextGenerate(io.ComfyNode):
                 phase1_decoded = clip.decode(generated_ids, skip_special_tokens=True)
                 cutoff_injected = ""
                 phase2_decoded = ""
+                last_gen_ids = list(generated_ids)
+                last_gen_limit = phase1_args.get("max_length", max_length)
+                active_turn_prefix = prefill_open
+                active_turn_ids = list(generated_ids)
                 if thinking_cap_active and early_stop_reason is None and len(generated_ids) >= thinking_cap:
                     phase1_raw = clip.decode(generated_ids, skip_special_tokens=False)
                     cutoff_prefill = ("[" if response_schema.get("type") == "array" else "{") if (schema_active and template_name != "gemma4") else prefill_open
@@ -1039,13 +1045,11 @@ class UC_TextGenerate(io.ComfyNode):
                     if not thinking_closed:
                         logging.info("[UC_TextGenerate] Reached max_thinking_tokens (%d); injecting close-thinking tag and continuing for up to %d tokens.", thinking_cap, remaining_max_length)
                     cont_ids = None
-                    if isinstance(getattr(attempt_state, "metadata", None), dict) and "pending" in attempt_state.metadata:
+                    if isinstance(getattr(attempt_state, "metadata", None), dict) and bool(attempt_state.metadata.get("pending")):
                         if cutoff_injected:
                             cont_tokens = clip.tokenize(cutoff_injected, skip_template=True, min_length=1, thinking=False)
-                        elif isinstance(tokens, dict) and tokens:
-                            cont_tokens = {next(iter(tokens.keys())): [[]]}
                         else:
-                            cont_tokens = clip.tokenize("", skip_template=True, min_length=0, thinking=False)
+                            cont_tokens = build_empty_continuation_tokens(clip, tokens)
                         fitted_len, avail_cap, saved_cap = fit_stateful_repair_max_length(attempt_state.metadata, cont_tokens, remaining_max_length, 0)
                         if fitted_len is not None:
                             if fitted_len < remaining_max_length:
@@ -1099,13 +1103,19 @@ class UC_TextGenerate(io.ComfyNode):
                                     logging.info("[UC_TextGenerate] Stopped thinking cutoff continuation early after response_schema JSON closed (%d tokens kept).", len(cont_ids))
                     if cont_ids:
                         phase2_decoded = clip.decode(cont_ids, skip_special_tokens=True)
+                        last_gen_ids = list(cont_ids)
+                        last_gen_limit = phase2_args.get("max_length", remaining_max_length)
+                        active_turn_prefix = prefill_open + phase1_decoded + cutoff_injected
+                        active_turn_ids = list(cont_ids)
                         generated_ids = list(generated_ids) + list(cont_ids)
                 raw_decoded = prefill_open + phase1_decoded + cutoff_injected + phase2_decoded
                 split_tag = "<channel|>" if "<channel|>" in cutoff_injected else "</think>"
+                open_think_prompt = full_prompt.rstrip().endswith("<think>")
                 reasoning, sep, answer = raw_decoded.partition(split_tag)
-                if not sep and not reasoning.lstrip().startswith("<think>") and not full_prompt.rstrip().endswith("<think>"):
+                if not sep and not reasoning.lstrip().startswith("<think>") and not open_think_prompt:
                     reasoning, answer = "", raw_decoded
                 thinking_text = reasoning.replace("<think>", "", 1).strip()
+                answer_raw = answer.lstrip()
                 generated_text = answer.strip()
                 if final_state is not None:
                     final_state.release()
@@ -1116,29 +1126,37 @@ class UC_TextGenerate(io.ComfyNode):
                     if not raw_answer and thinking_text:
                         logging.warning("[UC_TextGenerate] Thinking exhausted max_length (%d) before closing </think>; response_schema output has no answer body.", max_length)
                     generated_text, schema_valid = conform_and_validate_response_schema(raw_answer, response_schema)
-                    if not (schema_valid and generated_text.strip()) and repair_retries > 0 and early_stop_reason != "repetition_loop":
-                        has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata
+                    close_thinking = not raw_answer and bool(thinking_text)
+
+                    def _needs_assistant_close(ids, closed_think, limit=max_length):
+                        return bool(not closed_think and ids and len(ids) >= limit and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>", "<turn|>"})
+
+                    close_assistant = _needs_assistant_close(last_gen_ids, close_thinking, last_gen_limit)
+                    truncated_json = bool(raw_answer and close_assistant and is_truncated_response_schema_json(raw_answer, response_schema))
+                    if (truncated_json or not (schema_valid and generated_text.strip())) and repair_retries > 0 and early_stop_reason != "repetition_loop":
+                        has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and bool(final_state.metadata.get("pending"))
                         if not has_pending:
                             logging.info("[UC_TextGenerate] Model state has no pending continuation; using stateless schema repair fallback (%d max retries).", repair_retries)
                         repair_temp = MODEL_TEMPLATES.get(template_name, {})
                         expect_array = response_schema.get("type") == "array"
-                        close_thinking = not raw_answer and bool(thinking_text)
-
-                        def _needs_assistant_close(ids, closed_think, limit=max_length):
-                            return bool(not closed_think and ids and len(ids) >= limit and clip.decode(ids[-1:], skip_special_tokens=False).strip() not in {"<|im_end|>", "<|endoftext|>"})
-
-                        close_assistant = _needs_assistant_close(generated_ids, close_thinking)
                         base_prompt = full_prompt
                         gemma_base_prompt = None
                         accumulated_prompt = full_prompt
-                        prior_prefill = prefill_open
                         prior_thinking_text = thinking_text
+                        active_split_tag = split_tag
+                        active_open_think_prompt = open_think_prompt
                         last_output_tokens = min(len(generated_ids), max(512, len(raw_answer) // 2 + 256)) if (thinking_text and raw_answer) else len(generated_ids)
                         seen_invalid = {generated_text.strip()} if generated_text.strip() else set()
                         for repair_idx in range(repair_retries):
+                            continue_truncated = bool(truncated_json and raw_answer)
                             errors = diagnose_response_schema_errors(raw_answer, response_schema)
-                            logging.warning("[UC_TextGenerate] Schema validation failed (repair %d/%d): %s", repair_idx + 1, repair_retries, " | ".join(errors[:5]) or "unknown schema error")
-                            repair_prompt, repair_prefill = build_schema_repair_prompt(errors, repair_temp, expect_array=expect_array, close_thinking=close_thinking, close_assistant=close_assistant)
+                            if continue_truncated:
+                                logging.warning("[UC_TextGenerate] JSON output truncated at max_length; continuing partial output (repair %d/%d)%s", repair_idx + 1, repair_retries, f": {' | '.join(errors[:5])}" if errors else ".")
+                                repair_prompt = ""
+                                repair_prefill = answer_raw
+                            else:
+                                logging.warning("[UC_TextGenerate] Schema validation failed (repair %d/%d): %s", repair_idx + 1, repair_retries, " | ".join(errors[:5]) or "unknown schema error")
+                                repair_prompt, repair_prefill = build_schema_repair_prompt(errors, repair_temp, expect_array=expect_array, close_thinking=close_thinking, close_assistant=close_assistant)
                             repair_args = dict(generation_args)
                             if do_sample and resolved_seed is not None:
                                 repair_args["seed"] = (used_seed + repair_idx + 1) & 0xFFFFFFFFFFFFFFFF
@@ -1146,7 +1164,7 @@ class UC_TextGenerate(io.ComfyNode):
 
                             def _prepare_stateless_repair() -> bool:
                                 nonlocal gemma_base_prompt, accumulated_prompt, repair_tokens, repair_prompt, repair_prefill, final_state, attempt_state
-                                prior_body = raw_answer[len(prior_prefill):] if prior_prefill and raw_answer.startswith(prior_prefill) else raw_answer
+                                prior_body = answer_raw[len(prefill_open):] if prefill_open and answer_raw.startswith(prefill_open) else answer_raw
                                 if template_name == "gemma4":
                                     if all_videos or all_audios:
                                         logging.info("[UC_TextGenerate] Skipping stateless schema repair for Gemma 4 video/audio turn without pending state.")
@@ -1156,19 +1174,22 @@ class UC_TextGenerate(io.ComfyNode):
                                         sys_turn = f"<|turn>system\n{think_tag}{effective_system_prompt}<turn|>\n" if (thinking or effective_system_prompt) else ""
                                         media = ("\n\n" + "\n\n\n\n".join("<|image><|image|><image|>" for _ in images_vl) + "\n\n") if images_vl else ""
                                         gemma_base_prompt = f"{sys_turn}<|turn>user\n{full_prompt}{media}<turn|>\n<|turn>model\n"
-                                    if repair_prefill:
-                                        if repair_prompt.endswith(repair_prefill):
-                                            repair_prompt = repair_prompt[:-len(repair_prefill)]
-                                        repair_prefill = ""
-                                    clean_repair_prompt = repair_prompt
-                                    if clean_repair_prompt.startswith("\n</think>"):
-                                        clean_repair_prompt = clean_repair_prompt[len("\n</think>"):]
-                                    if clean_repair_prompt.startswith("<|im_end|>\n"):
-                                        clean_repair_prompt = clean_repair_prompt[len("<|im_end|>\n"):]
-                                    clean_repair_prompt = clean_repair_prompt.lstrip()
                                     thought_seg = f"<|channel>thought\n{prior_thinking_text}<channel|>" if prior_thinking_text else ""
-                                    # Replace the prior invalid assistant turn instead of stacking every failed attempt in context.
-                                    accumulated_prompt = f"{gemma_base_prompt}{thought_seg}{prior_body}<turn|>\n<|turn>user\n{clean_repair_prompt}<turn|>\n<|turn>model\n"
+                                    if continue_truncated:
+                                        accumulated_prompt = f"{gemma_base_prompt}{thought_seg}{answer_raw}"
+                                    else:
+                                        if repair_prefill:
+                                            if repair_prompt.endswith(repair_prefill):
+                                                repair_prompt = repair_prompt[:-len(repair_prefill)]
+                                            repair_prefill = ""
+                                        clean_repair_prompt = repair_prompt
+                                        if clean_repair_prompt.startswith("\n</think>"):
+                                            clean_repair_prompt = clean_repair_prompt[len("\n</think>"):]
+                                        if clean_repair_prompt.startswith("<|im_end|>\n"):
+                                            clean_repair_prompt = clean_repair_prompt[len("<|im_end|>\n"):]
+                                        clean_repair_prompt = clean_repair_prompt.lstrip()
+                                        # Replace the prior invalid assistant turn instead of stacking every failed attempt in context.
+                                        accumulated_prompt = f"{gemma_base_prompt}{thought_seg}{answer_raw}<turn|>\n<|turn>user\n{clean_repair_prompt}<turn|>\n<|turn>model\n"
                                     repair_tokens = clip.tokenize(accumulated_prompt, skip_template=True, min_length=1, thinking=False, **tok_kwargs)
                                 else:
                                     think_open_tail = base_prompt.rstrip().endswith("<think>")
@@ -1187,9 +1208,12 @@ class UC_TextGenerate(io.ComfyNode):
                                         thinking_segment = f"<think>\n{prior_thinking_text}</think>\n"
                                     else:
                                         thinking_segment = ""
-                                    turn_close = "" if (close_thinking or close_assistant) else (repair_temp.get("user_suffix") or "")
-                                    # Replace the prior invalid assistant turn instead of stacking every failed attempt in context.
-                                    accumulated_prompt = base_prompt + thinking_segment + prior_body + turn_close + repair_prompt
+                                    if continue_truncated:
+                                        accumulated_prompt = base_prompt + thinking_segment + prior_body
+                                    else:
+                                        turn_close = "" if (close_thinking or close_assistant) else (repair_temp.get("user_suffix") or "")
+                                        # Replace the prior invalid assistant turn instead of stacking every failed attempt in context.
+                                        accumulated_prompt = base_prompt + thinking_segment + prior_body + turn_close + repair_prompt
                                     if video_frames is None and not fusion_active and not (vlm_prune_config.get("mode", "off") != "off" and images_vl and template_name in {"qwen3vl", "qwen35"}):
                                         repair_tokens = clip.tokenize(accumulated_prompt, skip_template=True, min_length=1, thinking=False, **kwargs)
                                     else:
@@ -1201,8 +1225,12 @@ class UC_TextGenerate(io.ComfyNode):
                                 return True
 
                             if has_pending:
-                                repair_tokens = clip.tokenize(repair_prompt, skip_template=True, min_length=1, thinking=False)
-                                fitted_max_len, avail_cap, saved_cap = fit_stateful_repair_max_length(getattr(final_state, "metadata", None), repair_tokens, max_length, last_output_tokens)
+                                if continue_truncated:
+                                    repair_tokens = build_empty_continuation_tokens(clip, tokens)
+                                    fitted_max_len, avail_cap, saved_cap = fit_stateful_repair_max_length(getattr(final_state, "metadata", None), repair_tokens, max_length, 0, min_viable_tokens=min(max_length, 128))
+                                else:
+                                    repair_tokens = clip.tokenize(repair_prompt, skip_template=True, min_length=1, thinking=False)
+                                    fitted_max_len, avail_cap, saved_cap = fit_stateful_repair_max_length(getattr(final_state, "metadata", None), repair_tokens, max_length, last_output_tokens)
                                 if fitted_max_len is None:
                                     if template_name == "gemma4" and (all_videos or all_audios) and avail_cap is not None and avail_cap >= 1:
                                         repair_args["max_length"] = avail_cap
@@ -1222,6 +1250,7 @@ class UC_TextGenerate(io.ComfyNode):
                             retried_mtp = False
                             retried_capacity = False
                             skip_repair = False
+                            repair_early_stop_reason = None
                             for _repair_try in range(3):
                                 try:
                                     # Keep abort_on_json_close off on non-final retries so Core saves pending KV state instead of re-prefilling.
@@ -1247,6 +1276,7 @@ class UC_TextGenerate(io.ComfyNode):
                                     break
                                 except GenerationEarlyStop as exc:
                                     repair_ids = exc.token_ids
+                                    repair_early_stop_reason = exc.reason
                                     if exc.reason == "repetition_loop":
                                         logging.warning("[UC_TextGenerate] Stopped schema repair early after detecting a trailing repetition loop (%d tokens kept).", len(repair_ids))
                                     elif exc.reason == "json_closed":
@@ -1284,30 +1314,65 @@ class UC_TextGenerate(io.ComfyNode):
                                 final_state.release()
                             final_state = attempt_state
                             attempt_state = None
-                            repair_raw = repair_prefill + clip.decode(repair_ids, skip_special_tokens=True)
-                            _, repair_sep, repair_after = repair_raw.partition("</think>")
-                            repair_answer = (repair_after if repair_sep else repair_raw).strip()
+                            if continue_truncated:
+                                if has_pending:
+                                    active_turn_ids.extend(repair_ids)
+                                    combined_raw = active_turn_prefix + clip.decode(active_turn_ids, skip_special_tokens=True)
+                                    r_part, c_sep, a_part = combined_raw.partition(active_split_tag)
+                                    if not c_sep and not r_part.lstrip().startswith("<think>") and not active_open_think_prompt:
+                                        a_part = combined_raw
+                                    repair_answer_raw = a_part.lstrip()
+                                else:
+                                    repair_answer_raw = answer_raw + clip.decode(repair_ids, skip_special_tokens=True)
+                                    active_turn_prefix = answer_raw
+                                    active_turn_ids = list(repair_ids)
+                                    active_split_tag = "</think>"
+                                    active_open_think_prompt = False
+                                repair_answer = repair_answer_raw.strip()
+                            else:
+                                repair_raw = repair_prefill + clip.decode(repair_ids, skip_special_tokens=True)
+                                _, repair_sep, repair_after = repair_raw.partition("</think>")
+                                repair_answer_raw = (repair_after if repair_sep else repair_raw).lstrip()
+                                repair_answer = repair_answer_raw.strip()
+                                active_turn_prefix = repair_prefill
+                                active_turn_ids = list(repair_ids)
+                                active_split_tag = "</think>"
+                                active_open_think_prompt = False
                             repair_text, repair_valid = conform_and_validate_response_schema(repair_answer, response_schema)
+                            repair_close_assistant = _needs_assistant_close(repair_ids, False, repair_args.get("max_length", max_length))
+                            repair_truncated = bool(repair_answer and repair_close_assistant and repair_early_stop_reason != "repetition_loop" and is_truncated_response_schema_json(repair_answer, response_schema))
                             generated_text = repair_text
-                            if repair_valid and repair_text.strip():
+                            if repair_valid and repair_text.strip() and not repair_truncated:
                                 schema_valid = True
+                                truncated_json = False
                                 break
                             norm_repair = repair_text.strip()
-                            if norm_repair and norm_repair in seen_invalid and not do_sample:
-                                logging.warning("[UC_TextGenerate] Stopping schema repair early: retry %d/%d repeated the same invalid output under deterministic decoding.", repair_idx + 1, repair_retries)
-                                break
-                            if norm_repair:
-                                seen_invalid.add(norm_repair)
+                            if continue_truncated:
+                                if repair_answer_raw == answer_raw and repair_truncated and not do_sample:
+                                    logging.warning("[UC_TextGenerate] Stopping JSON continuation early: retry %d/%d made no progress under deterministic decoding.", repair_idx + 1, repair_retries)
+                                    break
+                                if norm_repair:
+                                    seen_invalid.add(norm_repair)
+                            else:
+                                if norm_repair and norm_repair in seen_invalid and not do_sample:
+                                    logging.warning("[UC_TextGenerate] Stopping schema repair early: retry %d/%d repeated the same invalid output under deterministic decoding.", repair_idx + 1, repair_retries)
+                                    break
+                                if norm_repair:
+                                    seen_invalid.add(norm_repair)
                             raw_answer = repair_answer
-                            prior_prefill = repair_prefill
-                            prior_thinking_text = ""
+                            answer_raw = repair_answer_raw
+                            if not continue_truncated:
+                                prior_thinking_text = ""
                             last_output_tokens = len(repair_ids)
-                            has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and "pending" in final_state.metadata
+                            has_pending = final_state is not None and isinstance(getattr(final_state, "metadata", None), dict) and bool(final_state.metadata.get("pending"))
                             close_thinking = False
-                            close_assistant = _needs_assistant_close(repair_ids, False, repair_args.get("max_length", max_length))
+                            close_assistant = repair_close_assistant
+                            truncated_json = repair_truncated
                         if not schema_valid:
                             final_errors = diagnose_response_schema_errors(raw_answer, response_schema)
                             logging.warning("[UC_TextGenerate] Returning invalid response_schema output after repair loop: %s", " | ".join(final_errors[:5]) or "unknown schema error")
+                        elif truncated_json:
+                            logging.warning("[UC_TextGenerate] Returning truncated response_schema output after repair loop.")
                     if schema_valid and generated_text.strip():
                         break
                 elif generated_text.strip():

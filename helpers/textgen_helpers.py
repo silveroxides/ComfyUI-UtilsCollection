@@ -30,7 +30,7 @@ except ImportError:
     stream_generated_tokens = None
 
 from .encoder_helpers import fuse_deepstack_layers, fuse_visual_token_sources, prepare_vlm_image
-from .json_helpers import parse_llm_json, strip_llm_json_wrappers
+from .json_helpers import _find_balanced_json_bounds, parse_llm_json, strip_llm_json_wrappers
 from .vlm_token_prune_helpers import DEFAULT_VLM_PRUNE_SCORER, build_embedding_keep_mask, build_token_keep_mask, read_vlm_token_prune_config, score_image_patch_importance, score_video_pair_importance, splice_pruned_visual_tokens
 
 QWEN_IMAGE_PAD_ID = 151655
@@ -698,6 +698,25 @@ def conform_and_validate_response_schema(text: str, response_schema: dict[str, A
     return serialized, valid
 
 
+def is_truncated_response_schema_json(text: str, response_schema: dict[str, Any] | None) -> bool:
+    """Return True when ``text`` opens a JSON container for ``response_schema`` that never closed before EOF (including mid-key/mid-string cutoffs), and False for balanced or non-JSON outputs."""
+    if not isinstance(response_schema, dict) or not response_schema or not text or not text.strip():
+        return False
+    expect_array = response_schema.get("type") == "array"
+    _, complete_ok, _, _ = parse_llm_json(text, expect_array=expect_array, allow_alt_root=True, repair=True, allow_truncated=False)
+    if complete_ok:
+        return False
+    candidate, unstripped_cleaned, _ = strip_llm_json_wrappers(text)
+    open_ch = "[" if expect_array else "{"
+    for src in (candidate, unstripped_cleaned, text):
+        if not src:
+            continue
+        start, end, unclosed, _in_str = _find_balanced_json_bounds(src, open_ch=open_ch, allow_alt_root=True)
+        if start >= 0:
+            return bool(end <= start and unclosed)
+    return False
+
+
 def diagnose_response_schema_errors(text: str, response_schema: dict[str, Any] | None, *, max_errors: int = 8) -> list[str]:
     """Return concise formatted JSON schema validation errors (after sentence-array normalization) for logs and repair prompts."""
     if not isinstance(response_schema, dict) or not response_schema:
@@ -1051,7 +1070,17 @@ def is_saved_cache_capacity_error(exc: Exception) -> bool:
     return isinstance(exc, ValueError) and _SAVED_CACHE_CAPACITY_PREFIX in msg and _SAVED_CACHE_CAPACITY_MID in msg
 
 
-def fit_stateful_repair_max_length(state_metadata: Any, repair_tokens: Any, requested_max_length: int, prior_output_tokens: int = 0, *, slack: int = 32) -> tuple[int | None, int | None, int | None]:
+def build_empty_continuation_tokens(clip: Any, tokens: Any = None) -> Any:
+    """Build a single-sequence zero-token container keyed for ``clip`` so stateful continuation resumes strictly from ``state.metadata['pending']`` without injecting BOS or template tokens."""
+    if isinstance(tokens, dict) and tokens:
+        return {next(iter(tokens.keys())): [[]]}
+    probe = clip.tokenize("", skip_template=True, min_length=0, thinking=False)
+    if isinstance(probe, dict) and probe:
+        return {next(iter(probe.keys())): [[]]}
+    return [[]]
+
+
+def fit_stateful_repair_max_length(state_metadata: Any, repair_tokens: Any, requested_max_length: int, prior_output_tokens: int = 0, *, slack: int = 32, min_viable_tokens: int | None = None) -> tuple[int | None, int | None, int | None]:
     """Compute a safe ``max_length`` for stateful schema repair against a fixed-capacity saved KV cache.
 
     Returns ``(fitted_max_length, available_tokens, saved_capacity)``:
@@ -1080,7 +1109,10 @@ def fit_stateful_repair_max_length(state_metadata: Any, repair_tokens: Any, requ
     available = capacity - length - prompt_tokens - pending_tokens - max(0, int(slack))
     if available >= requested_max_length:
         return requested_max_length, available, capacity
-    min_viable = min(requested_max_length, max(512, max(0, int(prior_output_tokens)) + 256))
+    if min_viable_tokens is not None:
+        min_viable = min(requested_max_length, max(1, int(min_viable_tokens)))
+    else:
+        min_viable = min(requested_max_length, max(512, max(0, int(prior_output_tokens)) + 256))
     if available >= min_viable:
         return available, available, capacity
     return None, available, capacity
