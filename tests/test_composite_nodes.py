@@ -1503,7 +1503,7 @@ def test_staged_compositor_automatically_reuses_and_refreshes_its_stage(monkeypa
     assert model_input.display_name == "background_removal_model_opt"
     assert options_input.optional is True
     assert options_input.display_name == "background_options"
-    assert selector_input.options == ["birefnet_hr", "birefnet", "lucida"]
+    assert selector_input.options == ["birefnet_hr", "birefnet", "birefnet_fast", "birefnet_camo", "lucida"]
     assert selector_input.default == "birefnet_hr"
     assert foreground_input.template.input.lazy is True
     node._staged_by_node.clear()
@@ -1656,37 +1656,46 @@ def test_internal_background_removal_loader_selects_exact_files_without_retentio
         def encode_image(self, image):
             return image
 
+    downloads = []
+
+    def fake_download(category, filename, repo_id, repo_path):
+        downloads.append((category, filename, repo_id, repo_path))
+        return str(tmp_path / filename)
+
     def load(path):
         loaded.append(path)
         return DummyModel()
 
-    monkeypatch.setattr(
-        composite_helpers,
-        "download_huggingface_model",
-        lambda category, filename, repo_id, repo_path: str(tmp_path / filename),
-    )
+    monkeypatch.setattr(composite_helpers, "download_huggingface_model", fake_download)
     monkeypatch.setattr(bg_removal_model, "load", load)
     birefnet_hr = composite_helpers._load_internal_background_removal_model("birefnet_hr")
     birefnet = composite_helpers._load_internal_background_removal_model("birefnet")
     second_birefnet = composite_helpers._load_internal_background_removal_model("birefnet")
+    birefnet_fast = composite_helpers._load_internal_background_removal_model("birefnet_fast")
+    birefnet_camo = composite_helpers._load_internal_background_removal_model("birefnet_camo")
     lucida = composite_helpers._load_internal_background_removal_model("lucida")
 
+    assert downloads == [
+        ("background_removal", "birefnet_v2_hrsod_bf16.safetensors", "Comfy-Org/BiRefNet-v2", "background_removal/birefnet_v2_hrsod_bf16.safetensors"),
+        ("background_removal", "birefnet_v2_dis5k_bf16.safetensors", "Comfy-Org/BiRefNet-v2", "background_removal/birefnet_v2_dis5k_bf16.safetensors"),
+        ("background_removal", "birefnet_v2_dis5k_bf16.safetensors", "Comfy-Org/BiRefNet-v2", "background_removal/birefnet_v2_dis5k_bf16.safetensors"),
+        ("background_removal", "birefnet_v2_lite_dis5k_bf16.safetensors", "Comfy-Org/BiRefNet-v2", "background_removal/birefnet_v2_lite_dis5k_bf16.safetensors"),
+        ("background_removal", "birefnet_v2_cod_bf16.safetensors", "Comfy-Org/BiRefNet-v2", "background_removal/birefnet_v2_cod_bf16.safetensors"),
+        ("background_removal", "lucida.safetensors", "Comfy-Org/BiRefNet", "background_removal/lucida.safetensors"),
+    ]
     assert [pathlib.Path(path).name for path in loaded] == [
-        "birefnet_hr.safetensors",
-        "birefnet.safetensors",
-        "birefnet.safetensors",
+        "birefnet_v2_hrsod_bf16.safetensors",
+        "birefnet_v2_dis5k_bf16.safetensors",
+        "birefnet_v2_dis5k_bf16.safetensors",
+        "birefnet_v2_lite_dis5k_bf16.safetensors",
+        "birefnet_v2_cod_bf16.safetensors",
         "lucida.safetensors",
     ]
     assert second_birefnet is not birefnet
-    assert birefnet_hr.image_size == 2048
-    assert birefnet_hr.image_mean == [0.485, 0.456, 0.406]
-    assert birefnet_hr.image_std == [0.229, 0.224, 0.225]
-    assert birefnet.image_size == 1024
-    assert birefnet.image_mean == [0.485, 0.456, 0.406]
-    assert birefnet.image_std == [0.229, 0.224, 0.225]
-    assert lucida.image_size == 1024
-    assert lucida.image_mean == [0.485, 0.456, 0.406]
-    assert lucida.image_std == [0.229, 0.224, 0.225]
+    for model in (birefnet_hr, birefnet, birefnet_fast, birefnet_camo, lucida):
+        assert model.image_size == 1024
+        assert model.image_mean == [0.485, 0.456, 0.406]
+        assert model.image_std == [0.229, 0.224, 0.225]
     assert lucida.config["image_mean"] == lucida.image_mean
 
 

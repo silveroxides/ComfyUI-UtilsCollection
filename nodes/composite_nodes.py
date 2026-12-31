@@ -9,6 +9,7 @@ from nodes import MAX_RESOLUTION
 
 from ..helpers.background_replace_helpers import _apply_face_mask_options, _detect_largest_face_adaptive, _expanded_box, _ordered_ring, _polygon_mask, _similarity_transform, _transform_source, _warp_source, _warp_target
 from ..helpers.composite_helpers import (
+    _BACKGROUND_REMOVAL_MODEL_OPTIONS,
     _COMPOSITE_RESIZE_METHODS,
     _DEFAULT_LAYER_PLACEMENT,
     _DEFAULT_LAYER_PLACEMENT_V2,
@@ -237,7 +238,7 @@ class UC_BackgroundRemovalPreserveAlpha(io.ComfyNode):
             inputs=[
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional background-removal model. Connect one to use it instead of the built-in model chosen below.")),
                 io.Image.Input("image"),
-                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Downloads automatically from Hugging Face the first time you run it.")),
+                io.Combo.Input("background_removal_model_name", options=_BACKGROUND_REMOVAL_MODEL_OPTIONS, default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Choose birefnet_hr for high-resolution main subjects, birefnet for general fine-detail cutouts, birefnet_fast for faster runs, birefnet_camo for low-contrast or camouflaged subjects, or lucida as an alternative. Downloads automatically on first use.")),
                 StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip=("Optional extra settings to clean up and soften the cutout edges and control processing size. Images that already have transparency keep it unchanged.")),
             ],
             outputs=[io.Image.Output("image", display_name="rgba_image"), io.Mask.Output("mask", display_name="alpha_mask")],
@@ -272,7 +273,7 @@ class UC_FaceRemovalPreserveAlpha(io.ComfyNode):
             inputs=[
                 io.BackgroundRemoval.Input("background_removal_model", display_name="background_removal_model_opt", optional=True, lazy=True, tooltip=("Optional background-removal model. Connect one to use it instead of the built-in model chosen below.")),
                 io.Image.Input("image"),
-                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Downloads automatically from Hugging Face the first time you run it.")),
+                io.Combo.Input("background_removal_model_name", options=_BACKGROUND_REMOVAL_MODEL_OPTIONS, default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Choose birefnet_hr for high-resolution main subjects, birefnet for general fine-detail cutouts, birefnet_fast for faster runs, birefnet_camo for low-contrast or camouflaged subjects, or lucida as an alternative. Downloads automatically on first use.")),
                 StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True),
                 StagedFaceOptionsType.Input("face_options", display_name="face_options", optional=True),
             ],
@@ -490,7 +491,7 @@ class UC_StagedMediaPipeFaceBackgroundComposite(io.ComfyNode):
                 StagedFaceOptionsType.Input("face_options", display_name="face_options", optional=True),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Controlled automatically by the editor buttons. Normally checks if your saved cutouts are still up to date and reuses them without running the model again."),
                 io.String.Input("placement_data", default='{"version":3,"workspace_padding":0.5,"layers":{}}', advanced=True),
-                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr"),
+                io.Combo.Input("background_removal_model_name", options=_BACKGROUND_REMOVAL_MODEL_OPTIONS, default="birefnet_hr", tooltip=("Built-in background-removal model used for subject cutouts. Choose birefnet_hr for high-resolution main subjects, birefnet for general fine-detail cutouts, birefnet_fast for faster runs, birefnet_camo for low-contrast or camouflaged subjects, or lucida as an alternative. Downloads automatically on first use.")),
                 io.Autogrow.Input("foreground_images", template=foreground_template),
             ],
             outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="boxes"), io.Mask.Output("layer_masks", display_name="layer_masks")],
@@ -550,7 +551,7 @@ class UC_StagedLayeredBackgroundComposite(io.ComfyNode):
                 StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip=("Optional extra settings for cutout cleanup, edge softness, blending, and resizing. Uses default settings when nothing is connected.")),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip=("Controlled automatically by the editor buttons. Normally checks if your subject images changed and reuses saved cutouts; clicking Run Staging forces a fresh preview.")),
                 io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True, tooltip="Saved position, size, and order for each layer, updated automatically when you drag items in the editor."),
-                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Downloads automatically from Hugging Face the first time you run it.")),
+                io.Combo.Input("background_removal_model_name", options=_BACKGROUND_REMOVAL_MODEL_OPTIONS, default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Choose birefnet_hr for high-resolution main subjects, birefnet for general fine-detail cutouts, birefnet_fast for faster runs, birefnet_camo for low-contrast or camouflaged subjects, or lucida as an alternative. Downloads automatically on first use.")),
                 io.Autogrow.Input("foreground_images", template=foreground_template, tooltip="Subject images stacked in order: foreground_0 sits at the back, and higher numbers sit in front."),
             ],
             outputs=[io.Image.Output("image"), io.Mask.Output("mask"), io.BoundingBox.Output("bounding_boxes", display_name="boxes"), io.Mask.Output("layer_masks", display_name="layer_masks")],
@@ -633,7 +634,7 @@ class UC_StagedIndividualComposites(io.ComfyNode):
                 StagedBackgroundOptionsType.Input("background_options", display_name="background_options", optional=True, tooltip="Optional extra settings for cutout cleanup, edge softness, and resizing. The foreground_blend setting is ignored here because each output only has one subject."),
                 io.Combo.Input("execution_mode", options=["run_staging", "run_staged", "full_run"], default="run_staged", advanced=True, tooltip="Controlled automatically by the editor buttons. Normally checks if your saved cutouts are still up to date and reuses them."),
                 io.String.Input("placement_data", default='{"version":2,"workspace_padding":0.5,"layers":{}}', advanced=True),
-                io.Combo.Input("background_removal_model_name", options=["birefnet_hr", "birefnet", "lucida"], default="birefnet_hr"),
+                io.Combo.Input("background_removal_model_name", options=_BACKGROUND_REMOVAL_MODEL_OPTIONS, default="birefnet_hr", tooltip=("Built-in background-removal model used when no model is connected above. Choose birefnet_hr for high-resolution main subjects, birefnet for general fine-detail cutouts, birefnet_fast for faster runs, birefnet_camo for low-contrast or camouflaged subjects, or lucida as an alternative. Downloads automatically on first use.")),
                 io.Autogrow.Input("foreground_images", template=foreground_template),
             ],
             outputs=[io.Image.Output("individual_composites", display_name="individual_composites"), io.Mask.Output("masks", display_name="individual_masks"), io.BoundingBox.Output("bounding_boxes", display_name="boxes")],

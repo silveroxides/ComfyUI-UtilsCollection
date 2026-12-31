@@ -58,17 +58,33 @@ _LUCIDA_IMAGE_STD = _IMAGENET_IMAGE_STD
 
 _BACKGROUND_REMOVAL_MODEL_SPECS = {
     "birefnet_hr": {
-        "filename": "birefnet_hr.safetensors",
-        "repo_id": "ZhengPeng7/BiRefNet_HR",
-        "repo_path": "model.safetensors",
-        "image_size": 2048,
+        "filename": "birefnet_v2_hrsod_bf16.safetensors",
+        "repo_id": "Comfy-Org/BiRefNet-v2",
+        "repo_path": "background_removal/birefnet_v2_hrsod_bf16.safetensors",
+        "image_size": 1024,
         "image_mean": _IMAGENET_IMAGE_MEAN,
         "image_std": _IMAGENET_IMAGE_STD,
     },
     "birefnet": {
-        "filename": "birefnet.safetensors",
-        "repo_id": "Comfy-Org/BiRefNet",
-        "repo_path": "background_removal/birefnet.safetensors",
+        "filename": "birefnet_v2_dis5k_bf16.safetensors",
+        "repo_id": "Comfy-Org/BiRefNet-v2",
+        "repo_path": "background_removal/birefnet_v2_dis5k_bf16.safetensors",
+        "image_size": 1024,
+        "image_mean": _IMAGENET_IMAGE_MEAN,
+        "image_std": _IMAGENET_IMAGE_STD,
+    },
+    "birefnet_fast": {
+        "filename": "birefnet_v2_lite_dis5k_bf16.safetensors",
+        "repo_id": "Comfy-Org/BiRefNet-v2",
+        "repo_path": "background_removal/birefnet_v2_lite_dis5k_bf16.safetensors",
+        "image_size": 1024,
+        "image_mean": _IMAGENET_IMAGE_MEAN,
+        "image_std": _IMAGENET_IMAGE_STD,
+    },
+    "birefnet_camo": {
+        "filename": "birefnet_v2_cod_bf16.safetensors",
+        "repo_id": "Comfy-Org/BiRefNet-v2",
+        "repo_path": "background_removal/birefnet_v2_cod_bf16.safetensors",
         "image_size": 1024,
         "image_mean": _IMAGENET_IMAGE_MEAN,
         "image_std": _IMAGENET_IMAGE_STD,
@@ -84,6 +100,8 @@ _BACKGROUND_REMOVAL_MODEL_SPECS = {
 }
 
 _BACKGROUND_REMOVAL_MODEL_FILES = {name: spec["filename"] for name, spec in _BACKGROUND_REMOVAL_MODEL_SPECS.items()}
+
+_BACKGROUND_REMOVAL_MODEL_OPTIONS = list(_BACKGROUND_REMOVAL_MODEL_SPECS.keys())
 
 
 def _load_internal_background_removal_model(model_name):

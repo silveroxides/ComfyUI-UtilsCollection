@@ -2,7 +2,6 @@ import pathlib
 import sys
 import types
 
-
 CUSTOM_NODE_ROOT = pathlib.Path(__file__).parents[1]
 PACKAGE_NAME = "utils_collection_composite_guide_test"
 package = types.ModuleType(PACKAGE_NAME)
@@ -14,12 +13,9 @@ from comfy.cli_args import args as cli_args
 prior_cpu = cli_args.cpu
 cli_args.cpu = True
 try:
-    from utils_collection_composite_guide_test.nodes.utils_nodes import (
-        UC_CompositeNodesGuide,
-    )
+    from utils_collection_composite_guide_test.nodes.utils_nodes import UC_CompositeNodesGuide
 finally:
     cli_args.cpu = prior_cpu
-
 
 EXPECTED_TOPICS = [
     "node_catalog",
@@ -39,9 +35,7 @@ EXPECTED_TOPICS = [
 
 
 def test_composite_guide_topics_render_markdown():
-    topic_input = {
-        value.id: value for value in UC_CompositeNodesGuide.define_schema().inputs
-    }["topic"]
+    topic_input = {value.id: value for value in UC_CompositeNodesGuide.define_schema().inputs}["topic"]
 
     assert topic_input.options == EXPECTED_TOPICS
     assert topic_input.default == "node_catalog"
@@ -56,7 +50,7 @@ def test_composite_guide_documents_optional_model_contract():
 
     assert "`background_removal_model_opt`" in markdown
     assert "`face_detection_model_opt`" in markdown
-    assert "`birefnet.safetensors`" in markdown
+    assert "`birefnet_v2_hrsod_bf16.safetensors`" in markdown
     assert "`mediapipe_face_fp32.safetensors`" in markdown
     assert "connected Lucida model" in markdown
 
