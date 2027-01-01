@@ -34,9 +34,10 @@ const ROW_GAP = 2;
 // Matches the button height so the bar adds no vertical slack; the only
 // bottom margin is the root's 4px padding, equal to the left edge.
 const ADD_BAR_HEIGHT = 24;
-// Title bar + body padding above the DOM widget. Measured from the DOM on
-// first layout; this is only the fallback when measurement is unavailable.
-const NODE_CHROME_FALLBACK = 64;
+const ROOT_PADDING = 4;
+// Slot rows and body padding around the table in the classic renderer. Nodes
+// 2.0 lays out its own chrome, and grows the node when it needs more.
+const NODE_CHROME_HEIGHT = 64;
 
 const GRIP_GLYPH = "⋮⋮";
 const REMOVE_GLYPH = "✕";
@@ -128,18 +129,16 @@ class LoraStackTableController {
     this.rows = [];
     /** @type {string[]} */
     this.loraOptions = [];
-    this.layoutMinHeight = 0;
     this.lastAppliedSize = null;
     this.applyingLayoutSize = false;
     this.disposed = false;
-    this.chromeHeight = 0;
 
     this.root = el("div", {
       boxSizing: "border-box",
       display: "flex",
       flexDirection: "column",
       gap: `${ROW_GAP}px`,
-      padding: "4px",
+      padding: `${ROOT_PADDING}px`,
       width: "100%",
       pointerEvents: "none",
     });
@@ -191,7 +190,7 @@ class LoraStackTableController {
     this.editorWidget = this.node.addDOMWidget("lora_stack_table", "uc_lora_stack_table", this.root, {
       serialize: false,
       hideOnZoom: false,
-      getMinHeight: () => this.layoutMinHeight,
+      getMinHeight: () => this.tableHeight(),
     });
     if (this.editorWidget) this.editorWidget.serialize = false;
 
@@ -702,7 +701,6 @@ class LoraStackTableController {
     // idempotent.
     this.hideStackWidgets();
     const targetHeight = this.contentFitHeight();
-    this.layoutMinHeight = targetHeight;
 
     const current = this.node.size || [0, 0];
     // Content-fit both directions: the frontend recomputes node size
@@ -716,24 +714,6 @@ class LoraStackTableController {
       this.lastAppliedSize = [current[0], targetHeight];
     }
     this.node.setDirtyCanvas(true, true);
-  }
-
-  /**
-   * Title bar + body padding above the DOM widget, measured once from the
-   * live DOM so the content-fit height never clips the table or leaves the
-   * node shorter than the frontend's own minimum.
-   * @returns {number}
-   */
-  measureChromeHeight() {
-    if (this.chromeHeight > 0) return this.chromeHeight;
-    if (!this.root.isConnected) return NODE_CHROME_FALLBACK;
-    const nodeEl = this.root.closest("[data-node-id]");
-    if (!nodeEl) return NODE_CHROME_FALLBACK;
-    const nodeRect = nodeEl.getBoundingClientRect();
-    const rootRect = this.root.getBoundingClientRect();
-    if (nodeRect.height <= 0 || rootRect.height <= 0) return NODE_CHROME_FALLBACK;
-    this.chromeHeight = Math.max(24, rootRect.top - nodeRect.top);
-    return this.chromeHeight;
   }
 
   // --- Node lifecycle ---
@@ -782,7 +762,7 @@ class LoraStackTableController {
     this.node.onResize = (size) => {
       const resized = size || this.node.size;
       if (resized && !this.applyingLayoutSize) {
-        resized[1] = Math.max(resized[1], this.layoutMinHeight);
+        resized[1] = Math.max(resized[1], this.contentFitHeight());
       }
       const result = originalResize?.call(this.node, resized);
       this.scheduleLayout();
@@ -798,30 +778,25 @@ class LoraStackTableController {
   }
 
   /**
-   * The height the node should be. Preferred path measures the live DOM so
-   * the space below the add bar equals the left margin (node edge to control
-   * edge), matching the user's symmetry requirement exactly. Content is
-   * top-aligned, so these measurements are stable regardless of the current
-   * node height. Falls back to constants when the DOM is unavailable.
+   * Height of the table itself, without any node chrome. This is the DOM
+   * widget's minimum height: both renderers add their own chrome around it,
+   * so returning the node height here leaves a gap below the table.
+   * @returns {number}
+   */
+  tableHeight() {
+    const rowsHeight = Math.max(0, this.rows.length * (ROW_HEIGHT + ROW_GAP) - ROW_GAP);
+    return rowsHeight + ROW_GAP + ADD_BAR_HEIGHT + ROOT_PADDING * 2;
+  }
+
+  /**
+   * The height the node should be, in graph units. Computed from constants,
+   * never from getBoundingClientRect: those are screen pixels, which scale
+   * with canvas zoom in Nodes 2.0 and made the node too short when zoomed out
+   * and too tall when zoomed in.
    * @returns {number}
    */
   contentFitHeight() {
-    if (this.root.isConnected) {
-      const nodeEl = this.root.closest("[data-node-id]");
-      if (nodeEl) {
-        const nodeRect = nodeEl.getBoundingClientRect();
-        const addBarRect = this.addBar.getBoundingClientRect();
-        if (nodeRect.height > 0 && addBarRect.height > 0) {
-          // Left margin: node edge to the control column (add bar and rows
-          // share the same left edge inside the root's padding).
-          const leftMargin = addBarRect.left - nodeRect.left;
-          // Node bottom must sit leftMargin below the add bar's bottom.
-          return addBarRect.bottom - nodeRect.top + leftMargin;
-        }
-      }
-    }
-    const rowCount = this.rows.length;
-    return rowCount * (ROW_HEIGHT + ROW_GAP) + ADD_BAR_HEIGHT + this.measureChromeHeight();
+    return this.rows.length * (ROW_HEIGHT + ROW_GAP) + ADD_BAR_HEIGHT + NODE_CHROME_HEIGHT;
   }
 
   dispose() {
