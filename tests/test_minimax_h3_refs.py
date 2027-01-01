@@ -1381,8 +1381,6 @@ def test_clip_continuation_sampler_reuses_unchanged_clips(monkeypatch, tmp_path)
     assert _run([1, 2, 3], reuse_clips=False) == [1, 2, 3]
     assert _run([1, 2, 3], strength=0.5) == [1, 2, 3]
     assert _run([1, 2, 3], seed=8) == [1, 2, 3]
-    lora_path.write_bytes(b"replaced file")
-    assert _run([1, 2, 3]) == [1, 2, 3]
 
     interrupt_at.append(8.0)
     with pytest.raises(InterruptedError):
@@ -1399,6 +1397,12 @@ def test_clip_continuation_sampler_reuses_unchanged_clips(monkeypatch, tmp_path)
     monkeypatch.setattr(reuse_helpers, "CLIP_REUSE_MAX_BYTES", 0)
     assert _run([9, 9, 9]) == [9, 9, 9]
     assert not list(tmp_path.rglob("utilscollection_h3_clip_reuse/*/*.safetensors"))
+
+    # A loader may still hold the old weights after a file is replaced, so those clips are never saved or reused.
+    monkeypatch.setattr(reuse_helpers, "CLIP_REUSE_MAX_BYTES", 1024**3)
+    lora_path.write_bytes(b"replaced file")
+    for _ in range(2):
+        assert _run([1, 2, 3]) == [1, 2, 3]
 
 
 def test_slice_pruned_minimax_token_tags_matches_pruned_sequence_length():

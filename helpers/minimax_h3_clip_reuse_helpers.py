@@ -29,6 +29,7 @@ _SESSION_ID = uuid.uuid4().hex
 # Inputs that only affect a live preview. Following the other inputs of these nodes would
 # tie every clip to the whole prompt when preview_frames is linked to a prompt splitter.
 _PREVIEW_ONLY_NODE_INPUTS = {"ModelPreviewOverrideKJ": ("model", )}
+_FIRST_SEEN_MODEL_FILES: dict[str, tuple[int, int]] = {}
 
 
 def _canonical(value: Any) -> Any:
@@ -61,7 +62,12 @@ def _contains_nan(value: Any) -> bool:
 
 
 def _model_file_stats(value: Any) -> list[list[Any]]:
-    """Return path, size and modified time of every model file a widget value names, including names inside JSON text."""
+    """Return path, size and modified time of every model file a widget value names, including names inside JSON text.
+
+    Loaders cache weights by path, so after a file is replaced the disk no longer shows which
+    version is loaded. A file that changed since it was first seen therefore raises until
+    ComfyUI restarts, and so does a model file name that can't be found.
+    """
     if isinstance(value, Mapping):
         return [stat for item in value.values() for stat in _model_file_stats(item)]
     if isinstance(value, (list, tuple)):
@@ -76,11 +82,18 @@ def _model_file_stats(value: Any) -> list[list[Any]]:
             return []
     if os.path.splitext(text)[1].lower() not in folder_paths.supported_pt_extensions | {".gguf"}:
         return []
-    paths = {folder_paths.get_full_path(folder, text) for folder in list(folder_paths.folder_names_and_paths)}
+    paths = {path for path in (folder_paths.get_full_path(folder, text) for folder in list(folder_paths.folder_names_and_paths)) if path}
+    if os.path.isfile(text):
+        paths.add(os.path.abspath(text))
+    if not paths:
+        raise TypeError(f"model file {text} was not found")
     stats = []
-    for path in sorted(path for path in paths if path):
+    for path in sorted(paths):
         info = os.stat(path)
-        stats.append([path, info.st_size, info.st_mtime_ns])
+        current = (info.st_size, info.st_mtime_ns)
+        if _FIRST_SEEN_MODEL_FILES.setdefault(path, current) != current:
+            raise TypeError(f"model file {text} was replaced; restart ComfyUI to reuse clips with it")
+        stats.append([path, *current])
     return stats
 
 
