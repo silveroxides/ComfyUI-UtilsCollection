@@ -775,8 +775,13 @@ def _validate_segment_list_length(items: list[Any], num_segments: int, name: str
         raise ValueError(f"UC_MiniMaxH3ClipContinuationSampler received {len(items)} {name} item(s), expected 1 or {num_segments} to match segment count.")
 
 
-def sample_minimax_h3_clip_continuation_chain(noise: Any, guider: Any, sampler: Any, sigmas: Any, latent: Any, tail_frames: int | str | Sequence[int | str] = "22", audio_tail_frames: int | Sequence[int] = 0) -> tuple[list[dict[str, Any]], list[int], list[int], dict[str, Any], dict[str, Any]]:
-    """Sample a list of MiniMax H3 segment guiders and latents in one run, chaining each segment's sampled AV latent tail into the next."""
+def sample_minimax_h3_clip_continuation_chain(noise: Any, guider: Any, sampler: Any, sigmas: Any, latent: Any, tail_frames: int | str | Sequence[int | str] = "22", audio_tail_frames: int | Sequence[int] = 0, reuse: Any = None) -> tuple[list[dict[str, Any]], list[int], list[int], dict[str, Any], dict[str, Any]]:
+    """Sample a list of MiniMax H3 segment guiders and latents in one run, chaining each segment's sampled AV latent tail into the next.
+
+    ``reuse`` (MiniMaxH3ClipReuse) loads segments whose inputs are unchanged. Its key must be
+    taken from ``active_cond``, which holds the previous segment's actual tail, so a resampled
+    segment always forces the segments after it to resample.
+    """
     from .model_helpers import apply_minimax_h3_clip_continuation, h3_pixel_frames_for_latent_steps, h3_steps_for_frames
 
     noise_val = _unwrap_first_scalar(noise)
@@ -833,11 +838,18 @@ def sample_minimax_h3_clip_continuation_chain(noise: Any, guider: Any, sampler: 
             prev_sampled = sampled_latents[i - 1]
             active_cond, trim_i = apply_minimax_h3_clip_continuation(seg_cond, seg_latent, tail_frames=seg_tail_frames, audio_tail_frames=indexed_aud_tail_f, continuation_latent=prev_sampled)
 
-        chunk_g = prepare_chunk_guider(base_guider, active_cond)
-        reset_model_caches(chunk_g)
-
         c_noise = chunk_noise(noise_val, i)
-        sampled = run_chunk_sampling(c_noise, chunk_g, sampler_val, sigmas_val, seg_latent)
+        clip_key = reuse.clip_key(i, active_cond, base_guider, seg_latent, sigmas_val, c_noise) if reuse is not None else None
+        sampled = reuse.load(clip_key, seg_latent, h3_pack_av) if reuse is not None else None
+        if sampled is not None:
+            logging.info("[UC H3 Clip Reuse] clip %d/%d reused", i + 1, num_segments)
+        else:
+            chunk_g = prepare_chunk_guider(base_guider, active_cond)
+            reset_model_caches(chunk_g)
+            sampled = run_chunk_sampling(c_noise, chunk_g, sampler_val, sigmas_val, seg_latent)
+            if reuse is not None:
+                reuse.save(clip_key, *h3_unpack_av(sampled, f"sampled_segment_{i}"))
+                logging.info("[UC H3 Clip Reuse] clip %d/%d sampled", i + 1, num_segments)
         sampled_latents.append(sampled)
         trim_leading_list.append(int(trim_i))
         trim_trailing_list.append(seg_padded_frames)

@@ -35,7 +35,7 @@ def _filter_h3_cache_write_log(record):
     if record.levelno != logging.INFO:
         return True
     message = record.getMessage().replace("\\", "/")
-    return not (message.startswith("Finalized '") and "/utilscollection_h3_encoder_cache/" in message)
+    return not (message.startswith("Finalized '") and any(name in message for name in ("/utilscollection_h3_encoder_cache/", "/utilscollection_h3_clip_reuse/")))
 
 
 # UEL has no per-writer quiet option; retain all non-cache output and errors.
