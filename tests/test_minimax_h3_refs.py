@@ -1259,6 +1259,148 @@ def test_clip_continuation_audio_alignment_zero_drift_and_overlap_validation(mon
         sampling_nodes.UC_MiniMaxH3ClipContinuationSampler.execute(noise=[types.SimpleNamespace(seed=1)], guider=[guiders[:2]], sampler=[object()], sigmas=[torch.tensor([1.0, 0.0])], latent_image=[lats[:3]], tail_frames=["22"], audio_tail_frames=[0])
 
 
+def test_clip_continuation_sampler_reuses_unchanged_clips(monkeypatch, tmp_path):
+    import comfy.sampler_helpers
+    from comfy.nested_tensor import NestedTensor
+    from comfy_execution.graph import DynamicPrompt
+    from utils_collection_minimax_h3_refs_test.helpers import minimax_h3_clip_reuse_helpers as reuse_helpers
+    from utils_collection_minimax_h3_refs_test.helpers import sampling_helpers
+    from utils_collection_minimax_h3_refs_test.nodes import sampling_nodes
+
+    import nodes as core_nodes
+
+    def _node_class(**inputs):
+        return type("GraphNode", (), {"INPUT_TYPES": classmethod(lambda cls: {"required": {name: (kind, ) for name, kind in inputs.items()}})})
+
+    for name, node_class in {
+        "Prompt": _node_class(text="STRING"),
+        "Lora": _node_class(model="MODEL", stack="STRING"),
+        "ModelPreviewOverrideKJ": _node_class(model="MODEL", preview_frames="INT"),
+        "Guider": _node_class(model="MODEL", conditioning="CONDITIONING"),
+        "Sampler": _node_class(name="COMBO"),
+    }.items():
+        monkeypatch.setitem(core_nodes.NODE_CLASS_MAPPINGS, name, node_class)
+    monkeypatch.setattr(reuse_helpers.folder_paths, "get_temp_directory", lambda: str(tmp_path))
+    lora_path = tmp_path / "style.safetensors"
+    lora_path.write_bytes(b"first")
+    monkeypatch.setattr(reuse_helpers.folder_paths, "get_full_path", lambda _folder, name: str(lora_path) if name == "style.safetensors" else None)
+
+    sampled = []
+    interrupt_at = []
+
+    def fake_run_chunk_sampling(noise, guider, sampler, sigmas, latent_dict, **_kwargs):
+        prompt_value = float(guider.raw_conds[0][0][0].mean())
+        if prompt_value in interrupt_at:
+            raise InterruptedError
+        sampled.append(prompt_value)
+        v, a = sampling_helpers.h3_unpack_av(latent_dict)
+        return sampling_helpers.h3_pack_av(latent_dict, torch.full_like(v, prompt_value), torch.full_like(a, prompt_value))
+
+    monkeypatch.setattr(sampling_helpers, "run_chunk_sampling", fake_run_chunk_sampling)
+
+    class DummyGuider:
+
+        def __init__(self, pos):
+            self.model_options = {}
+            self.original_conds = {}
+            self.inner_set_conds({"positive": pos})
+
+        def inner_set_conds(self, conds):
+            for k in conds:
+                self.original_conds[k] = comfy.sampler_helpers.convert_cond(conds[k])
+
+    def _run(prompts, strength=1.0, seed=7, reuse_clips=True, extra=None, model_is_changed=None):
+        """Return the clips that were sampled, rebuilding every object as a fresh prompt would."""
+        graph = {
+            "1": {
+                "class_type": "Prompt",
+                "inputs": {
+                    "text": str(prompts)
+                }
+            },
+            "2": {
+                "class_type": "ModelPreviewOverrideKJ",
+                "inputs": {
+                    "model": ["5", 0],
+                    "preview_frames": ["1", 0]
+                }
+            },
+            "3": {
+                "class_type": "Lora",
+                "inputs": {
+                    "model": ["2", 0],
+                    "stack": json.dumps([{
+                        "lora_name": "style.safetensors",
+                        "strength": strength
+                    }])
+                }
+            },
+            "4": {
+                "class_type": "Guider",
+                "inputs": {
+                    "model": ["3", 0],
+                    "conditioning": ["1", 0]
+                }
+            },
+            "5": {
+                "class_type": "Prompt",
+                "inputs": {
+                    "text": "model"
+                }
+            },
+            "6": {
+                "class_type": "Sampler",
+                "inputs": {
+                    "name": "euler"
+                }
+            },
+            "7": {
+                "class_type": "UC_MiniMaxH3ClipContinuationSampler",
+                "inputs": {
+                    "guider": ["4", 0],
+                    "sampler": ["6", 0]
+                }
+            },
+        }
+        if model_is_changed is not None:
+            graph["5"]["is_changed"] = model_is_changed
+        latents = [{"samples": NestedTensor((torch.zeros(1, 24, 22, 8, 8), torch.zeros(1, 32, 2, 122)))} for _ in prompts]
+        guiders = [DummyGuider([[torch.full((1, 4, 8), float(value)), dict(extra or {})]]) for value in prompts]
+        node = sampling_nodes.UC_MiniMaxH3ClipContinuationSampler
+        monkeypatch.setattr(node, "hidden", types.SimpleNamespace(unique_id="7", dynprompt=DynamicPrompt(graph)), raising=False)
+        sampled.clear()
+        out = node.execute(noise=[types.SimpleNamespace(seed=seed)], guider=[guiders], sampler=[object()], sigmas=[torch.tensor([1.0, 0.0])], latent_image=[latents], tail_frames=["5"], audio_tail_frames=[0], reuse_clips=[reuse_clips]).args
+        assert [float(sampling_helpers.h3_unpack_av(clip)[0].mean()) for clip in out[0]] == [float(value) for value in prompts]
+        assert out[1] == [0, 5, 5]
+        return list(sampled)
+
+    assert _run([1, 2, 3]) == [1, 2, 3]
+    assert _run([1, 2, 3]) == []
+    assert _run([1, 2, 4]) == [4]
+    assert _run([1, 5, 4]) == [5, 4]
+    assert _run([1, 2, 3], reuse_clips=False) == [1, 2, 3]
+    assert _run([1, 2, 3], strength=0.5) == [1, 2, 3]
+    assert _run([1, 2, 3], seed=8) == [1, 2, 3]
+    lora_path.write_bytes(b"replaced file")
+    assert _run([1, 2, 3]) == [1, 2, 3]
+
+    interrupt_at.append(8.0)
+    with pytest.raises(InterruptedError):
+        _run([6, 7, 8])
+    interrupt_at.clear()
+    assert _run([6, 7, 8]) == [8]
+
+    # Inputs that can't be compared always sample instead of guessing.
+    for uncertain in ({"extra": {"hooks": object()}}, {"model_is_changed": [float("nan")]}):
+        for _ in range(2):
+            assert _run([1, 2, 3], **uncertain) == [1, 2, 3]
+
+    # The size limit removes the least recently used clips first.
+    monkeypatch.setattr(reuse_helpers, "CLIP_REUSE_MAX_BYTES", 0)
+    assert _run([9, 9, 9]) == [9, 9, 9]
+    assert not list(tmp_path.rglob("utilscollection_h3_clip_reuse/*/*.safetensors"))
+
+
 def test_slice_pruned_minimax_token_tags_matches_pruned_sequence_length():
     from utils_collection_minimax_h3_refs_test.helpers import minimax_h3_reference_media_helpers as ref_media_helpers
 

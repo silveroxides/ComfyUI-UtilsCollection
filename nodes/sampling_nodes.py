@@ -3,6 +3,7 @@
 import comfy.samplers
 from comfy_api.latest import io
 
+from ..helpers.minimax_h3_clip_reuse_helpers import MiniMaxH3ClipReuse
 from ..helpers.model_helpers import apply_minimax_h3_clip_continuation
 from ..helpers.sampling_helpers import H3_CHUNK_SECONDS_OPTIONS, H3_OVERLAP_SECONDS_OPTIONS, UNIFIED_AUDIO_NOISE_MODES, build_unified_advanced_noise, parse_h3_seconds_option, sample_dmad_renoise, sample_minimax_h3_clip_continuation_chain, start_sampling_loop
 
@@ -294,7 +295,14 @@ class UC_MiniMaxH3ClipContinuationSampler(io.ComfyNode):
                     tooltip="How many ending video frames of the previous clip are pinned onto the start of the next clip, then removed by Trim. Use 5 frames for tightly timed prompts and video references (smooth join with little detail loss). Use 22 frames for looser prompts without tight timing. Set to 0 to turn off clip-to-clip chaining.",
                 ),
                 io.Int.Input("audio_tail_frames", default=0, min=-1, max=240, step=1, tooltip="Keep at 0 to match tail_frames (recommended). Positive values carry that many ending audio frames across the cut (24 is 1 second, 48 is 2 seconds). Set to -1 to skip audio continuation when external audio drives each segment."),
+                io.Boolean.Input(
+                    "reuse_clips",
+                    default=True,
+                    optional=True,
+                    tooltip="Keeps finished clips until ComfyUI restarts, so a rerun starts at the first clip you changed instead of sampling them all again. Every clip after a changed one is sampled again so the joins stay smooth. Use a fixed seed and edit from the last clip backward to save the most time. Turn off to always sample every clip.",
+                ),
             ],
+            hidden=[io.Hidden.unique_id, io.Hidden.dynprompt],
             outputs=[
                 io.Latent.Output("latent", display_name="latent", is_output_list=True, tooltip="List of generated video and audio clips in latent form. Connect to VAEDecode and VAEDecodeAudio to turn them into playable frames and sound."),
                 io.Int.Output("trim_leading_frames", display_name="trim_leading_frames", is_output_list=True, tooltip="How many repeated start frames to cut off each clip so joins stay smooth. Connect to the matching input on MiniMax H3 Clip Continuation Trim."),
@@ -305,8 +313,11 @@ class UC_MiniMaxH3ClipContinuationSampler(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, noise, guider, sampler, sigmas, latent_image, tail_frames="22", audio_tail_frames=0) -> io.NodeOutput:
-        segment_latents, trim_leading_frames, trim_trailing_frames, combined_latent, last_latent = sample_minimax_h3_clip_continuation_chain(noise=noise, guider=guider, sampler=sampler, sigmas=sigmas, latent=latent_image, tail_frames=tail_frames, audio_tail_frames=audio_tail_frames)
+    def execute(cls, noise, guider, sampler, sigmas, latent_image, tail_frames="22", audio_tail_frames=0, reuse_clips=True) -> io.NodeOutput:
+        enabled = reuse_clips[0] if isinstance(reuse_clips, list) else reuse_clips
+        dynprompt = getattr(cls.hidden, "dynprompt", None)
+        reuse = MiniMaxH3ClipReuse(dynprompt, cls.hidden.unique_id) if enabled and dynprompt is not None else None
+        segment_latents, trim_leading_frames, trim_trailing_frames, combined_latent, last_latent = sample_minimax_h3_clip_continuation_chain(noise=noise, guider=guider, sampler=sampler, sigmas=sigmas, latent=latent_image, tail_frames=tail_frames, audio_tail_frames=audio_tail_frames, reuse=reuse)
         return io.NodeOutput(segment_latents, trim_leading_frames, trim_trailing_frames, combined_latent, last_latent)
 
 
