@@ -8,6 +8,7 @@ import os
 import shutil
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -30,6 +31,9 @@ _SESSION_ID = uuid.uuid4().hex
 # tie every clip to the whole prompt when preview_frames is linked to a prompt splitter.
 _PREVIEW_ONLY_NODE_INPUTS = {"ModelPreviewOverrideKJ": ("model", )}
 _FIRST_SEEN_MODEL_FILES: dict[str, tuple[int, int]] = {}
+# One worker keeps saves, cleanup and eviction in order while the next clip samples.
+_WRITER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="uc_h3_clip_reuse")
+_PENDING_SAVES: dict[str, Future] = {}
 
 
 def _canonical(value: Any) -> Any:
@@ -164,6 +168,8 @@ class MiniMaxH3ClipReuse:
 
     Any input without an exact description disables reuse for the rest of the run,
     so an uncertain match always samples. Storage failures also fall back to sampling.
+    All writing and deleting happens on a background thread, so it never holds up the
+    next clip; only loading a clip that is still being saved waits for that one save.
     """
 
     def __init__(self, dynprompt: Any, unique_id: str):
@@ -174,6 +180,9 @@ class MiniMaxH3ClipReuse:
             self.signature = graph_signature(dynprompt, unique_id)
         except Exception as error:
             self._disable(error)
+        _WRITER.submit(self._remove_old_sessions, root)
+
+    def _remove_old_sessions(self, root: Path) -> None:
         try:
             if root.is_dir():
                 for entry in root.iterdir():
@@ -207,6 +216,9 @@ class MiniMaxH3ClipReuse:
         if key is None:
             return None
         path = self.directory / f"{key}.safetensors"
+        pending = _PENDING_SAVES.get(key)
+        if pending is not None:
+            pending.result()
         try:
             tensors, metadata = read_uel_safetensors_dict(path)
             if metadata.get("uc_h3_clip_key") != key:
@@ -223,16 +235,27 @@ class MiniMaxH3ClipReuse:
         return pack(latent, video, audio)
 
     def save(self, key: str | None, video: torch.Tensor, audio: torch.Tensor | None) -> None:
+        """Queue one clip for saving and return at once; the copy protects it from later in-place edits."""
         if key is None:
             return
         try:
-            tensors = [("video", video.detach().cpu().contiguous())]
+            tensors = [("video", video.detach().to("cpu", copy=True).contiguous())]
             if audio is not None:
-                tensors.append(("audio", audio.detach().cpu().contiguous()))
+                tensors.append(("audio", audio.detach().to("cpu", copy=True).contiguous()))
+        except _STORAGE_ERRORS as error:
+            self._warn(error)
+            return
+        future = _WRITER.submit(self._write, key, tensors)
+        _PENDING_SAVES[key] = future
+        future.add_done_callback(lambda _done: _PENDING_SAVES.pop(key, None))
+
+    def _write(self, key: str, tensors: list[tuple[str, torch.Tensor]]) -> None:
+        """Run on the background thread; a failure is logged here because nothing else collects it."""
+        try:
             with atomic_uel_writer(self.directory / f"{key}.safetensors", metadata={"uc_h3_clip_key": key}) as writer:
                 writer.write_batch(tensors)
             self._evict()
-        except _STORAGE_ERRORS as error:
+        except Exception as error:
             self._warn(error)
 
     def _evict(self) -> None:

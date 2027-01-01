@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import sys
+import threading
 import types
 
 import pytest
@@ -1393,9 +1394,18 @@ def test_clip_continuation_sampler_reuses_unchanged_clips(monkeypatch, tmp_path)
         for _ in range(2):
             assert _run([1, 2, 3], **uncertain) == [1, 2, 3]
 
+    # Saving never holds up sampling: with the background writer stuck, a whole run still finishes.
+    release = threading.Event()
+    reuse_helpers._WRITER.submit(release.wait, 30)
+    assert _run([11, 12, 13]) == [11, 12, 13]
+    assert len(reuse_helpers._PENDING_SAVES) == 3
+    release.set()
+    assert _run([11, 12, 13]) == []
+
     # The size limit removes the least recently used clips first.
     monkeypatch.setattr(reuse_helpers, "CLIP_REUSE_MAX_BYTES", 0)
     assert _run([9, 9, 9]) == [9, 9, 9]
+    reuse_helpers._WRITER.submit(lambda: None).result()
     assert not list(tmp_path.rglob("utilscollection_h3_clip_reuse/*/*.safetensors"))
 
     # A loader may still hold the old weights after a file is replaced, so those clips are never saved or reused.
